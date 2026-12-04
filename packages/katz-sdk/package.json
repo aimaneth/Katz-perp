@@ -6,6 +6,8 @@
   "types": "./src/index.d.ts",
   "exports": {
     ".": {
+      "workerd": "./src/edge.js",
+      "worker": "./src/edge.js",
       "types": "./src/index.d.ts",
       "default": "./src/index.js"
     },

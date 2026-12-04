@@ -7,22 +7,25 @@
  */
 
 import {
-  AccountRole,
   address,
-  appendTransactionMessageInstruction,
-  compileTransaction,
-  createSolanaRpc,
-  createTransactionMessage,
-  generateKeyPairSigner,
   getAddressEncoder,
-  getBase64EncodedWireTransaction,
-  getProgramDerivedAddress,
-  pipe,
+  getAddressFromPublicKey,
+  getProgramDerivedAddress
+} from '@solana/addresses';
+import { getShortU16Encoder } from '@solana/codecs-numbers';
+import { getBase64Decoder } from '@solana/codecs-strings';
+import { pipe } from '@solana/functional';
+import { AccountRole } from '@solana/instructions';
+import {
+  appendTransactionMessageInstruction,
+  compileTransactionMessage,
+  createTransactionMessage,
+  getCompiledTransactionMessageEncoder,
   setTransactionMessageComputeUnitLimit,
   setTransactionMessageComputeUnitPrice,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash
-} from '@solana/kit';
+} from '@solana/transaction-messages';
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   INSTRUCTIONS_SYSVAR_ID,
@@ -116,6 +119,55 @@ export async function derivePythPriceFeedPda(feedIdHex, shardId = 0) {
   });
 }
 
+async function postJsonRpc(rpcUrl, method, params = []) {
+  const res = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(
+      { jsonrpc: '2.0', id: 'katz-rpc', method, params },
+      (_, v) => (typeof v === 'bigint' ? Number(v) : v)
+    )
+  });
+  if (!res.ok) {
+    throw new Error(`RPC HTTP ${res.status}`);
+  }
+  const json = await res.json();
+  if (json?.error) {
+    throw new Error(json.error.message || JSON.stringify(json.error));
+  }
+  return json?.result;
+}
+
+function createFetchRpc(rpcUrl) {
+  const call = (method, params) => ({
+    send: () => postJsonRpc(rpcUrl, method, params)
+  });
+  return {
+    getSlot: (opts = { commitment: 'confirmed' }) => call('getSlot', [opts]),
+    getLatestBlockhash: (opts = { commitment: 'confirmed' }) => ({
+      send: async () => {
+        const res = await postJsonRpc(rpcUrl, 'getLatestBlockhash', [opts]);
+        if (!res?.value) return res;
+        return {
+          ...res,
+          value: {
+            ...res.value,
+            lastValidBlockHeight: BigInt(res.value.lastValidBlockHeight ?? 0)
+          }
+        };
+      }
+    }),
+    getRecentPrioritizationFees: (keys = []) =>
+      call('getRecentPrioritizationFees', [keys.map((k) => String(k))]),
+    getAccountInfo: (acct, opts = { encoding: 'base64' }) =>
+      call('getAccountInfo', [String(acct), opts]),
+    getMultipleAccounts: (accts = [], opts = { encoding: 'base64', commitment: 'confirmed' }) =>
+      call('getMultipleAccounts', [accts.map((a) => String(a)), opts]),
+    getProgramAccounts: (programId, opts = { encoding: 'base64', commitment: 'confirmed' }) =>
+      call('getProgramAccounts', [String(programId), opts])
+  };
+}
+
 export class KatzTransport {
   constructor(cluster = 'devnet', overrides = {}) {
     this.updateConfig(cluster, overrides);
@@ -123,14 +175,16 @@ export class KatzTransport {
 
   updateConfig(cluster = 'devnet', overrides = {}) {
     this.config = resolveClusterConfig(cluster, overrides);
-    this.readRpc = createSolanaRpc(this.config.readRpcUrl);
-    this.writeRpc = createSolanaRpc(this.config.writeRpcUrl);
-    this.erRpc = createSolanaRpc(this.config.magicblockErRpcUrl);
+    this.readRpc = createFetchRpc(this.config.readRpcUrl);
+    this.writeRpc = createFetchRpc(this.config.writeRpcUrl);
+    this.erRpc = createFetchRpc(this.config.magicblockErRpcUrl);
     return this.config;
   }
 
   async createLocalSessionSigner() {
-    return generateKeyPairSigner();
+    const keyPair = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']);
+    const pubkeyAddress = await getAddressFromPublicKey(keyPair.publicKey);
+    return { address: pubkeyAddress, keyPair };
   }
 
   /**
@@ -320,8 +374,14 @@ export class KatzTransport {
   }
 
   compileToBase64(txMessage) {
-    const compiled = compileTransaction(txMessage);
-    return getBase64EncodedWireTransaction(compiled);
+    const compiledMessage = compileTransactionMessage(txMessage);
+    const messageBytes = getCompiledTransactionMessageEncoder().encode(compiledMessage);
+    const numSigners = compiledMessage.header.numSignerAccounts;
+    const sigLenBytes = getShortU16Encoder().encode(numSigners);
+    const wireBytes = new Uint8Array(sigLenBytes.length + numSigners * 64 + messageBytes.length);
+    wireBytes.set(sigLenBytes, 0);
+    wireBytes.set(messageBytes, sigLenBytes.length + numSigners * 64);
+    return getBase64Decoder().decode(wireBytes);
   }
 
   _mintForAsset(assetKind) {

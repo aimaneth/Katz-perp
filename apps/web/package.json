@@ -4,6 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "postinstall": "node server/linkPackages.mjs",
+    "prebuild": "node server/linkPackages.mjs",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"
@@ -11,6 +13,7 @@
   "dependencies": {
     "@katz/mcp": "file:../../packages/katz-mcp",
     "@katz/sdk": "file:../../packages/katz-sdk",
+    "@solana/kit": "^8.6.0",
     "clsx": "^2.1.1",
     "lightweight-charts": "^5.0.0",
     "lucide-react": "^1.0.0",

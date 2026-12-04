@@ -7,7 +7,7 @@
  *    Pyth Benchmarks -> Binance Futures -> deterministic live-anchored fallback.
  */
 
-import { address, getProgramDerivedAddress } from '@solana/kit';
+import { address, getProgramDerivedAddress } from '@solana/addresses';
 import { PYTH_PUSH_ORACLE_PROGRAM_ID } from './clusters.js';
 import { hexToBytes } from './codec.js';
 import { KATZ_MARKETS } from './markets.js';
