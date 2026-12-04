@@ -4,22 +4,45 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-export default defineConfig(async ({ command }) => {
-  const plugins = [react(), tailwindcss()];
-  if (command === 'serve') {
-    const middlewarePath = path.resolve(import.meta.dirname, 'server', 'apiMiddleware.js');
-    const { katzApiVitePlugin } = await import(pathToFileURL(middlewarePath).href);
-    plugins.push(katzApiVitePlugin());
-  }
+function katzLazyDevApiPlugin() {
+  let savedConfig = null;
+  let innerPromise = null;
+  const loadInner = async () => {
+    if (!innerPromise) {
+      const middlewarePath = path.resolve(import.meta.dirname, 'server', 'apiMiddleware.js');
+      innerPromise = import(pathToFileURL(middlewarePath).href).then(async (m) => {
+        const plugin = m.katzApiVitePlugin();
+        if (savedConfig) await plugin.configResolved?.(savedConfig);
+        return plugin;
+      });
+    }
+    return innerPromise;
+  };
+
   return {
-    plugins,
-    envDir: '../..',
-    optimizeDeps: {
-      exclude: ['@katz/sdk', '@katz/mcp']
+    name: 'katz-lazy-dev-api',
+    configResolved(config) {
+      savedConfig = config;
     },
-    build: {
-      target: 'es2022',
-      sourcemap: false
+    async configureServer(server) {
+      const inner = await loadInner();
+      return inner.configureServer?.(server);
+    },
+    async configurePreviewServer(server) {
+      const inner = await loadInner();
+      return inner.configurePreviewServer?.(server);
     }
   };
+}
+
+export default defineConfig({
+  plugins: [react(), tailwindcss(), katzLazyDevApiPlugin()],
+  envDir: '../..',
+  optimizeDeps: {
+    exclude: ['@katz/sdk', '@katz/mcp']
+  },
+  build: {
+    target: 'es2022',
+    sourcemap: false
+  }
 });
