@@ -1,0 +1,53 @@
+name: Katz CI (Rust, SBF, SDK, MCP, Terminal)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust-and-sbf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Run Rust workspace unit & proptest suites
+        run: cargo test --workspace
+      - name: Run Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Install Agave & cargo-build-sbf
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> $GITHUB_PATH
+          cargo install cargo-build-sbf --locked
+      - name: Compile Pinocchio SBF binaries (.so)
+        run: |
+          cargo build-sbf --manifest-path crates/katz-matcher/Cargo.toml --features bpf-entrypoint
+          cargo build-sbf --manifest-path crates/katz-program/Cargo.toml --features bpf-entrypoint
+          ls -lh target/deploy/*.so
+      - name: Upload SBF .so artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: katz-sbf-programs
+          path: target/deploy/*.so
+
+  ts-sdk-mcp-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: |
+          npm --prefix packages/katz-sdk install
+          npm --prefix packages/katz-mcp install
+          npm --prefix apps/web install
+      - name: Run SDK & MCP tests
+        run: |
+          npm --prefix packages/katz-sdk test
+          npm --prefix packages/katz-mcp test
+      - name: Build Katz Terminal Web Bundle
+        run: npm --prefix apps/web run build

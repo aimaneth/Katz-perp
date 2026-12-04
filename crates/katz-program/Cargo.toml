@@ -1,0 +1,22 @@
+[package]
+name = "katz-program"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Pinocchio zero-copy Sharded Slab perpetuals program with SessionKey, secp256r1 passkeys, and MagicBlock ER CPI"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+bytemuck = { workspace = true }
+katz-matcher = { path = "../katz-matcher" }
+katz-math = { path = "../katz-math" }
+pinocchio = { version = "0.10", features = ["cpi", "copy"] }
+
+[features]
+default = []
+bpf-entrypoint = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

@@ -1,0 +1,19 @@
+{
+  "name": "katz-protocol",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "npm --prefix apps/web run dev",
+    "build:web": "npm --prefix apps/web run build",
+    "test:rust": "cargo test --workspace",
+    "lint:rust": "cargo clippy --workspace --all-targets -- -D warnings",
+    "test:sdk": "npm --prefix packages/katz-sdk test",
+    "test:mcp": "npm --prefix packages/katz-mcp test",
+    "test": "npm run test:rust && npm run test:sdk && npm run test:mcp",
+    "init:slabs": "node scripts/init-slabs.mjs",
+    "keeper": "node scripts/keeper.mjs",
+    "keeper:dry": "node scripts/keeper.mjs --once --dry-run",
+    "rpc:check": "node scripts/check-rpc.mjs"
+  }
+}

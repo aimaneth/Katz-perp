@@ -1,0 +1,40 @@
+import React from 'react';
+import { useKatz } from '../../context/KatzContext';
+import { useViewportLayout } from '../../hooks/useMediaQuery';
+import { BarChart2, Layers, ShieldCheck, Briefcase } from 'lucide-react';
+
+export const MobileBottomNav = () => {
+  const { activeView, setActiveView } = useKatz();
+  const { isTabletOrUp, isCompactLandscape } = useViewportLayout();
+
+  if (isTabletOrUp || isCompactLandscape) return null;
+
+  const items = [
+    { id: 'trade', label: 'Trade', icon: BarChart2 },
+    { id: 'markets', label: 'Markets', icon: Layers },
+    { id: 'slab', label: 'Slab', icon: ShieldCheck },
+    { id: 'portfolio', label: 'Portfolio', icon: Briefcase }
+  ];
+
+  return (
+    <nav className="grid grid-cols-4 bg-[#0b0d12]/95 backdrop-blur-xl shadow-[0_-4px_20px_rgba(0,0,0,0.6)] safe-pb-nav pt-2 shrink-0 select-none z-40">
+      {items.map((item) => {
+        const Icon = item.icon;
+        const active = activeView === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => setActiveView(item.id)}
+            className={`flex flex-col items-center justify-center gap-1 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+              active ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'
+            }`}
+          >
+            <Icon className="w-4 h-4" />
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+};

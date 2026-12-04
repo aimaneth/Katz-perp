@@ -1,0 +1,247 @@
+import React from 'react';
+import { useKatz } from '../context/KatzContext';
+import { formatSignedUsd, formatUsd, truncatePubkey } from '../lib/format';
+import { Shield, Zap, Layers } from 'lucide-react';
+
+export const PortfolioView = () => {
+  const {
+    wallet,
+    setIsConnectModalOpen,
+    disconnectWallet,
+    portfolioStats,
+    collateral,
+    collateralValuation,
+    prices,
+    sessionKey,
+    setIsSessionModalOpen,
+    revokeSessionKey,
+    isDelegatedEr,
+    toggleEphemeralDelegation,
+    openDepositModal,
+    livePositions,
+    isMainnetJupiter,
+    clusterConfig,
+    refreshMainnetState
+  } = useKatz();
+
+  const solPx = Number(prices['SOL-PERP']?.price || 0);
+  const jitoPx = solPx * 1.08;
+
+  return (
+    <div className="flex-1 overflow-y-auto thin-scrollbar px-4 py-5 bg-[#07080b] select-none">
+      <div className="max-w-5xl mx-auto space-y-4">
+        {/* Account Overview Header */}
+        <div className="katz-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-xs text-zinc-500">
+              {isMainnetJupiter ? 'Solana Mainnet Wallet' : `Solana Cross-Margin Account (${clusterConfig.shortLabel})`}
+            </div>
+            <div className="text-lg font-extrabold text-white tabular-nums">
+              {wallet.isConnected ? truncatePubkey(wallet.address, 8, 8) : 'Not Connected'}
+            </div>
+            {wallet.isConnected && <div className="text-xs text-zinc-400">{wallet.name}</div>}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {wallet.isConnected ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => (isMainnetJupiter ? refreshMainnetState() : openDepositModal('deposit'))}
+                  className="px-4 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs cursor-pointer"
+                >
+                  {isMainnetJupiter ? 'Refresh Balances' : 'Deposit / Withdraw'}
+                </button>
+                <button
+                  type="button"
+                  onClick={disconnectWallet}
+                  className="px-3.5 py-2 rounded-xl katz-surface text-zinc-300 hover:text-white font-semibold text-xs cursor-pointer"
+                >
+                  Disconnect
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsConnectModalOpen(true)}
+                className="px-4 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs cursor-pointer"
+              >
+                Connect Solana Wallet
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Equity Stats Grid */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
+          <div className="katz-card rounded-2xl p-4 space-y-1">
+            <div className="text-[11px] text-zinc-500">{isMainnetJupiter ? 'Wallet Balance' : 'Weighted Account Equity'}</div>
+            <div className="text-xl font-extrabold text-white">
+              {formatUsd(isMainnetJupiter ? portfolioStats.rawCollateralUsd : portfolioStats.equity)}
+            </div>
+            <div className="text-[11px] text-zinc-500">
+              {isMainnetJupiter ? 'Spot SOL · USDC · jitoSOL' : `Raw: ${formatUsd(portfolioStats.rawCollateralUsd)}`}
+            </div>
+          </div>
+          <div className="katz-card rounded-2xl p-4 space-y-1">
+            <div className="text-[11px] text-zinc-500">{isMainnetJupiter ? 'Active Position Margin' : 'Available Margin'}</div>
+            <div className="text-xl font-extrabold text-white">
+              {formatUsd(isMainnetJupiter ? portfolioStats.totalMarginUsed : portfolioStats.availableBalance)}
+            </div>
+            <div className="text-[11px] text-zinc-500">
+              {isMainnetJupiter
+                ? `Notional: ${formatUsd(portfolioStats.totalNotional)}`
+                : `Used: ${formatUsd(portfolioStats.totalMarginUsed)}`}
+            </div>
+          </div>
+          <div className="katz-card rounded-2xl p-4 space-y-1">
+            <div className="text-[11px] text-zinc-500">Unrealized PnL</div>
+            <div className={`text-xl font-extrabold ${portfolioStats.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {formatSignedUsd(portfolioStats.unrealizedPnl)}
+            </div>
+            <div className="text-[11px] text-zinc-500">{livePositions.length} Open Positions</div>
+          </div>
+          <div className="katz-card rounded-2xl p-4 space-y-1">
+            <div className="text-[11px] text-zinc-500">{isMainnetJupiter ? 'Available to Trade' : 'Maintenance Margin Ratio'}</div>
+            <div className="text-xl font-extrabold text-white">
+              {isMainnetJupiter ? formatUsd(portfolioStats.availableBalance) : `${Math.min(999, portfolioStats.marginRatio).toFixed(1)}%`}
+            </div>
+            <div className="text-[11px] text-zinc-500">
+              {isMainnetJupiter ? 'Atomic Wallet Settlement' : '100% MMR Liquidation Threshold'}
+            </div>
+          </div>
+        </div>
+
+        {/* Multi-Collateral Breakdown + On-Chain SessionKey + MagicBlock ER */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="katz-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-bold text-white flex items-center gap-2">
+                <Layers className="w-4 h-4 text-zinc-400" />
+                <span>{isMainnetJupiter ? 'Connected Mainnet Wallet Balances' : 'Weighted Multi-Collateral Margin'}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => (isMainnetJupiter ? refreshMainnetState() : openDepositModal('deposit'))}
+                className="text-zinc-300 hover:text-white font-semibold cursor-pointer"
+              >
+                {isMainnetJupiter ? 'Refresh →' : 'Manage →'}
+              </button>
+            </div>
+            <div className="space-y-2">
+              {[
+                { sym: 'USDC', amt: collateral.usdc, raw: collateral.usdc, w: '100%', val: collateralValuation.usdcUsd },
+                { sym: 'SOL', amt: collateral.sol, raw: collateral.sol * solPx, w: '85%', val: collateralValuation.solWeightedUsd, px: solPx },
+                { sym: 'jitoSOL', amt: collateral.jitosol, raw: collateral.jitosol * jitoPx, w: '80%', val: collateralValuation.jitosolWeightedUsd, px: jitoPx }
+              ].map((row) => (
+                <div key={row.sym} className="katz-surface rounded-xl p-3 flex items-center justify-between">
+                  <div>
+                    <div className="font-bold text-white">{row.sym}</div>
+                    <div className="text-[11px] text-zinc-500">
+                      {isMainnetJupiter ? 'Mainnet Spot Balance' : `Risk Weight: ${row.w}`}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-bold text-zinc-100">{row.amt.toFixed(isMainnetJupiter ? 4 : 2)} {row.sym}</div>
+                    <div className="text-[11px] text-zinc-400">
+                      {isMainnetJupiter ? formatUsd(row.raw) : `${formatUsd(row.val)} margin power`}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {/* SessionKey PDA Inspector */}
+            <div className="katz-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-white flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-zinc-400" />
+                  <span>On-Chain Trade-Only SessionKey PDA</span>
+                </span>
+                <span className={`font-semibold ${sessionKey.active ? 'text-emerald-400' : 'text-zinc-500'}`}>
+                  {sessionKey.active ? 'Authorized' : 'Inactive'}
+                </span>
+              </div>
+              {isMainnetJupiter ? (
+                <p className="text-zinc-400">
+                  Trade-only SessionKey PDAs run on <strong className="text-zinc-200">Devnet · Beta</strong> (Katz
+                  Slab). Mainnet orders are signed individually by your connected browser wallet.
+                </p>
+              ) : sessionKey.active ? (
+                <div className="space-y-2">
+                  <div className="katz-surface rounded-xl p-3 space-y-1 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">Delegate Pubkey</span>
+                      <span className="text-zinc-200 font-semibold">{truncatePubkey(sessionKey.delegatePubkey, 6, 6)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">Auth Curve</span>
+                      <span className="text-zinc-200">{sessionKey.authMode === 'secp256r1' ? 'Secp256r1 Passkey' : 'Ed25519 Root'}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">On-Chain Caps</span>
+                      <span className="text-zinc-200">{formatUsd(sessionKey.maxNotionalUsd, 0)} · {sessionKey.maxLeverage}x</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-zinc-500">Withdraw Permission</span>
+                      <span className="text-emerald-400 font-bold">can_withdraw = false (0)</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={revokeSessionKey}
+                    className="w-full py-2 rounded-xl katz-surface text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
+                  >
+                    Revoke SessionKey Immediately
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <p className="text-zinc-400">
+                    Authorize an ephemeral trade-only delegate (Ed25519 or Secp256r1 Passkey) enforced inside Pinocchio Rust with zero withdrawal capability.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setIsSessionModalOpen(true)}
+                    className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer"
+                  >
+                    Authorize 1-Click SessionKey
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* MagicBlock Ephemeral Rollup Delegation */}
+            <div className="katz-card rounded-2xl p-5 space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-white flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-zinc-400" />
+                  <span>MagicBlock Ephemeral Rollup</span>
+                </span>
+                <span className={`font-semibold ${isDelegatedEr ? 'text-emerald-400' : 'text-zinc-500'}`}>
+                  {isDelegatedEr ? 'Delegated (~14ms)' : 'Solana L1'}
+                </span>
+              </div>
+              <p className="text-zinc-400">
+                {isMainnetJupiter
+                  ? 'MagicBlock Ephemeral Rollup delegation runs on Devnet · Beta (Katz Slab) and unlocks on Mainnet once native Slab mode is enabled.'
+                  : <>Delegate MarginAccount PDA to MagicBlock ER (<code className="text-zinc-300">DELeGGv...SaeSh</code>) for gasless sub-50ms matching, then commit atomically back to Solana L1.</>}
+              </p>
+              {!isMainnetJupiter && (
+                <button
+                  type="button"
+                  onClick={toggleEphemeralDelegation}
+                  className="w-full py-2 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
+                >
+                  {isDelegatedEr ? 'Commit & Undelegate to L1' : 'Delegate Account to MagicBlock ER'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

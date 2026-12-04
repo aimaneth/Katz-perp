@@ -1,0 +1,110 @@
+import React, { useState, useEffect, Suspense, lazy } from 'react';
+import { KatzProvider, useKatz } from './context/KatzContext';
+import { TopBar } from './components/layout/TopBar';
+import { GlobalBottomBar } from './components/layout/GlobalBottomBar';
+import { MobileBottomNav } from './components/layout/MobileBottomNav';
+import { TradeView } from './views/TradeView';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { ToastContainer } from './components/ui/ToastContainer';
+
+const MarketsView = lazy(() => import('./views/MarketsView').then((m) => ({ default: m.MarketsView })));
+const SlabRiskView = lazy(() => import('./views/SlabRiskView').then((m) => ({ default: m.SlabRiskView })));
+const PortfolioView = lazy(() => import('./views/PortfolioView').then((m) => ({ default: m.PortfolioView })));
+const MarketSelectorModal = lazy(() =>
+  import('./components/market/MarketSelectorModal').then((m) => ({ default: m.MarketSelectorModal }))
+);
+const ConnectModal = lazy(() => import('./components/modals/ConnectModal').then((m) => ({ default: m.ConnectModal })));
+const DepositWithdrawModal = lazy(() =>
+  import('./components/modals/DepositWithdrawModal').then((m) => ({ default: m.DepositWithdrawModal }))
+);
+const SessionKeyModal = lazy(() =>
+  import('./components/modals/SessionKeyModal').then((m) => ({ default: m.SessionKeyModal }))
+);
+const McpModal = lazy(() => import('./components/modals/McpModal').then((m) => ({ default: m.McpModal })));
+const SettingsModal = lazy(() =>
+  import('./components/modals/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+
+function MainShell() {
+  const {
+    activeView,
+    setActiveView,
+    isConnectModalOpen,
+    setIsConnectModalOpen,
+    isDepositModalOpen,
+    setIsDepositModalOpen,
+    depositModalTab,
+    isSessionModalOpen,
+    setIsSessionModalOpen
+  } = useKatz();
+
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isMcpOpen, setIsMcpOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsSearchOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  return (
+    <div className="h-screen h-[100dvh] w-full flex flex-col bg-[#07080b] text-zinc-200 overflow-hidden">
+      <TopBar
+        onOpenSearch={() => setIsSearchOpen(true)}
+        onOpenMcp={() => setIsMcpOpen(true)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+      />
+
+      <main className="flex-1 flex flex-col min-h-0 w-full overflow-hidden">
+        <ErrorBoundary onReset={() => setActiveView('trade')}>
+          {activeView === 'trade' && <TradeView />}
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center text-xs text-zinc-500">
+                Loading view...
+              </div>
+            }
+          >
+            {activeView === 'markets' && <MarketsView />}
+            {activeView === 'slab' && <SlabRiskView />}
+            {activeView === 'portfolio' && <PortfolioView />}
+          </Suspense>
+        </ErrorBoundary>
+      </main>
+
+      <GlobalBottomBar />
+      <MobileBottomNav />
+
+      <Suspense fallback={null}>
+        {isSearchOpen && <MarketSelectorModal isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />}
+        {isConnectModalOpen && <ConnectModal isOpen={isConnectModalOpen} onClose={() => setIsConnectModalOpen(false)} />}
+        {isDepositModalOpen && (
+          <DepositWithdrawModal
+            isOpen={isDepositModalOpen}
+            onClose={() => setIsDepositModalOpen(false)}
+            initialTab={depositModalTab}
+          />
+        )}
+        {isSessionModalOpen && <SessionKeyModal isOpen={isSessionModalOpen} onClose={() => setIsSessionModalOpen(false)} />}
+        {isMcpOpen && <McpModal isOpen={isMcpOpen} onClose={() => setIsMcpOpen(false)} />}
+        {isSettingsOpen && <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />}
+      </Suspense>
+
+      <ToastContainer />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <KatzProvider>
+      <MainShell />
+    </KatzProvider>
+  );
+}

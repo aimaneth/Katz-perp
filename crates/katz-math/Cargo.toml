@@ -1,0 +1,20 @@
+[package]
+name = "katz-math"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Formally verified no_std fixed-point risk, haircut solvency, crankless funding, and Prop-AMM math for Katz"
+
+[dependencies]
+bytemuck = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+
+[features]
+default = []
+pod = ["dep:bytemuck"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+

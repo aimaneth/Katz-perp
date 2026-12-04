@@ -1,0 +1,21 @@
+[package]
+name = "katz-matcher"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Pinocchio zero-copy Prop-AMM CPI matcher program for Katz"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+bytemuck = { workspace = true }
+katz-math = { path = "../katz-math" }
+pinocchio = { version = "0.10", features = ["cpi", "copy"] }
+
+[features]
+default = []
+bpf-entrypoint = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

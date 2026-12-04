@@ -1,0 +1,12 @@
+{
+  "rules": [
+    {
+      "pathPattern": "/trade/*",
+      "apiPath": "/api/actions/trade"
+    },
+    {
+      "pathPattern": "/api/actions/*",
+      "apiPath": "/api/actions/*"
+    }
+  ]
+}

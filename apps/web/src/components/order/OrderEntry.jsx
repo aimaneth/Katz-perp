@@ -1,0 +1,706 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  comparePerpExecution,
+  estimateComputeUnits,
+  estimateLiquidationPrice,
+  isJupiterSupportedMarket,
+  quotePropAmm
+} from '@katz/sdk';
+import { useKatz } from '../../context/KatzContext';
+import { formatCompactUsd, formatPrice, formatUsd } from '../../lib/format';
+import { SlidersHorizontal, Zap } from 'lucide-react';
+
+export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = true, onClose = null }) => {
+  const {
+    activeMarket,
+    setActiveMarketId,
+    prices,
+    venueSnapshots,
+    wallet,
+    portfolioStats,
+    livePositions,
+    activeMarketLeverage,
+    updateMarketLeverage,
+    placeOrder,
+    setIsConnectModalOpen,
+    setIsSessionModalOpen,
+    sessionKey,
+    executionLane,
+    setExecutionLane,
+    isDelegatedEr,
+    toggleEphemeralDelegation,
+    networkStats,
+    selectedLimitPrice,
+    setSelectedLimitPrice,
+    isMainnetJupiter,
+    switchClusterMode,
+    jupiterPoolInfo,
+    mainnetBalances
+  } = useKatz();
+
+  const [isLong, setIsLong] = useState(initialSide);
+  const [orderType, setOrderType] = useState('Market'); // 'Market' | 'Limit'
+  const [limitTif, setLimitTif] = useState('Gtc');
+  const [sizeUnit, setSizeUnit] = useState('USD');
+  const [sizeInput, setSizeInput] = useState('');
+  const [limitPriceInput, setLimitPriceInput] = useState('');
+  const [sliderPct, setSliderPct] = useState(0);
+  const [reduceOnly, setReduceOnly] = useState(false);
+  const [showTpSl, setShowTpSl] = useState(false);
+  const [tpInput, setTpInput] = useState('');
+  const [slInput, setSlInput] = useState('');
+  const [showLevModal, setShowLevModal] = useState(false);
+  const [draftLev, setDraftLev] = useState(activeMarketLeverage.leverage);
+  const [collateralAsset, setCollateralAsset] = useState('USDC');
+  const [slippageBps, setSlippageBps] = useState(100);
+  const [submitting, setSubmitting] = useState(false);
+
+  const isJupMarket = isJupiterSupportedMarket(activeMarket);
+  const maxLev = isMainnetJupiter && isJupMarket
+    ? (activeMarket?.jupiterMaxLeverage || 100)
+    : (activeMarket?.maxLeverage || 50);
+
+  useEffect(() => {
+    if (isSheet) setIsLong(initialSide);
+  }, [isSheet, initialSide]);
+
+  useEffect(() => {
+    setDraftLev(Math.min(maxLev, activeMarketLeverage.leverage));
+  }, [activeMarketLeverage.leverage, activeMarket?.id, maxLev]);
+
+  useEffect(() => {
+    if (isMainnetJupiter && orderType !== 'Market') {
+      setOrderType('Market');
+    }
+  }, [isMainnetJupiter, orderType]);
+
+  useEffect(() => {
+    if (selectedLimitPrice && selectedLimitPrice > 0) {
+      if (!isMainnetJupiter) setOrderType('Limit');
+      setLimitPriceInput(String(selectedLimitPrice));
+      setSelectedLimitPrice(null);
+    }
+  }, [selectedLimitPrice, setSelectedLimitPrice, isMainnetJupiter]);
+
+  const pData = prices[activeMarket?.id] || {};
+  const markPrice = Number(pData.price || (activeMarket?.marketKind === 1 ? activeMarket.initialPrice : 0));
+  const oraclePrice = Number(pData.oraclePrice || markPrice);
+  const oracleConf = Number(pData.oracleConf || oraclePrice * 0.00025);
+  const refPrice = !isMainnetJupiter && orderType === 'Limit' && Number(limitPriceInput) > 0
+    ? Number(limitPriceInput)
+    : markPrice;
+
+  const rawNum = Number(sizeInput || 0);
+  const sizeBase = sizeUnit === 'USD' ? (refPrice > 0 ? rawNum / refPrice : 0) : rawNum;
+  const sizeUsd = sizeUnit === 'USD' ? rawNum : rawNum * refPrice;
+  const lev = activeMarketLeverage.leverage;
+  const marginReq = sizeUsd / Math.max(1, lev);
+
+  const propPreview = useMemo(
+    () =>
+      quotePropAmm({
+        oraclePrice,
+        oracleConf,
+        netInventoryBase: pData.netInventoryBase || 0,
+        maxInventoryBase: activeMarket?.maxInventoryBase || 10_000,
+        baseSpreadBps: activeMarket?.baseSpreadBps || 4,
+        skewKBps: activeMarket?.skewKBps || 40,
+        confMultBps: activeMarket?.confMultBps || 10_000,
+        isBuy: isLong,
+        sizeBase: Math.max(0.01, sizeBase)
+      }),
+    [oraclePrice, oracleConf, pData.netInventoryBase, activeMarket, isLong, sizeBase]
+  );
+
+  const estLiqPrice = useMemo(() => {
+    if (sizeBase <= 0 || refPrice <= 0) return 0;
+    const col = isMainnetJupiter || !activeMarketLeverage.isCross ? marginReq : portfolioStats.availableBalance;
+    return estimateLiquidationPrice({
+      sizeSigned: isLong ? sizeBase : -sizeBase,
+      entryPrice: refPrice,
+      collateralUsd: col,
+      mmrBps: activeMarket?.mmrBps || 250
+    });
+  }, [sizeBase, refPrice, isMainnetJupiter, activeMarketLeverage.isCross, portfolioStats.availableBalance, marginReq, isLong, activeMarket?.mmrBps]);
+
+  const estCu = estimateComputeUnits({
+    orderType,
+    usesSessionKey: sessionKey.active,
+    viaEr: executionLane === 'ER' && isDelegatedEr
+  });
+
+  const venueCompare = useMemo(() => {
+    if (!activeMarket || activeMarket.marketKind !== 0) return null;
+    return comparePerpExecution({
+      market: activeMarket,
+      side: isLong ? 'LONG' : 'SHORT',
+      sizeUsd: Math.max(100, sizeUsd || 1000),
+      oraclePrice,
+      oracleConf,
+      netInventoryBase: pData.netInventoryBase || 0,
+      liveVenues: venueSnapshots
+    });
+  }, [activeMarket, isLong, sizeUsd, oraclePrice, oracleConf, pData.netInventoryBase, venueSnapshots]);
+
+  const handleSlider = (pct) => {
+    setSliderPct(pct);
+    if (pct === 0) {
+      setSizeInput('');
+      return;
+    }
+    const solPx = Number(prices['SOL-PERP']?.price || 0);
+    const effectiveAvailUsd = isMainnetJupiter
+      ? (collateralAsset === 'SOL' ? mainnetBalances.sol * solPx : mainnetBalances.usdc)
+      : portfolioStats.availableBalance;
+    const maxBuyPower = effectiveAvailUsd * Math.min(maxLev, lev) * 0.98;
+    const targetUsd = (maxBuyPower * pct) / 100;
+    if (sizeUnit === 'USD') {
+      setSizeInput(targetUsd > 0 ? targetUsd.toFixed(2) : '');
+    } else if (refPrice > 0) {
+      setSizeInput((targetUsd / refPrice).toFixed(activeMarket?.szDecimals || 2));
+    }
+  };
+
+  const currentPos = livePositions.find((p) => p.marketId === activeMarket?.id);
+
+  const onSubmit = async (e) => {
+    e.preventDefault();
+    if (!wallet.isConnected) {
+      setIsConnectModalOpen(true);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const ok = await placeOrder({
+        marketId: activeMarket.id,
+        isLong,
+        orderType,
+        tif: limitTif,
+        sizeBase,
+        limitPrice: Number(limitPriceInput || 0),
+        leverage: Math.min(maxLev, lev),
+        isCross: activeMarketLeverage.isCross,
+        reduceOnly,
+        tpPrice: showTpSl ? Number(tpInput || 0) : 0,
+        slPrice: showTpSl ? Number(slInput || 0) : 0,
+        collateralAsset,
+        slippageBps
+      });
+      if (ok && isSheet && onClose) onClose();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <aside
+      className={`${
+        embedded || isSheet ? 'w-full' : 'w-[310px] xl:w-[324px] shrink-0 h-full katz-card rounded-xl'
+      } flex flex-col select-none overflow-hidden text-xs`}
+    >
+      {/* Top Controls: Engine / Margin Mode / Leverage / Session */}
+      <div className="p-3 space-y-2.5 bg-white/[0.015] relative">
+        {isMainnetJupiter ? (
+          <div className="flex items-center justify-between gap-2">
+            <div className="h-8 px-2.5 rounded-lg katz-surface text-[11px] font-semibold text-zinc-200 flex items-center gap-2 flex-1 min-w-0">
+              <span className="text-zinc-500">Engine</span>
+              <span className="truncate">Katz Mainnet</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowLevModal((v) => !v)}
+              disabled={!isJupMarket}
+              className="h-8 px-3 rounded-lg katz-surface text-zinc-100 hover:text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer tabular-nums disabled:opacity-50"
+            >
+              <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
+              <span>{Math.min(maxLev, lev)}x</span>
+            </button>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => updateMarketLeverage(activeMarket.id, lev, !activeMarketLeverage.isCross)}
+                className="h-8 rounded-lg katz-surface text-zinc-200 hover:text-white font-semibold cursor-pointer"
+              >
+                {activeMarketLeverage.isCross ? 'Cross' : 'Isolated'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowLevModal((v) => !v)}
+                className="h-8 rounded-lg katz-surface text-zinc-100 hover:text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer tabular-nums"
+              >
+                <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
+                <span>{lev}x</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsSessionModalOpen(true)}
+                className={`h-8 rounded-lg katz-surface font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                  sessionKey.active ? 'text-white bg-white/[0.08]' : 'text-zinc-400 hover:text-white'
+                }`}
+                title="1-Click Trade-Only SessionKey"
+              >
+                <Zap className="w-3 h-3" />
+                <span>{sessionKey.active ? '1-Click On' : '1-Click'}</span>
+              </button>
+            </div>
+
+            {/* Execution Lane Switcher: Solana L1 vs MagicBlock Ephemeral Rollup */}
+            <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+              <span className="text-zinc-500">Execution Lane</span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setExecutionLane('L1')}
+                  className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                    executionLane === 'L1' ? 'bg-white/[0.1] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                  }`}
+                >
+                  Solana L1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => (isDelegatedEr ? setExecutionLane('ER') : toggleEphemeralDelegation())}
+                  className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                    executionLane === 'ER' && isDelegatedEr ? 'bg-white/[0.1] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                  }`}
+                  title="MagicBlock Ephemeral Rollup (~14ms gasless matching)"
+                >
+                  {isDelegatedEr ? 'MagicBlock ER' : 'Enable ER'}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Inline Leverage Selector */}
+        {showLevModal && (
+          <div className="absolute top-12 left-3 right-3 katz-panel rounded-xl p-3 z-50 space-y-2.5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-white">Adjust Leverage</span>
+              <span className="font-extrabold text-zinc-100 tabular-nums">{draftLev}x</span>
+            </div>
+            <input
+              type="range"
+              min="1"
+              max={maxLev}
+              value={draftLev}
+              onChange={(e) => setDraftLev(Number(e.target.value))}
+              className="w-full accent-zinc-200 cursor-pointer"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowLevModal(false)}
+                className="px-2.5 py-1 rounded text-zinc-400 hover:text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateMarketLeverage(activeMarket.id, draftLev, activeMarketLeverage.isCross);
+                  setShowLevModal(false);
+                }}
+                className="px-3 py-1 rounded bg-zinc-100 text-zinc-950 font-bold cursor-pointer"
+              >
+                Confirm
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {isMainnetJupiter && !isJupMarket ? (
+        <div className="flex-1 p-3.5 flex flex-col justify-between space-y-4">
+          <div className="katz-surface rounded-xl p-3.5 space-y-2.5">
+            <div className="text-xs font-bold text-white">{activeMarket?.pair} is on Devnet · Beta</div>
+            <p className="text-[11px] leading-relaxed text-zinc-400">
+              Mainnet Live currently supports SOL-PERP, BTC-PERP, and ETH-PERP up to 100x. Switch to Devnet · Beta to
+              trade all 10 markets including ecosystem tokens and [0, $1.00] outcome perps.
+            </p>
+            <div className="grid grid-cols-1 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => switchClusterMode('devnet')}
+                className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs cursor-pointer transition-colors"
+              >
+                Switch to Devnet · Beta
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveMarketId('SOL-PERP')}
+                className="w-full py-2 rounded-xl katz-surface text-zinc-200 hover:text-white font-semibold text-xs cursor-pointer transition-colors"
+              >
+                Trade SOL-PERP on Mainnet
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+      /* Form Body */
+      <form onSubmit={onSubmit} className="flex-1 overflow-y-auto thin-scrollbar p-3 space-y-3">
+        {/* Market / Limit Tabs (or Pay With Collateral on Mainnet Jupiter) */}
+        {isMainnetJupiter ? (
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-zinc-500">Pay Collateral With</span>
+            <div className="grid grid-cols-2 p-0.5 rounded-lg bg-[#0e1017]">
+              {['USDC', 'SOL'].map((sym) => (
+                <button
+                  key={sym}
+                  type="button"
+                  onClick={() => {
+                    setCollateralAsset(sym);
+                    setSliderPct(0);
+                  }}
+                  className={`px-3 py-1 rounded-md font-bold cursor-pointer transition-colors ${
+                    collateralAsset === sym ? 'bg-white/[0.11] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                  }`}
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 p-1 rounded-xl bg-[#0e1017]">
+            {['Market', 'Limit'].map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setOrderType(t)}
+                className={`py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
+                  orderType === t ? 'bg-white/[0.09] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Buy / Long vs Sell / Short */}
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setIsLong(true)}
+            className={`py-2.5 rounded-xl font-extrabold uppercase tracking-wider cursor-pointer transition-colors ${
+              isLong ? 'bg-emerald-500 text-zinc-950' : 'katz-surface text-zinc-400 hover:text-white'
+            }`}
+          >
+            Buy / Long
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsLong(false)}
+            className={`py-2.5 rounded-xl font-extrabold uppercase tracking-wider cursor-pointer transition-colors ${
+              !isLong ? 'bg-rose-500 text-white' : 'katz-surface text-zinc-400 hover:text-white'
+            }`}
+          >
+            Sell / Short
+          </button>
+        </div>
+
+        {/* Available & Position */}
+        <div className="space-y-1 text-[11px] tabular-nums">
+          <div className="flex items-center justify-between text-zinc-400">
+            <span>{isMainnetJupiter ? `Wallet ${collateralAsset}` : 'Available Weighted Margin'}</span>
+            <span className="font-bold text-zinc-100">
+              {isMainnetJupiter
+                ? collateralAsset === 'SOL'
+                  ? `${mainnetBalances.sol.toFixed(4)} SOL${prices['SOL-PERP']?.price > 0 ? ` (${formatUsd(mainnetBalances.sol * Number(prices['SOL-PERP'].price))})` : ''}`
+                  : formatUsd(mainnetBalances.usdc)
+                : formatUsd(portfolioStats.availableBalance)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-zinc-400">
+            <span>Current Position</span>
+            <span className={`font-semibold ${currentPos ? (currentPos.isLong ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
+              {currentPos
+                ? `${currentPos.isLong ? 'Long' : 'Short'} ${currentPos.sizeBase.toFixed(activeMarket?.szDecimals || 2)} ${activeMarket?.symbol}`
+                : `0.00 ${activeMarket?.symbol}`}
+            </span>
+          </div>
+        </div>
+
+        {/* Limit Price + TIF */}
+        {orderType === 'Limit' && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between katz-input px-3 py-2.5 rounded-xl">
+              <span className="text-zinc-400 shrink-0">Limit Price</span>
+              <input
+                type="number"
+                step="any"
+                value={limitPriceInput}
+                onChange={(e) => setLimitPriceInput(e.target.value)}
+                placeholder={formatPrice(markPrice)}
+                className="bg-transparent text-white font-bold text-sm text-right w-full px-2 focus:outline-none tabular-nums"
+              />
+              <button
+                type="button"
+                onClick={() => setLimitPriceInput(String(markPrice))}
+                className="text-zinc-300 hover:text-white font-semibold cursor-pointer pl-1"
+              >
+                Mid
+              </button>
+            </div>
+            <div className="flex items-center justify-between px-1 text-[10px] text-zinc-400">
+              <span>Time In Force</span>
+              <div className="flex items-center gap-1">
+                {[
+                  { id: 'Gtc', label: 'GTC' },
+                  { id: 'Alo', label: 'ALO' },
+                  { id: 'Ioc', label: 'IOC' }
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setLimitTif(opt.id)}
+                    className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                      limitTif === opt.id ? 'bg-white/[0.12] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Size Input */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between katz-input px-3 py-2.5 rounded-xl">
+            <span className="text-zinc-400 shrink-0">Size</span>
+            <input
+              type="number"
+              step="any"
+              value={sizeInput}
+              onChange={(e) => {
+                setSizeInput(e.target.value);
+                setSliderPct(0);
+              }}
+              placeholder="0.00"
+              className="bg-transparent text-white font-bold text-base text-right w-full px-2 focus:outline-none tabular-nums"
+            />
+            <button
+              type="button"
+              onClick={() => setSizeUnit((u) => (u === 'USD' ? 'BASE' : 'USD'))}
+              className="px-2 py-1 rounded-md bg-white/[0.06] text-[11px] font-bold text-zinc-200 cursor-pointer shrink-0"
+            >
+              {sizeUnit === 'USD' ? 'USD' : activeMarket?.symbol}
+            </button>
+          </div>
+          {rawNum > 0 && refPrice > 0 && (
+            <div className="text-right text-[10px] text-zinc-500 tabular-nums px-1">
+              {sizeUnit === 'USD'
+                ? `≈ ${sizeBase.toFixed(activeMarket?.szDecimals || 2)} ${activeMarket?.symbol}`
+                : `≈ ${formatUsd(sizeUsd)}`}
+            </div>
+          )}
+        </div>
+
+        {/* Size Slider */}
+        <div className="space-y-1.5">
+          <input
+            type="range"
+            min="0"
+            max="100"
+            value={sliderPct}
+            onChange={(e) => handleSlider(Number(e.target.value))}
+            className="w-full accent-zinc-200 cursor-pointer h-1.5"
+          />
+          <div className="grid grid-cols-5 gap-1">
+            {[0, 25, 50, 75, 100].map((pct) => (
+              <button
+                key={pct}
+                type="button"
+                onClick={() => handleSlider(pct)}
+                className={`py-1 rounded-lg text-[10px] font-semibold cursor-pointer ${
+                  sliderPct === pct ? 'bg-white/[0.12] text-white' : 'katz-surface text-zinc-400 hover:text-white'
+                }`}
+              >
+                {pct}%
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Slippage (Mainnet) or Checkboxes (Devnet Slab) */}
+        {isMainnetJupiter ? (
+          <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-0.5">
+            <span>Max Slippage</span>
+            <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#0e1017]">
+              {[
+                { bps: 50, label: '0.5%' },
+                { bps: 100, label: '1.0%' },
+                { bps: 200, label: '2.0%' }
+              ].map((opt) => (
+                <button
+                  key={opt.bps}
+                  type="button"
+                  onClick={() => setSlippageBps(opt.bps)}
+                  className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                    slippageBps === opt.bps ? 'bg-white/[0.11] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between text-zinc-400 pt-0.5">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={reduceOnly}
+                onChange={(e) => setReduceOnly(e.target.checked)}
+                className="accent-zinc-200 rounded"
+              />
+              <span>Reduce Only</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showTpSl}
+                onChange={(e) => setShowTpSl(e.target.checked)}
+                className="accent-zinc-200 rounded"
+              />
+              <span>TP / SL</span>
+            </label>
+          </div>
+        )}
+
+        {!isMainnetJupiter && showTpSl && (
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              type="number"
+              step="any"
+              value={tpInput}
+              onChange={(e) => setTpInput(e.target.value)}
+              placeholder="Take Profit $"
+              className="katz-input px-2.5 py-2 rounded-lg text-xs text-white placeholder-zinc-500 tabular-nums"
+            />
+            <input
+              type="number"
+              step="any"
+              value={slInput}
+              onChange={(e) => setSlInput(e.target.value)}
+              placeholder="Stop Loss $"
+              className="katz-input px-2.5 py-2 rounded-lg text-xs text-white placeholder-zinc-500 tabular-nums"
+            />
+          </div>
+        )}
+
+        {/* Primary Submit Button */}
+        <button
+          type="submit"
+          disabled={submitting}
+          className={`w-full py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-50 ${
+            !wallet.isConnected
+              ? 'bg-zinc-100 text-zinc-950 hover:bg-white'
+              : isLong
+                ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
+                : 'bg-rose-500 hover:bg-rose-400 text-white'
+          }`}
+        >
+          {!wallet.isConnected
+            ? 'Connect Wallet to Trade'
+            : submitting
+              ? isMainnetJupiter
+                ? 'Submitting Mainnet Order...'
+                : 'Routing via Pinocchio...'
+              : `${isLong ? 'Long' : 'Short'} ${activeMarket?.pair}${isMainnetJupiter ? ' (Mainnet)' : ''}`}
+        </button>
+
+        {/* Pre-Trade Solana Telemetry */}
+        <div className="pt-2 space-y-1.5 text-[11px] text-zinc-400 tabular-nums">
+          <div className="flex justify-between">
+            <span>Est. Liq. Price</span>
+            <span className="text-zinc-200 font-semibold">{estLiqPrice > 0 ? `$${formatPrice(estLiqPrice)}` : '—'}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Order Value</span>
+            <span className="text-zinc-200 font-semibold">{sizeUsd > 0 ? formatUsd(sizeUsd) : '—'}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>{isMainnetJupiter ? `Margin Required (${collateralAsset})` : 'Margin Required'}</span>
+            <span className="text-zinc-200 font-semibold">{marginReq > 0 ? formatUsd(marginReq) : '—'}</span>
+          </div>
+          {isMainnetJupiter ? (
+            <>
+              <div className="flex justify-between">
+                <span>Available Liquidity ({isLong ? 'Long' : 'Short'})</span>
+                <span className="text-zinc-200 font-semibold">
+                  {jupiterPoolInfo
+                    ? formatCompactUsd(isLong ? jupiterPoolInfo.longAvailableLiquidity : jupiterPoolInfo.shortAvailableLiquidity)
+                    : '—'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Open Fee</span>
+                <span className="text-zinc-200 font-semibold">
+                  {jupiterPoolInfo ? `${jupiterPoolInfo.openFeePercent.toFixed(3)}%` : '0.060%'}
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex justify-between">
+                <span>Prop-AMM Spread (Skew+Conf)</span>
+                <span className="text-zinc-200 font-semibold">{propPreview.totalSpreadBps.toFixed(1)} bps</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Est. Compute (Pinocchio)</span>
+                <span className="text-zinc-200 font-semibold">~{estCu.toLocaleString()} CU</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Priority Fee ({networkStats.feeSource.split(' ')[0]})</span>
+                <span className="text-zinc-200 font-semibold">{networkStats.priorityMicroLamports} µL/CU</span>
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Execution Benchmark Comparison (Devnet Beta only) */}
+        {!isMainnetJupiter && venueCompare && (
+          <div className="katz-surface rounded-xl p-2.5 space-y-1.5 text-[10px] tabular-nums">
+            <div className="flex items-center justify-between text-zinc-400">
+              <span className="font-semibold text-zinc-200">
+                Execution Compare (${Math.round(venueCompare.sizeUsd).toLocaleString()})
+              </span>
+              <span className="text-zinc-500">{venueCompare.source}</span>
+            </div>
+            <div className="space-y-1">
+              {venueCompare.venues
+                .filter((v) => v.id !== 'jupiter')
+                .map((v) => (
+                <div key={v.id} className="flex items-center justify-between">
+                  <span className={v.venue === venueCompare.bestVenue ? 'text-white font-bold' : 'text-zinc-400'}>
+                    {v.venue}
+                  </span>
+                  <span className="text-zinc-500">{v.funding1hPct >= 0 ? `+${v.funding1hPct.toFixed(4)}%/h` : `${v.funding1hPct.toFixed(4)}%/h`}</span>
+                  <span className={v.venue === venueCompare.bestVenue ? 'text-emerald-400 font-bold' : 'text-zinc-300'}>
+                    ${v.totalCostUsd.toFixed(2)} ({v.totalBps.toFixed(1)}bps)
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-between pt-1 border-t border-white/[0.04] text-zinc-400">
+              <span>Best Route: <strong className="text-zinc-200">{venueCompare.bestVenue === 'Jupiter Perps' ? 'Katz Slab' : venueCompare.bestVenue}</strong></span>
+              <span className="text-zinc-300">
+                {venueCompare.katzVsDriftUsd > 0 ? `Katz saves $${venueCompare.katzVsDriftUsd.toFixed(2)} vs Drift` : 'Live quote'}
+              </span>
+            </div>
+          </div>
+        )}
+      </form>
+      )}
+    </aside>
+  );
+};

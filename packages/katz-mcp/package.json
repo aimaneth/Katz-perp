@@ -1,0 +1,17 @@
+{
+  "name": "@katz/mcp",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "katz-mcp": "./bin/katz-mcp.js"
+  },
+  "exports": {
+    ".": "./src/handler.js"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@katz/sdk": "file:../katz-sdk"
+  }
+}

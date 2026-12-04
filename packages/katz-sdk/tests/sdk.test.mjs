@@ -1,0 +1,320 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ACCOUNT_VERSION,
+  BOOK_ORDER_SIZE,
+  ENGINE_MODES,
+  JUPITER_PERPS_PROGRAM_ID,
+  KATZ_MARKETS,
+  KatzTransport,
+  MAKER_FILL_EVENT_SIZE,
+  MARGIN_ACCOUNT_SIZE,
+  MARGIN_MAGIC,
+  MARKET_SLAB_SIZE,
+  MATCHER_STATE_SIZE,
+  POSITION_SLOT_SIZE,
+  SESSION_AUTH_MSG_LEN,
+  SESSION_KEY_SIZE,
+  SESSION_MAGIC,
+  SLAB_MAGIC,
+  SOL_PYTH_FEED_ID,
+  base58ToBytes,
+  buildSessionAuthMessage,
+  bytesToBase58,
+  comparePerpExecution,
+  computeHaircutRatio,
+  computeMarginHealth,
+  createKatzWidget,
+  decodeMarginAccount,
+  decodeMarketSlab,
+  decodePythPriceUpdateV2,
+  decodeSessionKey,
+  deriveMarginAccountPda,
+  deriveMarketSlabPda,
+  derivePythPriceFeedPda,
+  deriveSessionKeyPda,
+  encodeDepositCollateral,
+  encodeInitializeMarket,
+  encodeInitializeMatcher,
+  encodePlaceOrder,
+  encodeRegisterSessionKey,
+  encodeWithdrawCollateral,
+  estimateComputeUnits,
+  evaluateCollateral,
+  fetchLiveOrderBook,
+  findMarket,
+  isJupiterSupportedMarket,
+  isLiveDeployedProgram,
+  quotePropAmm,
+  resolveActiveEngine,
+  resolveClusterConfig
+} from '../src/index.js';
+
+test('zero-copy v2 POD sizes match crates/katz-program exactly', () => {
+  assert.equal(ACCOUNT_VERSION, 2);
+  assert.equal(BOOK_ORDER_SIZE, 64);
+  assert.equal(MAKER_FILL_EVENT_SIZE, 64);
+  assert.equal(MARKET_SLAB_SIZE, 6736);
+  assert.equal(POSITION_SLOT_SIZE, 64);
+  assert.equal(MARGIN_ACCOUNT_SIZE, 664);
+  assert.equal(SESSION_KEY_SIZE, 136);
+  assert.equal(MATCHER_STATE_SIZE, 128);
+  assert.equal(SESSION_AUTH_MSG_LEN, 153);
+});
+
+test('decodeMarketSlab, decodeMarginAccount & decodeSessionKey handle v2 zero-copy buffers', () => {
+  const slabBuf = new Uint8Array(MARKET_SLAB_SIZE);
+  slabBuf.set(new TextEncoder().encode(SLAB_MAGIC), 0);
+  const view = new DataView(slabBuf.buffer);
+  slabBuf[8] = 2; // version = 2
+  slabBuf[9] = 1; // BoundedOutcomePerp
+  slabBuf[12] = 250; // bump
+  view.setUint16(14, 8, true); // marketId = 8
+  view.setUint16(16, 10, true); // maxLeverage = 10
+  slabBuf.set(new TextEncoder().encode('SOL-300-DEC'), 32);
+  view.setBigUint64(432, 625_000n, true); // mark = $0.625
+  view.setBigUint64(568, 980_000n, true); // haircut = 0.98
+
+  const slab = decodeMarketSlab(slabBuf);
+  assert.equal(slab.version, 2);
+  assert.equal(slab.symbol, 'SOL-300-DEC');
+  assert.equal(slab.marketKind, 1);
+  assert.equal(slab.markPrice, 0.625);
+  assert.equal(slab.haircutRatio, 0.98);
+
+  const sessBuf = new Uint8Array(SESSION_KEY_SIZE);
+  sessBuf.set(new TextEncoder().encode(SESSION_MAGIC), 0);
+  const sView = new DataView(sessBuf.buffer);
+  sessBuf[8] = 2;
+  sessBuf[9] = 0; // can_withdraw = false
+  sView.setUint16(12, 20, true);
+  sView.setBigUint64(80, 1_500_000_000n, true); // $1,500 per order
+  sView.setBigUint64(88, 10_000_000_000n, true); // $10,000 cumulative cap
+  const sess = decodeSessionKey(sessBuf);
+  assert.equal(sess.version, 2);
+  assert.equal(sess.canWithdraw, false);
+  assert.equal(sess.maxLeverage, 20);
+  assert.equal(sess.maxNotionalUsd, 1500);
+  assert.equal(sess.maxCumulativeNotionalUsd, 10_000);
+
+  const marginBuf = new Uint8Array(MARGIN_ACCOUNT_SIZE);
+  marginBuf.set(new TextEncoder().encode(MARGIN_MAGIC), 0);
+  const mView = new DataView(marginBuf.buffer);
+  mView.setBigUint64(80, 500_000_000n, true); // $500 USDC
+  mView.setBigUint64(136, 3n, true); // passkeyNonce = 3
+  mView.setBigUint64(144, 250_000_000n, true); // openOrderNotionalUsd = $250
+  const margin = decodeMarginAccount(marginBuf);
+  assert.equal(margin.usdcBalance, 500);
+  assert.equal(margin.passkeyNonce, 3);
+  assert.equal(margin.openOrderNotionalUsd, 250);
+});
+
+test('cluster config seamlessly flips devnet <-> mainnet-beta and checks deployed program detection', () => {
+  assert.equal(isLiveDeployedProgram('KatzCore11111111111111111111111111111111111'), false);
+  assert.equal(isLiveDeployedProgram('KatzCoreMainnet1111111111111111111111111111'), false);
+  assert.equal(isLiveDeployedProgram('7xKatzLiveProgramPubkey111111111111111111111'), true);
+
+  const dev = resolveClusterConfig('devnet', {
+    heliusApiKey: 'test-helius-key',
+    orbitflareRpcUrl: 'https://dev-node.orbitflare.com?api_key=test-orbit-key',
+    orbitflareWsUrl: 'wss://dev-node.orbitflare.com?api_key=test-orbit-key'
+  });
+  assert.equal(dev.id, 'devnet');
+  assert.ok(dev.writeRpcUrl.includes('devnet.helius-rpc.com'));
+  assert.equal(dev.readRpcUrl, 'https://dev-node.orbitflare.com?api_key=test-orbit-key');
+  assert.equal(dev.readWsUrl, 'wss://dev-node.orbitflare.com?api_key=test-orbit-key');
+  assert.equal(dev.orbitflareNeedsApiKey, false);
+
+  const devNoOrbitKey = resolveClusterConfig('devnet', {
+    heliusApiKey: 'test-helius-key',
+    orbitflareRpcUrl: 'http://sg.rpc.orbitflare.com',
+    orbitflareWsUrl: 'ws://sg.rpc.orbitflare.com'
+  });
+  assert.equal(devNoOrbitKey.orbitflareNeedsApiKey, true);
+  assert.ok(devNoOrbitKey.readRpcUrl.includes('devnet.helius-rpc.com'));
+
+  const devOrbitKeyOpt = resolveClusterConfig('devnet', {
+    heliusApiKey: 'test-helius-key',
+    orbitflareRpcUrl: 'http://sg.rpc.orbitflare.com',
+    orbitflareApiKey: 'orbit-xyz'
+  });
+  assert.equal(devOrbitKeyOpt.orbitflareNeedsApiKey, false);
+  assert.equal(devOrbitKeyOpt.readRpcUrl, 'http://sg.rpc.orbitflare.com?api_key=orbit-xyz');
+  assert.equal(devOrbitKeyOpt.readWsUrl, 'ws://sg.rpc.orbitflare.com?api_key=orbit-xyz');
+
+  const devAutoFixed = resolveClusterConfig('devnet', {
+    heliusApiKey: 'test-helius-key',
+    heliusRpcUrl: 'https://mainnet.helius-rpc.com/?api-key=test-helius-key'
+  });
+  assert.ok(devAutoFixed.writeRpcUrl.includes('devnet.helius-rpc.com'));
+  assert.equal(devAutoFixed.heliusClusterAutoFixed, true);
+
+  const prod = resolveClusterConfig('mainnet-beta', { heliusApiKey: 'test-helius-key' });
+  assert.equal(prod.id, 'mainnet-beta');
+  assert.ok(prod.writeRpcUrl.includes('mainnet.helius-rpc.com'));
+  assert.equal(prod.mints.USDC, 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
+
+  const edgeProxy = resolveClusterConfig('mainnet-beta', {
+    customRpcUrl: 'https://katz-perp.pages.dev/api/rpc?cluster=mainnet-beta'
+  });
+  assert.equal(edgeProxy.readProvider, 'Katz Edge RPC');
+  assert.equal(edgeProxy.writeProvider, 'Katz Edge RPC');
+  assert.equal(edgeProxy.readWsUrl, 'wss://api.mainnet-beta.solana.com');
+});
+
+test('PDA derivation, hardened v2 instruction packing & KATZ_SESSION_V1 payload via @solana/kit v8', async () => {
+  const owner = bytesToBase58(new Uint8Array(32).fill(7));
+  const delegate = bytesToBase58(new Uint8Array(32).fill(8));
+  assert.equal(base58ToBytes(owner, 32)[0], 7);
+
+  const transport = new KatzTransport('devnet');
+  const [slabPda] = await deriveMarketSlabPda(transport.config.katzCoreProgramId, 0);
+  const [marginPda] = await deriveMarginAccountPda(transport.config.katzCoreProgramId, owner);
+  const [sessPda] = await deriveSessionKeyPda(transport.config.katzCoreProgramId, owner, delegate);
+  assert.ok(slabPda.length >= 32);
+  assert.notEqual(marginPda, sessPda);
+
+  const initBundle = await transport.buildInitializeMarketBundleIxs({ authority: owner, market: KATZ_MARKETS[0] });
+  assert.equal(initBundle.length, 4);
+  assert.equal(initBundle[0].data[0], 1); // CreateIdempotent
+  assert.equal(initBundle[3].data.length, 399);
+  assert.equal(initBundle[3].accounts.length, 3); // slab, authority, SystemProgram
+
+  const fullInitBundle = await transport.buildInitializeMarketAndMatcherBundleIxs({
+    authority: owner,
+    market: KATZ_MARKETS[0]
+  });
+  assert.equal(fullInitBundle.length, 5);
+  assert.equal(fullInitBundle[4].data.length, 48);
+  assert.equal(fullInitBundle[4].accounts.length, 3); // matcherPda, authority, SystemProgram
+
+  const initMatcherRaw = encodeInitializeMatcher({ marketSlab: slabPda, bump: 252 });
+  assert.equal(initMatcherRaw.length, 48);
+  assert.equal(initMatcherRaw[47], 252);
+
+  const depBundle = await transport.buildDepositBundleIxs({ owner, marketId: 0, assetKind: 1, amount: 1.5 });
+  assert.equal(depBundle.length, 3);
+  assert.equal(depBundle[2].data.length, 11);
+  assert.equal(depBundle[2].accounts.length, 10);
+
+  const wdrIx = await transport.buildWithdrawCollateralIx({ owner, marketId: 0, assetKind: 0, amount: 50 });
+  assert.equal(wdrIx.data.length, 10);
+  assert.equal(wdrIx.accounts.length, 9);
+
+  const ix = await transport.buildPlaceOrderIx({
+    owner,
+    signerPubkey: delegate,
+    sessionKeyAddress: sessPda,
+    marketId: 0,
+    side: 0,
+    orderType: 0,
+    sizeBase: 2.5
+  });
+  assert.equal(ix.data.length, 40);
+  assert.equal(ix.data[0], 5);
+
+  const dep = encodeDepositCollateral({ assetKind: 1, amount: 1.5 });
+  assert.equal(dep.length, 11);
+  const wdr = encodeWithdrawCollateral({ assetKind: 0, amount: 100 });
+  assert.equal(wdr.length, 10);
+  const reg = encodeRegisterSessionKey({
+    delegate,
+    maxNotionalUsd: 500,
+    maxCumulativeNotionalUsd: 5_000,
+    maxLeverage: 10
+  });
+  assert.equal(reg.length, 103);
+  const ord = encodePlaceOrder({ sizeBase: 1 });
+  assert.equal(ord.length, 40);
+  const initRaw = encodeInitializeMarket({ marketId: 0, initialPrice: 185, symbol: 'SOL-PERP' });
+  assert.equal(initRaw.length, 399);
+
+  const authMsg = buildSessionAuthMessage({
+    programId: transport.config.katzCoreProgramId,
+    owner,
+    delegate,
+    maxNotionalUsd: 500,
+    maxCumulativeNotionalUsd: 5_000,
+    maxLeverage: 10,
+    expirySlot: 123_456,
+    passkeyNonce: 0
+  });
+  assert.equal(authMsg.length, 153);
+  assert.equal(new TextDecoder().decode(authMsg.subarray(0, 15)), 'KATZ_SESSION_V1');
+
+  const [solPythPda] = await derivePythPriceFeedPda(SOL_PYTH_FEED_ID);
+  assert.equal(solPythPda, '7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE');
+
+  const pythBuf = new Uint8Array(134);
+  pythBuf.set([34, 241, 35, 99, 157, 126, 244, 205], 0);
+  pythBuf[40] = 1; // VerificationLevel::Full
+  const pView = new DataView(pythBuf.buffer);
+  pView.setBigInt64(73, 6_859_000_000n, true); // $68.59 * 10^8
+  pView.setBigUint64(81, 3_500_000n, true);
+  pView.setInt32(89, -8, true);
+  pView.setBigInt64(93, 1_796_000_000n, true);
+  const pythDecoded = decodePythPriceUpdateV2(pythBuf);
+  assert.ok(Math.abs(pythDecoded.price - 68.59) < 1e-6);
+  assert.equal(pythDecoded.verificationLevel, 1);
+});
+
+test('math parity: haircut, weighted collateral, Prop-AMM spread, widget', () => {
+  assert.equal(computeHaircutRatio(1000, 800, 400), 0.5);
+  assert.equal(computeHaircutRatio(1500, 800, 400), 1.0);
+
+  const col = evaluateCollateral({ usdc: 100, sol: 1, jitosol: 1 }, { solPrice: 100, jitosolPrice: 100 });
+  assert.equal(col.weightedUsd, 100 + 85 + 80);
+
+  const qTight = quotePropAmm({ oraclePrice: 185, oracleConf: 0.02, isBuy: true, sizeBase: 1 });
+  const qVol = quotePropAmm({ oraclePrice: 185, oracleConf: 2.0, isBuy: true, sizeBase: 1 });
+  assert.ok(qVol.execPrice > qTight.execPrice);
+
+  assert.ok(estimateComputeUnits({ orderType: 'Market' }) < 35_000);
+  assert.equal(KATZ_MARKETS.length, 10);
+
+  const widget = createKatzWidget({ cluster: 'devnet', market: 'SOL-PERP' });
+  assert.equal(widget.market.id, 'SOL-PERP');
+
+  const cmpTight = comparePerpExecution({
+    market: KATZ_MARKETS[0],
+    side: 'LONG',
+    sizeUsd: 5000,
+    oraclePrice: 185,
+    oracleConf: 0.01
+  });
+  assert.equal(cmpTight.venues.length, 3);
+  assert.equal(cmpTight.bestVenue, 'Katz Slab');
+  assert.ok(cmpTight.bestSavingsUsd > 0);
+  assert.ok(cmpTight.katzVsDriftUsd > 0);
+
+  // Under elevated Pyth uncertainty ($0.50 conf), Prop-AMM widens deliberately to stop toxic arbitrage
+  const cmpWide = comparePerpExecution({
+    market: KATZ_MARKETS[0],
+    side: 'LONG',
+    sizeUsd: 5000,
+    oraclePrice: 185,
+    oracleConf: 0.50
+  });
+  assert.equal(cmpWide.bestVenue, 'Jupiter Perps');
+
+  const mh = computeMarginHealth({ weightedUsd: 50, unrealizedPnl: -30, totalMmrUsd: 25 });
+  assert.equal(mh.isLiquidatable, true);
+});
+
+test('dual-mode engine resolution & Jupiter Perps market support', async () => {
+  assert.equal(JUPITER_PERPS_PROGRAM_ID, 'PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu');
+  assert.equal(resolveActiveEngine('devnet', {}), ENGINE_MODES.KATZ_SLAB);
+  assert.equal(resolveActiveEngine('devnet', { VITE_MAINNET_ENGINE: 'jupiter-perps' }), ENGINE_MODES.KATZ_SLAB);
+  assert.equal(resolveActiveEngine('mainnet-beta', {}), ENGINE_MODES.JUPITER_PERPS);
+  assert.equal(resolveActiveEngine('mainnet-beta', { VITE_MAINNET_ENGINE: 'katz-slab' }), ENGINE_MODES.KATZ_SLAB);
+
+  assert.equal(isJupiterSupportedMarket(findMarket('SOL-PERP')), true);
+  assert.equal(isJupiterSupportedMarket(findMarket('BTC-PERP')), true);
+  assert.equal(isJupiterSupportedMarket(findMarket('ETH-PERP')), true);
+  assert.equal(isJupiterSupportedMarket(findMarket('JUP-PERP')), false);
+  assert.equal(isJupiterSupportedMarket(findMarket('FED-CUT-DEC')), false);
+
+  const boundedBook = await fetchLiveOrderBook(findMarket('FED-CUT-DEC'), 8, { midPrice: 0.78 });
+  assert.equal(boundedBook.source, 'Katz Prop-AMM');
+  assert.ok(boundedBook.asks.length > 0 && boundedBook.bids.length > 0);
+});

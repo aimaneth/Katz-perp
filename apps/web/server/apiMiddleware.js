@@ -1,0 +1,214 @@
+import { handleMcpRequest } from '@katz/mcp';
+import {
+  CORS_HEADERS,
+  handleActionsTradeGet,
+  handleActionsTradePost,
+  handleBookGet,
+  handleCandlesGet,
+  handleHealthGet,
+  handleMainnetBalancesGet,
+  handleMainnetDecreasePost,
+  handleMainnetIncreasePost,
+  handleMainnetPoolInfoGet,
+  handleMainnetPositionsGet,
+  handleMainnetTradesGet,
+  handlePricesGet,
+  handleRpcProxyPost,
+  handleTradesGet,
+  handleVenuesGet
+} from './apiHandlers.js';
+
+export * from './apiHandlers.js';
+
+function mergeNonEmptyEnv(base = {}, extra = {}) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(extra || {})) {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      out[k] = String(v);
+    }
+  }
+  return out;
+}
+
+function readNodeBody(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      try {
+        const txt = Buffer.concat(chunks).toString('utf8');
+        resolve(txt ? JSON.parse(txt) : {});
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
+export function katzApiVitePlugin() {
+  let resolvedEnv = { ...process.env };
+
+  function attachMiddleware(server) {
+    server.middlewares.use(async (req, res, next) => {
+      const urlPath = (req.url || '').split('?')[0];
+      if (!urlPath.startsWith('/api/')) return next();
+
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204, CORS_HEADERS);
+        res.end();
+        return;
+      }
+
+      const host = req.headers.host || 'localhost:5173';
+      const origin = `http://${host}`;
+
+      try {
+        if (urlPath === '/api/health') {
+          const out = handleHealthGet(resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/prices') {
+          const out = await handlePricesGet(resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/candles') {
+          const out = await handleCandlesGet(req.url, origin);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/book') {
+          const out = await handleBookGet(req.url, origin);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/trades') {
+          const out = await handleTradesGet(req.url, origin);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/rpc' && req.method === 'POST') {
+          const out = await handleRpcProxyPost(req.url, origin, await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/pool-info') {
+          const out = await handleMainnetPoolInfoGet(req.url, origin);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/positions') {
+          const out = await handleMainnetPositionsGet(req.url, origin);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/trades') {
+          const out = await handleMainnetTradesGet(req.url, origin);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/balances') {
+          const out = await handleMainnetBalancesGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/increase' && req.method === 'POST') {
+          const out = await handleMainnetIncreasePost(await readNodeBody(req));
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/decrease' && req.method === 'POST') {
+          const out = await handleMainnetDecreasePost(await readNodeBody(req));
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/venues') {
+          const out = await handleVenuesGet();
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/actions/trade') {
+          const out =
+            req.method === 'POST'
+              ? await handleActionsTradePost(req.url, origin, await readNodeBody(req), resolvedEnv)
+              : await handleActionsTradeGet(req.url, origin);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mcp') {
+          if (req.method === 'GET') {
+            res.writeHead(200, { 'content-type': 'application/json', ...CORS_HEADERS });
+            res.end(
+              JSON.stringify({
+                name: 'katz-perps-mcp',
+                transport: 'streamable-http',
+                endpoint: `${origin}/api/mcp`
+              })
+            );
+            return;
+          }
+          const rpcBody = await readNodeBody(req);
+          const result = await handleMcpRequest(rpcBody, { headers: req.headers, origin });
+          if (result === null) {
+            res.writeHead(202, CORS_HEADERS);
+            res.end();
+            return;
+          }
+          res.writeHead(200, { 'content-type': 'application/json', ...CORS_HEADERS });
+          res.end(JSON.stringify(result));
+          return;
+        }
+
+        res.writeHead(404, { 'content-type': 'application/json', ...CORS_HEADERS });
+        res.end(JSON.stringify({ error: 'Not found' }));
+      } catch (err) {
+        res.writeHead(500, { 'content-type': 'application/json', ...CORS_HEADERS });
+        res.end(JSON.stringify({ error: err?.message || 'Internal error' }));
+      }
+    });
+  }
+
+  return {
+    name: 'katz-api-middleware',
+    async configResolved(config) {
+      try {
+        const { loadEnv } = await import('vite');
+        const fileEnv = loadEnv(config.mode, config.envDir || config.root, '');
+        resolvedEnv = mergeNonEmptyEnv(fileEnv, process.env);
+      } catch {
+        resolvedEnv = { ...process.env };
+      }
+    },
+    configureServer: attachMiddleware,
+    configurePreviewServer: attachMiddleware
+  };
+}
