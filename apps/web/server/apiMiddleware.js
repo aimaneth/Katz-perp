@@ -2,8 +2,18 @@ import { handleMcpRequest } from '@katz/mcp';
 import {
   CORS_HEADERS,
   getActionHeaders,
+  handleAccountComplianceRequestPost,
+  handleAccountComplianceWebhookPost,
+  handleAccountMeGet,
+  handleAccountProfilePost,
+  handleAccountSessionPost,
+  handleAccountSessionRevokePost,
+  handleAccountWalletLinkPost,
+  handleAccountWalletUnlinkPost,
   handleActionsTradeGet,
   handleActionsTradePost,
+  handleAdminAccountKycPost,
+  handleAdminCompliancePolicyPost,
   handleAdminConfigPost,
   handleAdminOverviewGet,
   handleBookGet,
@@ -34,6 +44,15 @@ import {
   handleReferralsMeGet,
   handleRpcProxyOptions,
   handleRpcProxyPost,
+  handleSpotBalancesGet,
+  handleSpotCandlesGet,
+  handleSpotDcaCancelPost,
+  handleSpotDcaCreatePost,
+  handleSpotDcaOrdersGet,
+  handleSpotLimitCancelPost,
+  handleSpotLimitCreatePost,
+  handleSpotLimitOrdersGet,
+  handleSpotTokensGet,
   handleTradesGet,
   handleVenuesGet
 } from './apiHandlers.js';
@@ -50,19 +69,21 @@ function mergeNonEmptyEnv(base = {}, extra = {}) {
   return out;
 }
 
-function readNodeBody(req) {
+function readNodeRawBody(req) {
   return new Promise((resolve) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
-      try {
-        const txt = Buffer.concat(chunks).toString('utf8');
-        resolve(txt ? JSON.parse(txt) : {});
-      } catch {
-        resolve({});
-      }
-    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
   });
+}
+
+async function readNodeBody(req) {
+  try {
+    const txt = await readNodeRawBody(req);
+    return txt ? JSON.parse(txt) : {};
+  } catch {
+    return {};
+  }
 }
 
 export function katzApiVitePlugin() {
@@ -186,7 +207,127 @@ export function katzApiVitePlugin() {
         }
 
         if (urlPath === '/api/mainnet/swap-tx' && req.method === 'POST') {
-          const out = await handleMainnetSwapTxPost(await readNodeBody(req), resolvedEnv);
+          const out = await handleMainnetSwapTxPost(await readNodeBody(req), resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/spot/tokens') {
+          const out = await handleSpotTokensGet(req.url, origin);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/spot/candles') {
+          const out = await handleSpotCandlesGet(req.url, origin);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/spot/balances') {
+          const out = await handleSpotBalancesGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/spot/limit/orders') {
+          const out = await handleSpotLimitOrdersGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/spot/limit/create' && req.method === 'POST') {
+          const out = await handleSpotLimitCreatePost(await readNodeBody(req), resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/spot/limit/cancel' && req.method === 'POST') {
+          const out = await handleSpotLimitCancelPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/spot/dca/orders') {
+          const out = await handleSpotDcaOrdersGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/spot/dca/create' && req.method === 'POST') {
+          const out = await handleSpotDcaCreatePost(await readNodeBody(req), resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/spot/dca/cancel' && req.method === 'POST') {
+          const out = await handleSpotDcaCancelPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/account/me' && req.method === 'GET') {
+          const out = await handleAccountMeGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/account/session' && req.method === 'POST') {
+          const out = await handleAccountSessionPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/account/session/revoke' && req.method === 'POST') {
+          const out = await handleAccountSessionRevokePost(await readNodeBody(req), resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/account/profile' && req.method === 'POST') {
+          const out = await handleAccountProfilePost(await readNodeBody(req), resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/account/wallets/link' && req.method === 'POST') {
+          const out = await handleAccountWalletLinkPost(await readNodeBody(req), resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/account/wallets/unlink' && req.method === 'POST') {
+          const out = await handleAccountWalletUnlinkPost(await readNodeBody(req), resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/account/compliance/request' && req.method === 'POST') {
+          const out = await handleAccountComplianceRequestPost(await readNodeBody(req), resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/account/compliance/webhook' && req.method === 'POST') {
+          const rawBody = await readNodeRawBody(req);
+          const out = await handleAccountComplianceWebhookPost(rawBody, resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
@@ -297,7 +438,7 @@ export function katzApiVitePlugin() {
         }
 
         if (urlPath === '/api/referrals/bind' && req.method === 'POST') {
-          const out = await handleReferralsBindPost(await readNodeBody(req), resolvedEnv);
+          const out = await handleReferralsBindPost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
@@ -312,13 +453,13 @@ export function katzApiVitePlugin() {
 
         if (urlPath === '/api/feed/post') {
           if (req.method === 'POST') {
-            const out = await handleFeedPost(await readNodeBody(req), resolvedEnv);
+            const out = await handleFeedPost(await readNodeBody(req), resolvedEnv, req.headers);
             res.writeHead(out.status, out.headers);
             res.end(JSON.stringify(out.body));
             return;
           }
           if (req.method === 'DELETE') {
-            const out = await handleFeedDelete(await readNodeBody(req), resolvedEnv);
+            const out = await handleFeedDelete(await readNodeBody(req), resolvedEnv, req.headers);
             res.writeHead(out.status, out.headers);
             res.end(JSON.stringify(out.body));
             return;
@@ -326,14 +467,14 @@ export function katzApiVitePlugin() {
         }
 
         if (urlPath === '/api/feed/delete' && req.method === 'POST') {
-          const out = await handleFeedDelete(await readNodeBody(req), resolvedEnv);
+          const out = await handleFeedDelete(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
         }
 
         if (urlPath === '/api/feed/like' && req.method === 'POST') {
-          const out = await handleFeedLikePost(await readNodeBody(req), resolvedEnv);
+          const out = await handleFeedLikePost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
@@ -348,6 +489,20 @@ export function katzApiVitePlugin() {
 
         if (urlPath === '/api/admin/config' && req.method === 'POST') {
           const out = await handleAdminConfigPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/admin/compliance-policy' && req.method === 'POST') {
+          const out = await handleAdminCompliancePolicyPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/admin/account-kyc' && req.method === 'POST') {
+          const out = await handleAdminAccountKycPost(await readNodeBody(req), resolvedEnv);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;

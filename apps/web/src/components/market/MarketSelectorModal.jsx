@@ -10,6 +10,7 @@ import { Search, X } from 'lucide-react';
 export const MarketSelectorModal = ({ isOpen, onClose }) => {
   const { markets, prices, setActiveMarketId, setActiveView, isMainnetDrift, isMainnetJupiter } = useKatz();
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('ALL');
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -22,14 +23,17 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return markets.filter(
-      (m) =>
+    return markets.filter((m) => {
+      if (category !== 'ALL' && m.category !== category) return false;
+      return (
         !q ||
         m.pair.toLowerCase().includes(q) ||
         formatPairText(m).toLowerCase().includes(q) ||
-        m.name.toLowerCase().includes(q)
-    );
-  }, [markets, query]);
+        m.name.toLowerCase().includes(q) ||
+        m.category.toLowerCase().includes(q)
+      );
+    });
+  }, [markets, query, category]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -45,13 +49,37 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search continuous & [0-1] outcome Slabs..."
+            placeholder="Search Crypto, Stocks (NVDA), Indices, Gold, FX..."
             autoFocus
             className="bg-transparent text-sm text-white placeholder-zinc-500 w-full focus:outline-none"
           />
           <button type="button" onClick={onClose} className="text-zinc-500 hover:text-white cursor-pointer">
             <X className="w-4 h-4" />
           </button>
+        </div>
+        <div className="flex items-center gap-1 px-3 py-2 border-y border-white/[0.05] overflow-x-auto thin-scrollbar">
+          {[
+            { id: 'ALL', label: 'All' },
+            { id: 'STOCKS', label: 'Stocks' },
+            { id: 'INDICES', label: 'Indices' },
+            { id: 'COMMODITIES', label: 'Commodities' },
+            { id: 'FOREX', label: 'Forex' },
+            { id: 'SOLANA', label: 'Solana' },
+            { id: 'MAJORS', label: 'Majors' },
+            { id: 'MEMES', label: 'Memes' },
+            { id: 'OUTCOME', label: 'Events' }
+          ].map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => setCategory(c.id)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                category === c.id ? 'bg-white/[0.12] text-white' : 'text-zinc-500 hover:text-zinc-200'
+              }`}
+            >
+              {c.label}
+            </button>
+          ))}
         </div>
         <div className="max-h-96 overflow-y-auto thin-scrollbar p-2 space-y-0.5">
           {list.map((m) => {

@@ -28,6 +28,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
 
   const navItems = [
     { id: 'trade', label: 'Trade' },
+    { id: 'spot', label: 'Spot' },
     { id: 'markets', label: 'Markets' },
     { id: 'leaderboard', label: 'Ranks' },
     { id: 'feed', label: 'Feed' },

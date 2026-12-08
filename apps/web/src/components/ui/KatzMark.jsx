@@ -4,13 +4,16 @@ const TOKEN_ICONS = {
   SOL: '/tokens/sol.png',
   WSOL: '/tokens/sol.png',
   BTC: '/tokens/btc.png',
+  WBTC: '/tokens/wbtc.png',
   ETH: '/tokens/eth.png',
+  WETH: '/tokens/weth.png',
   JUP: '/tokens/jup.png',
   JTO: '/tokens/jto.png',
   WIF: '/tokens/wif.png',
   BONK: '/tokens/bonk.png',
   HYPE: '/tokens/hype.png',
   USDC: '/tokens/usdc.png',
+  USDT: '/tokens/usdt.png',
   JITOSOL: '/tokens/jitosol.png',
   SOL300: '/tokens/sol300.svg',
   FEDCUT: '/tokens/fedcut.svg',
@@ -62,7 +65,51 @@ const TOKEN_ICONS = {
   PAXG: '/tokens/paxg.png',
   XMR: '/tokens/xmr.png',
   FARTCOIN: '/tokens/fartcoin.jpg',
-  VIRTUAL: '/tokens/virtual.png'
+  VIRTUAL: '/tokens/virtual.png',
+  KAITO: '/tokens/kaito.webp',
+  SHIB: '/tokens/shib.png',
+  // Tokenized Stocks & ETFs (xStocks + matching Perps)
+  NVDAX: '/tokens/nvdax.png',
+  NVDA: '/tokens/nvdax.png',
+  TSLAX: '/tokens/tslax.png',
+  TSLA: '/tokens/tslax.png',
+  AAPLX: '/tokens/aaplx.png',
+  AAPL: '/tokens/aaplx.png',
+  SPYX: '/tokens/spyx.png',
+  SP500: '/tokens/spyx.png',
+  QQQX: '/tokens/qqqx.png',
+  QQQ: '/tokens/qqqx.png',
+  GOOGLX: '/tokens/googlx.png',
+  GOOGL: '/tokens/googlx.png',
+  METAX: '/tokens/metax.png',
+  META: '/tokens/metax.png',
+  AMZNX: '/tokens/amznx.png',
+  AMZN: '/tokens/amznx.png',
+  MSFTX: '/tokens/msftx.png',
+  MSFT: '/tokens/msftx.png',
+  COINX: '/tokens/coinx.png',
+  COIN: '/tokens/coinx.png',
+  MSTRX: '/tokens/mstrx.png',
+  MSTR: '/tokens/mstrx.png',
+  HOODX: '/tokens/hoodx.png',
+  HOOD: '/tokens/hoodx.png',
+  PLTRX: '/tokens/pltrx.png',
+  PLTR: '/tokens/pltrx.png',
+  CRCLX: '/tokens/crclx.png',
+  CRCL: '/tokens/crclx.png',
+  GLDX: '/tokens/gldx.png',
+  MU: '/tokens/mu.png',
+  SPCX: '/tokens/spcx.webp',
+  URNM: '/tokens/urnm.png',
+  // Commodities & Forex Perps
+  XAU: '/tokens/xau.png',
+  XAG: '/tokens/xag.webp',
+  CL: '/tokens/cl.png',
+  NATGAS: '/tokens/natgas.png',
+  COPPER: '/tokens/copper.webp',
+  PLATINUM: '/tokens/platinum.png',
+  EURUSD: '/tokens/eurusd.png',
+  USDJPY: '/tokens/usdjpy.png'
 };
 
 export const KatzMark = ({ className = 'w-5 h-5' }) => (
@@ -74,9 +121,9 @@ export const KatzMark = ({ className = 'w-5 h-5' }) => (
   </svg>
 );
 
-export const CoinIcon = ({ symbol, size = 'w-6 h-6' }) => {
+export const CoinIcon = ({ symbol, size = 'w-6 h-6', logoUrl = '' }) => {
   const key = String(symbol || 'SOL').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-  const src = TOKEN_ICONS[key] || null;
+  const src = TOKEN_ICONS[key] || logoUrl || null;
   const [imgError, setImgError] = useState(false);
 
   useEffect(() => {

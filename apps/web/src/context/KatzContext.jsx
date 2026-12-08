@@ -50,8 +50,13 @@ import { formatUserError } from '../lib/errors';
 import { formatPairText } from '../lib/format';
 import {
   bindReferralSigned,
+  fetchAccountProfileData,
   fetchPublicPlatformConfig,
   fetchReferralDashboardData,
+  fetchSpotBalancesData,
+  getStoredSiwsSession,
+  loginSiwsSession,
+  revokeSiwsSessionApi,
   syncLeaderboardProfile
 } from '../lib/platformApi';
 
@@ -372,8 +377,26 @@ export function KatzProvider({ children }) {
     ],
     isAdmin: false,
     userFeeProfile: null,
+    compliancePolicy: {
+      mode: 'defi_open',
+      kycProvider: 'none',
+      sasIssuerPubkey: '',
+      blockedCountries: [],
+      products: {
+        crypto_perps: { label: 'Crypto Perpetuals', minKycTier: 0 },
+        equity_perps: { label: 'Stocks & Index Perps', minKycTier: 0 },
+        commodity_fx_perps: { label: 'Commodities & FX Perps', minKycTier: 0 },
+        crypto_spot: { label: 'Crypto Spot Swaps & Orders', minKycTier: 0 },
+        stock_spot: { label: 'Tokenized Stock Spot', minKycTier: 0 },
+        fiat_rails: { label: 'Fiat On/Off-Ramps', minKycTier: 1 }
+      }
+    },
     storageMode: 'memory'
   });
+  const [accountProfile, setAccountProfile] = useState(null);
+  const [siwsSession, setSiwsSession] = useState({ active: false, expiresAt: 0 });
+  const [spotBalances, setSpotBalances] = useState({ sol: 0, tokens: [], loading: false, fetchedAt: 0 });
+  const [activeSpotMint, setActiveSpotMint] = useState('Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh');
   const [referralStats, setReferralStats] = useState({
     referrerWallet: '',
     inviteeDiscountPct: 10,
@@ -435,10 +458,111 @@ export function KatzProvider({ children }) {
     }
   }, [wallet.isConnected, wallet.address, shouldTryApi, markApiUp]);
 
+  const refreshAccountProfile = useCallback(async () => {
+    if (!wallet.isConnected || !wallet.address || !shouldTryApi('platform')) {
+      setAccountProfile(null);
+      setSiwsSession({ active: false, expiresAt: 0 });
+      return null;
+    }
+    const stored = getStoredSiwsSession(wallet.address);
+    setSiwsSession(stored ? { active: true, expiresAt: stored.expiresAt } : { active: false, expiresAt: 0 });
+    try {
+      const profile = await fetchAccountProfileData(wallet.address);
+      markApiUp('platform');
+      setAccountProfile(profile);
+      if (profile?.compliancePolicy) {
+        setPlatformConfig((prev) => ({ ...prev, compliancePolicy: profile.compliancePolicy }));
+      }
+      return profile;
+    } catch {
+      return null;
+    }
+  }, [wallet.isConnected, wallet.address, shouldTryApi, markApiUp]);
+
+  const refreshSpotBalances = useCallback(async () => {
+    if (!wallet.isConnected || !wallet.address || !shouldTryApi('spot')) {
+      setSpotBalances({ sol: 0, tokens: [], loading: false, fetchedAt: 0 });
+      return null;
+    }
+    setSpotBalances((prev) => ({ ...prev, loading: true }));
+    try {
+      const targetCluster = isMainnetLive ? 'mainnet-beta' : 'mainnet-beta';
+      const data = await fetchSpotBalancesData(wallet.address, targetCluster);
+      markApiUp('spot');
+      const next = {
+        sol: Number(data.sol || 0),
+        tokens: Array.isArray(data.tokens) ? data.tokens : [],
+        loading: false,
+        fetchedAt: Date.now()
+      };
+      setSpotBalances(next);
+      return next;
+    } catch {
+      setSpotBalances((prev) => ({ ...prev, loading: false }));
+      return null;
+    }
+  }, [wallet.isConnected, wallet.address, isMainnetLive, shouldTryApi, markApiUp]);
+
   useEffect(() => {
     refreshPlatformConfig();
     refreshReferralStats();
-  }, [refreshPlatformConfig, refreshReferralStats]);
+    refreshAccountProfile();
+    refreshSpotBalances();
+  }, [refreshPlatformConfig, refreshReferralStats, refreshAccountProfile, refreshSpotBalances]);
+
+  const signInWithSolana = useCallback(async () => {
+    if (!wallet.isConnected || !wallet.address) {
+      setIsConnectModalOpen(true);
+      return null;
+    }
+    try {
+      const res = await loginSiwsSession(wallet);
+      setSiwsSession({ active: true, expiresAt: Number(res.expiresAt || 0) });
+      await refreshAccountProfile();
+      pushToast('SIWS Session Active', 'Signed in for 7 days with zero recurring popups.', 'success');
+      return res;
+    } catch (err) {
+      pushToast('SIWS Sign-In Failed', formatUserError(err), 'error');
+      return null;
+    }
+  }, [wallet, refreshAccountProfile, pushToast]);
+
+  const signOutSiws = useCallback(
+    async (revokeAll = false) => {
+      if (!wallet.isConnected || !wallet.address) return false;
+      try {
+        await revokeSiwsSessionApi({ wallet, revokeAll });
+        setSiwsSession({ active: false, expiresAt: 0 });
+        await refreshAccountProfile();
+        pushToast('Session Signed Out', revokeAll ? 'All active SIWS sessions revoked.' : 'Session token revoked.', 'info');
+        return true;
+      } catch (err) {
+        pushToast('Sign-Out Failed', formatUserError(err), 'error');
+        return false;
+      }
+    },
+    [wallet, refreshAccountProfile, pushToast]
+  );
+
+  const openSpotMarket = useCallback((mintOrSymbol) => {
+    if (mintOrSymbol) setActiveSpotMint(String(mintOrSymbol).trim());
+    setActiveView('spot');
+  }, []);
+
+  const signAndSendRawBase64Tx = useCallback(
+    async (serializedTxBase64) => {
+      if (!wallet.isConnected || !wallet.address) {
+        setIsConnectModalOpen(true);
+        throw new Error('Connect a Solana wallet first.');
+      }
+      return signAndSendSerializedBase64WithWallet({
+        wallet,
+        transport: transportRef.current,
+        serializedTxBase64
+      });
+    },
+    [wallet]
+  );
 
   const syncTraderLeaderboardStats = useCallback(
     async (customHandle = '') => {
@@ -3314,6 +3438,17 @@ export function KatzProvider({ children }) {
     copyReferralLink,
     platformConfig,
     refreshPlatformConfig,
+    accountProfile,
+    refreshAccountProfile,
+    siwsSession,
+    signInWithSolana,
+    signOutSiws,
+    spotBalances,
+    refreshSpotBalances,
+    activeSpotMint,
+    setActiveSpotMint,
+    openSpotMarket,
+    signAndSendRawBase64Tx,
     referralStats,
     refreshReferralStats,
     bindReferrerWallet,

@@ -1,7 +1,7 @@
 import React from 'react';
 import { useKatz } from '../../context/KatzContext';
 import { useViewportLayout } from '../../hooks/useMediaQuery';
-import { BarChart2, Layers, Trophy, MessageSquare, Briefcase } from 'lucide-react';
+import { ArrowLeftRight, BarChart2, Layers, MessageSquare, Briefcase } from 'lucide-react';
 
 export const MobileBottomNav = () => {
   const { activeView, setActiveView } = useKatz();
@@ -10,11 +10,11 @@ export const MobileBottomNav = () => {
   if (isTabletOrUp || isCompactLandscape) return null;
 
   const items = [
-    { id: 'trade', label: 'Trade', icon: BarChart2 },
+    { id: 'trade', label: 'Perps', icon: BarChart2 },
+    { id: 'spot', label: 'Spot', icon: ArrowLeftRight },
     { id: 'markets', label: 'Markets', icon: Layers },
-    { id: 'leaderboard', label: 'Ranks', icon: Trophy },
     { id: 'feed', label: 'Feed', icon: MessageSquare },
-    { id: 'portfolio', label: 'Portfolio', icon: Briefcase }
+    { id: 'portfolio', label: 'Account', icon: Briefcase }
   ];
 
   return (

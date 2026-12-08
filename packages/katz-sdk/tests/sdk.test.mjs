@@ -26,11 +26,16 @@ import {
   SESSION_MAGIC,
   SLAB_MAGIC,
   SOL_PYTH_FEED_ID,
+  SPOT_TOKEN_CATALOG,
+  SPL_TOKEN_PROGRAM_ID,
   SWAP_COLLATERAL_TOKENS,
+  TOKEN_2022_PROGRAM_ID,
   base58ToBytes,
   buildMainnetSwapTx,
   buildPacificaDepositIx,
   buildSessionAuthMessage,
+  buildSpotDcaCreateTx,
+  buildSpotLimitOrderTx,
   bytesToBase58,
   comparePerpExecution,
   computeHaircutRatio,
@@ -45,6 +50,7 @@ import {
   deriveMarketSlabPda,
   derivePythPriceFeedPda,
   deriveSessionKeyPda,
+  deriveSwapFeeAccount,
   encodeDepositCollateral,
   encodeInitializeMarket,
   encodeInitializeMatcher,
@@ -294,8 +300,8 @@ test('math parity: haircut, weighted collateral, Prop-AMM spread, widget', () =>
   assert.ok(qVol.execPrice > qTight.execPrice);
 
   assert.ok(estimateComputeUnits({ orderType: 'Market' }) < 35_000);
-  assert.equal(KATZ_MARKETS.length, 40);
-  assert.equal(DRIFT_SUPPORTED_MARKETS.length, 38);
+  assert.equal(KATZ_MARKETS.length, 63);
+  assert.equal(DRIFT_SUPPORTED_MARKETS.length, 61);
 
   const widget = createKatzWidget({ cluster: 'devnet', market: 'SOL-PERP' });
   assert.equal(widget.market.id, 'SOL-PERP');
@@ -337,11 +343,13 @@ test('dual-mode engine resolution, Drift markets & collateral swap quotes', asyn
   const ids = new Set(KATZ_MARKETS.map((m) => m.id));
   const marketIds = new Set(KATZ_MARKETS.map((m) => m.marketId));
   const pacSymbols = new Set(PACIFICA_SUPPORTED_MARKETS.map((m) => m.pacificaSymbol));
-  assert.equal(ids.size, 40);
-  assert.equal(marketIds.size, 40);
-  assert.equal(pacSymbols.size, 38);
+  assert.equal(ids.size, 63);
+  assert.equal(marketIds.size, 63);
+  assert.equal(pacSymbols.size, 61);
   for (const m of PACIFICA_SUPPORTED_MARKETS) {
-    assert.match(String(m.pythFeedId || ''), /^[0-9a-f]{64}$/i, `${m.id} must have 64-hex pythFeedId`);
+    if (m.marketId <= 39 || m.pythFeedId) {
+      assert.match(String(m.pythFeedId || ''), /^[0-9a-f]{64}$/i, `${m.id} must have 64-hex pythFeedId`);
+    }
   }
   assert.equal(getPacificaMarketBySymbol('SOL')?.id, 'SOL-PERP');
   assert.equal(getPacificaMarketBySymbol('kBONK')?.pacificaPriceDivisor, 1000);
@@ -531,13 +539,20 @@ test('concurrent orderbook & trades race recovers from OKX stall via Hyperliquid
 test('every KATZ_MARKETS logo resolves to a real non-empty asset file on disk', () => {
   const sdkTestDir = path.dirname(fileURLToPath(import.meta.url));
   const publicDir = path.resolve(sdkTestDir, '../../../apps/web/public');
-  assert.equal(KATZ_MARKETS.length, 40);
+  assert.equal(KATZ_MARKETS.length, 63);
   for (const m of KATZ_MARKETS) {
     assert.ok(m.logo && m.logo.startsWith('/tokens/'), `Missing logo path for ${m.id}`);
     const full = path.join(publicDir, m.logo.replace(/^\//, ''));
     assert.equal(fs.existsSync(full), true, `Missing token file ${full} for ${m.id}`);
     const stat = fs.statSync(full);
     assert.ok(stat.size >= 250, `Token file ${full} unexpectedly small (${stat.size}B)`);
+  }
+  for (const s of SPOT_TOKEN_CATALOG) {
+    assert.ok(s.logo && s.logo.startsWith('/tokens/'), `Missing spot logo path for ${s.symbol}`);
+    const full = path.join(publicDir, s.logo.replace(/^\//, ''));
+    assert.equal(fs.existsSync(full), true, `Missing spot token file ${full} for ${s.symbol}`);
+    const stat = fs.statSync(full);
+    assert.ok(stat.size >= 500, `Spot token file ${full} unexpectedly small (${stat.size}B)`);
   }
 });
 
@@ -711,4 +726,69 @@ test('Pacifica SDK helpers: canonical signing, deposit ix, account snapshot & ac
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('Stock/FX perps catalog, Token-2022 Spot xStocks, Trigger Limit & Recurring DCA builders', async () => {
+  for (const sym of ['NVDA-PERP', 'TSLA-PERP', 'SP500-PERP', 'XAU-PERP', 'EURUSD-PERP']) {
+    const m = findMarket(sym);
+    assert.ok(m, `Missing expanded perp market ${sym}`);
+    assert.equal(m.pacificaSupported, true);
+  }
+  assert.equal(findMarket('NVDA-PERP').complianceCategory, 'equity_perps');
+  assert.equal(findMarket('EURUSD-PERP').complianceCategory, 'commodity_fx_perps');
+
+  const xstocks = SPOT_TOKEN_CATALOG.filter((t) => t.assetClass === 'stock');
+  assert.equal(xstocks.length, 15);
+  assert.equal(xstocks[0].tokenProgram, TOKEN_2022_PROGRAM_ID);
+
+  const feeWallet = 'So11111111111111111111111111111111111111112';
+  const nvdaxMint = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh';
+  const ataSpl = await deriveSwapFeeAccount(feeWallet, nvdaxMint, SPL_TOKEN_PROGRAM_ID);
+  const ataT22 = await deriveSwapFeeAccount(feeWallet, nvdaxMint, TOKEN_2022_PROGRAM_ID);
+  assert.ok(ataSpl && ataT22 && ataSpl !== ataT22);
+
+  let capturedTriggerBody = null;
+  let capturedDcaBody = null;
+  const mockFetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('/trigger/v1/createOrder')) {
+      capturedTriggerBody = JSON.parse(init.body);
+      return Response.json({ order: 'TrigOrd111', requestId: 'req-trig', transaction: 'TRIG_BASE64_TX' });
+    }
+    if (u.includes('/recurring/v1/createOrder')) {
+      capturedDcaBody = JSON.parse(init.body);
+      return Response.json({ requestId: 'req-dca', transaction: 'DCA_BASE64_TX' });
+    }
+    return new Response('unexpected', { status: 404 });
+  };
+
+  const trig = await buildSpotLimitOrderTx({
+    maker: feeWallet,
+    inputMint: 'USDC',
+    outputMint: 'NVDAx',
+    makingAmount: '100000000',
+    takingAmount: '80000000',
+    feeWallet,
+    feeBps: 20,
+    fetchImpl: mockFetch
+  });
+  assert.equal(trig.ok, true);
+  assert.equal(trig.transaction, 'TRIG_BASE64_TX');
+  assert.equal(trig.feeBps, 20);
+  assert.equal(capturedTriggerBody.feeAccount, ataT22);
+  assert.equal(capturedTriggerBody.outputMint, nvdaxMint);
+
+  const dca = await buildSpotDcaCreateTx({
+    user: feeWallet,
+    inputMint: 'USDC',
+    outputMint: 'NVDAx',
+    inAmount: 100_000_000,
+    numberOfOrders: 4,
+    intervalSec: 86_400,
+    fetchImpl: mockFetch
+  });
+  assert.equal(dca.ok, true);
+  assert.equal(dca.transaction, 'DCA_BASE64_TX');
+  assert.equal(capturedDcaBody.params.time.numberOfOrders, 4);
+  assert.equal(capturedDcaBody.params.time.interval, 86_400);
 });

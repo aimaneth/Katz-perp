@@ -1,4 +1,10 @@
-import { CORS_HEADERS, handleAdminConfigPost, handleAdminOverviewGet } from '../../../server/apiHandlers.js';
+import {
+  CORS_HEADERS,
+  handleAdminAccountKycPost,
+  handleAdminCompliancePolicyPost,
+  handleAdminConfigPost,
+  handleAdminOverviewGet
+} from '../../../server/apiHandlers.js';
 
 export async function onRequest(context) {
   const { request, env, params } = context;
@@ -18,6 +24,16 @@ export async function onRequest(context) {
   if (action === 'config' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     const out = await handleAdminConfigPost(body, env);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+  }
+  if (action === 'compliance-policy' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const out = await handleAdminCompliancePolicyPost(body, env);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+  }
+  if (action === 'account-kyc' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const out = await handleAdminAccountKycPost(body, env);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
 

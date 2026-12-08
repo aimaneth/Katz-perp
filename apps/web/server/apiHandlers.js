@@ -1,9 +1,14 @@
 import {
   KATZ_MARKETS,
   KatzTransport,
+  SPOT_TOKEN_CATALOG,
+  buildCancelSpotLimitOrderTx,
   buildJupiterDecreaseTx,
   buildJupiterIncreaseTx,
   buildMainnetSwapTx,
+  buildSpotDcaCancelTx,
+  buildSpotDcaCreateTx,
+  buildSpotLimitOrderTx,
   fetchGlobalTickerStats,
   fetchJupiterPoolInfo,
   fetchJupiterPositions,
@@ -19,26 +24,46 @@ import {
   fetchPacificaUserHistory,
   fetchPythLatestPrices,
   fetchSolanaWalletBalances,
+  fetchSpotDcaOrders,
+  fetchSpotLimitOrders,
+  fetchSpotTokenCandles,
+  fetchSpotTokenPrices,
+  fetchWalletSpotBalances,
   findMarket,
+  findSpotToken,
   forwardPacificaSignedPost,
   isLiveDeployedProgram,
   resolveActiveEngine,
+  searchSpotTokens,
   submitSwiftOrderPayload
 } from '@katz/sdk';
 import {
+  adminUpdateAccountCompliance,
   bindReferral,
+  checkProductCompliance,
   createFeedPost,
+  createSiwsSession,
   deleteFeedPost,
+  getAccountProfile,
   getAdminOverview,
+  getCompliancePolicy,
   getLeaderboard,
   getPlatformConfig,
   getReferralDashboard,
   isAdminWallet,
+  linkSecondaryWallet,
   listFeedPosts,
+  processComplianceWebhook,
   resolveUserFeeProfile,
+  revokeSiwsSession,
+  saveCompliancePolicy,
   savePlatformConfig,
+  submitComplianceRequest,
   syncTraderStats,
   toggleFeedLike,
+  unlinkSecondaryWallet,
+  updateAccountProfile,
+  verifyAuthOrSignedAction,
   verifySignedWalletAction
 } from './platformStore.js';
 
@@ -86,6 +111,8 @@ const ALLOWED_RPC_METHODS = new Set([
 let venueCache = { ts: 0, data: null };
 let pricesCache = { ts: 0, data: null };
 let pacificaInfoCache = { ts: 0, data: null };
+let spotCatalogCache = { ts: 0, data: null };
+const spotCandlesCache = new Map();
 const candlesCache = new Map();
 const bookCache = new Map();
 const tradesCache = new Map();
@@ -708,9 +735,25 @@ export async function handleMainnetSwapQuoteGet(reqUrl, origin, env = {}) {
   }
 }
 
-export async function handleMainnetSwapTxPost(bodyJson = {}, env = {}) {
+function detectSpotComplianceProduct(inMintOrSym, outMintOrSym) {
+  const inTok = findSpotToken(inMintOrSym);
+  const outTok = findSpotToken(outMintOrSym);
+  if (inTok?.assetClass === 'stock' || outTok?.assetClass === 'stock') {
+    return 'stock_spot';
+  }
+  return 'crypto_spot';
+}
+
+export async function handleMainnetSwapTxPost(bodyJson = {}, env = {}, reqHeaders = {}) {
   try {
     const taker = String(bodyJson?.userPublicKey || bodyJson?.walletAddress || '').trim();
+    const rawIn = bodyJson?.inputMint || bodyJson?.quoteResponse?.inputMint || '';
+    const rawOut = bodyJson?.outputMint || bodyJson?.quoteResponse?.outputMint || '';
+    await checkProductCompliance(env, {
+      wallet: taker,
+      productKey: detectSpotComplianceProduct(rawIn, rawOut),
+      countryHeader: getHeader(reqHeaders, 'cf-ipcountry')
+    });
     const feeCfg = await resolveSwapFeeEnv(env, taker);
     const tx = await buildMainnetSwapTx({
       quoteResponse: bodyJson?.quoteResponse || null,
@@ -729,7 +772,7 @@ export async function handleMainnetSwapTxPost(bodyJson = {}, env = {}) {
     };
   } catch (err) {
     return {
-      status: 400,
+      status: err?.status || 400,
       headers: { 'content-type': 'application/json', ...CORS_HEADERS },
       body: { ok: false, error: err?.message || 'Swap transaction build failed' }
     };
@@ -1010,7 +1053,7 @@ export async function handlePublicConfigGet(reqUrl, origin, env = {}) {
   try {
     const url = new URL(reqUrl, origin);
     const wallet = String(url.searchParams.get('wallet') || '').trim();
-    const cfg = await getPlatformConfig(env);
+    const [cfg, compliancePolicy] = await Promise.all([getPlatformConfig(env), getCompliancePolicy(env)]);
     const isAdmin = wallet ? isAdminWallet(wallet, env) : false;
     const userFeeProfile = wallet ? await resolveUserFeeProfile(env, wallet).catch(() => null) : null;
     return {
@@ -1019,6 +1062,7 @@ export async function handlePublicConfigGet(reqUrl, origin, env = {}) {
       body: {
         ok: true,
         ...cfg,
+        compliancePolicy,
         isAdmin,
         ...(userFeeProfile ? { userFeeProfile } : {})
       }
@@ -1093,18 +1137,17 @@ export async function handleReferralsMeGet(reqUrl, origin, env = {}) {
   }
 }
 
-export async function handleReferralsBindPost(bodyJson = {}, env = {}) {
+export async function handleReferralsBindPost(bodyJson = {}, env = {}, reqHeaders = {}) {
   try {
-    const wallet = await verifySignedWalletAction({
-      wallet: bodyJson?.wallet,
-      action: 'bind_referral',
-      timestamp: bodyJson?.timestamp,
-      signature: bodyJson?.signature,
-      payload: bodyJson?.payload || {}
+    const { wallet } = await verifyAuthOrSignedAction(env, {
+      reqHeaders,
+      bodyJson,
+      action: 'bind_referral'
     });
+    const payload = bodyJson?.payload || bodyJson || {};
     const dash = await bindReferral(env, {
       wallet,
-      referrerWallet: bodyJson?.payload?.referrerWallet
+      referrerWallet: payload?.referrerWallet
     });
     return {
       status: 200,
@@ -1145,18 +1188,16 @@ export async function handleFeedGet(reqUrl, origin, env = {}) {
   }
 }
 
-export async function handleFeedPost(bodyJson = {}, env = {}) {
+export async function handleFeedPost(bodyJson = {}, env = {}, reqHeaders = {}) {
   try {
-    const wallet = await verifySignedWalletAction({
-      wallet: bodyJson?.wallet,
-      action: 'create_post',
-      timestamp: bodyJson?.timestamp,
-      signature: bodyJson?.signature,
-      payload: bodyJson?.payload || {}
+    const { wallet } = await verifyAuthOrSignedAction(env, {
+      reqHeaders,
+      bodyJson,
+      action: 'create_post'
     });
     const res = await createFeedPost(env, {
       wallet,
-      ...(bodyJson?.payload || {})
+      ...(bodyJson?.payload || bodyJson || {})
     });
     return {
       status: 200,
@@ -1172,18 +1213,17 @@ export async function handleFeedPost(bodyJson = {}, env = {}) {
   }
 }
 
-export async function handleFeedLikePost(bodyJson = {}, env = {}) {
+export async function handleFeedLikePost(bodyJson = {}, env = {}, reqHeaders = {}) {
   try {
-    const wallet = await verifySignedWalletAction({
-      wallet: bodyJson?.wallet,
-      action: 'like_post',
-      timestamp: bodyJson?.timestamp,
-      signature: bodyJson?.signature,
-      payload: bodyJson?.payload || {}
+    const { wallet } = await verifyAuthOrSignedAction(env, {
+      reqHeaders,
+      bodyJson,
+      action: 'like_post'
     });
+    const payload = bodyJson?.payload || bodyJson || {};
     const res = await toggleFeedLike(env, {
       wallet,
-      postId: bodyJson?.payload?.postId
+      postId: payload?.postId
     });
     return {
       status: 200,
@@ -1199,18 +1239,17 @@ export async function handleFeedLikePost(bodyJson = {}, env = {}) {
   }
 }
 
-export async function handleFeedDelete(bodyJson = {}, env = {}) {
+export async function handleFeedDelete(bodyJson = {}, env = {}, reqHeaders = {}) {
   try {
-    const wallet = await verifySignedWalletAction({
-      wallet: bodyJson?.wallet,
-      action: 'delete_post',
-      timestamp: bodyJson?.timestamp,
-      signature: bodyJson?.signature,
-      payload: bodyJson?.payload || {}
+    const { wallet } = await verifyAuthOrSignedAction(env, {
+      reqHeaders,
+      bodyJson,
+      action: 'delete_post'
     });
+    const payload = bodyJson?.payload || bodyJson || {};
     const res = await deleteFeedPost(env, {
       wallet,
-      postId: bodyJson?.payload?.postId,
+      postId: payload?.postId,
       isAdmin: isAdminWallet(wallet, env)
     });
     return {
@@ -1273,6 +1312,561 @@ export async function handleAdminConfigPost(bodyJson = {}, env = {}) {
       status: err?.status || 400,
       headers: { 'content-type': 'application/json', ...CORS_HEADERS },
       body: { ok: false, error: err?.message || 'Failed to save platform config' }
+    };
+  }
+}
+
+export async function handleAdminCompliancePolicyPost(bodyJson = {}, env = {}) {
+  try {
+    const wallet = await verifySignedWalletAction({
+      wallet: bodyJson?.wallet,
+      action: 'admin_compliance_policy',
+      timestamp: bodyJson?.timestamp,
+      signature: bodyJson?.signature,
+      payload: bodyJson?.payload || {}
+    });
+    const compliancePolicy = await saveCompliancePolicy(env, bodyJson?.payload || {}, wallet);
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: true, compliancePolicy }
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to update compliance policy' }
+    };
+  }
+}
+
+export async function handleAdminAccountKycPost(bodyJson = {}, env = {}) {
+  try {
+    const wallet = await verifySignedWalletAction({
+      wallet: bodyJson?.wallet,
+      action: 'admin_account_kyc',
+      timestamp: bodyJson?.timestamp,
+      signature: bodyJson?.signature,
+      payload: bodyJson?.payload || {}
+    });
+    const payload = bodyJson?.payload || {};
+    const profile = await adminUpdateAccountCompliance(env, {
+      adminWallet: wallet,
+      targetWallet: payload.targetWallet,
+      kycTier: payload.kycTier,
+      kycStatus: payload.kycStatus,
+      provider: payload.provider,
+      jurisdictionCountry: payload.jurisdictionCountry,
+      attestationPda: payload.attestationPda,
+      externalRefId: payload.externalRefId
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: profile
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to update account compliance status' }
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Spot Terminal Handlers (Crypto + Tokenized xStocks + Limit + DCA)
+// ---------------------------------------------------------------------------
+
+export function resetSpotCachesForTests() {
+  spotCatalogCache = { ts: 0, data: null };
+  spotCandlesCache.clear();
+}
+
+export async function handleSpotTokensGet(reqUrl, origin) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const q = String(url.searchParams.get('q') || url.searchParams.get('query') || '').trim();
+    if (q) {
+      const results = await searchSpotTokens(q);
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: true, query: q, tokens: results }
+      };
+    }
+
+    const now = Date.now();
+    if (spotCatalogCache.data && now - spotCatalogCache.ts <= 10_000) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: spotCatalogCache.data
+      };
+    }
+
+    let priceMap = {};
+    try {
+      priceMap = await fetchSpotTokenPrices(SPOT_TOKEN_CATALOG.map((t) => t.mint));
+    } catch {
+      priceMap = {};
+    }
+
+    const tokens = SPOT_TOKEN_CATALOG.map((t) => {
+      const p = priceMap[t.mint];
+      return {
+        ...t,
+        usdPrice: p?.usdPrice ?? t.initialPrice,
+        priceChange24h: p?.priceChange24h ?? null,
+        liquidity: p?.liquidity ?? 0
+      };
+    });
+
+    const payload = { ok: true, fetchedAt: now, tokens };
+    if (Object.keys(priceMap).length > 0) {
+      spotCatalogCache = { ts: now, data: payload };
+    }
+
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: payload
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 500,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load spot token catalog' }
+    };
+  }
+}
+
+export async function handleSpotCandlesGet(reqUrl, origin) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const mintOrSym = String(url.searchParams.get('mint') || 'NVDAx').trim();
+    const known = findSpotToken(mintOrSym);
+    const mint = known?.mint || mintOrSym;
+    const rawInt = url.searchParams.get('interval') || '1h';
+    const interval = VALID_CANDLE_INTERVALS.has(rawInt) ? rawInt : '1h';
+    const limit = Math.min(300, Math.max(20, Math.round(Number(url.searchParams.get('limit') || 120))));
+    const key = `${mint}:${interval}:${limit}`;
+    const now = Date.now();
+
+    const hit = spotCandlesCache.get(key);
+    if (hit && now - hit.ts <= 30_000) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: hit.data
+      };
+    }
+
+    const res = await fetchSpotTokenCandles(mint, interval, limit);
+    const payload = { ok: true, mint, interval, ...res };
+    if (res.candles.length > 0) {
+      if (spotCandlesCache.size >= 80) {
+        const oldest = spotCandlesCache.keys().next().value;
+        if (oldest) spotCandlesCache.delete(oldest);
+      }
+      spotCandlesCache.set(key, { ts: now, data: payload });
+    }
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: payload
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load spot candles' }
+    };
+  }
+}
+
+export async function handleSpotBalancesGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const wallet = String(url.searchParams.get('wallet') || url.searchParams.get('owner') || '').trim();
+    const cluster = url.searchParams.get('cluster') === 'devnet' ? 'devnet' : 'mainnet-beta';
+    const { rpcUrl } = resolveClusterRpcUrl(cluster, env);
+    const out = await fetchWalletSpotBalances(rpcUrl, wallet);
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: true, cluster, ...out }
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to fetch wallet spot balances' }
+    };
+  }
+}
+
+export async function handleSpotLimitOrdersGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const user = String(url.searchParams.get('wallet') || url.searchParams.get('user') || '').trim();
+    const orderStatus = url.searchParams.get('status') || url.searchParams.get('orderStatus') || 'active';
+    const page = Number(url.searchParams.get('page') || 1);
+    const res = await fetchSpotLimitOrders({
+      user,
+      orderStatus,
+      page,
+      apiKey: String(env?.JUPITER_API_KEY || '').trim()
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: res
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to fetch spot limit orders' }
+    };
+  }
+}
+
+export async function handleSpotLimitCreatePost(bodyJson = {}, env = {}, reqHeaders = {}) {
+  try {
+    const maker = String(bodyJson?.maker || bodyJson?.userPublicKey || bodyJson?.wallet || '').trim();
+    const productKey = detectSpotComplianceProduct(bodyJson?.inputMint, bodyJson?.outputMint);
+    await checkProductCompliance(env, {
+      wallet: maker,
+      productKey,
+      countryHeader: getHeader(reqHeaders, 'cf-ipcountry')
+    });
+    const feeCfg = await resolveSwapFeeEnv(env, maker);
+    const out = await buildSpotLimitOrderTx({
+      maker,
+      payer: bodyJson?.payer || maker,
+      inputMint: bodyJson?.inputMint,
+      outputMint: bodyJson?.outputMint,
+      makingAmount: bodyJson?.makingAmount,
+      takingAmount: bodyJson?.takingAmount,
+      expiredAt: bodyJson?.expiredAt || null,
+      feeWallet: feeCfg.feeWallet,
+      feeBps: feeCfg.feeBps,
+      apiKey: feeCfg.apiKey
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to build spot limit order' }
+    };
+  }
+}
+
+export async function handleSpotLimitCancelPost(bodyJson = {}, env = {}) {
+  try {
+    const out = await buildCancelSpotLimitOrderTx({
+      maker: bodyJson?.maker || bodyJson?.wallet,
+      order: bodyJson?.order || bodyJson?.orderKey,
+      apiKey: String(env?.JUPITER_API_KEY || '').trim()
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to cancel spot limit order' }
+    };
+  }
+}
+
+export async function handleSpotDcaOrdersGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const user = String(url.searchParams.get('wallet') || url.searchParams.get('user') || '').trim();
+    const orderStatus = url.searchParams.get('status') || url.searchParams.get('orderStatus') || 'active';
+    const page = Number(url.searchParams.get('page') || 1);
+    const res = await fetchSpotDcaOrders({
+      user,
+      orderStatus,
+      page,
+      apiKey: String(env?.JUPITER_API_KEY || '').trim()
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: res
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to fetch recurring DCA plans' }
+    };
+  }
+}
+
+export async function handleSpotDcaCreatePost(bodyJson = {}, env = {}, reqHeaders = {}) {
+  try {
+    const user = String(bodyJson?.user || bodyJson?.userPublicKey || bodyJson?.wallet || '').trim();
+    const productKey = detectSpotComplianceProduct(bodyJson?.inputMint, bodyJson?.outputMint);
+    await checkProductCompliance(env, {
+      wallet: user,
+      productKey,
+      countryHeader: getHeader(reqHeaders, 'cf-ipcountry')
+    });
+    const out = await buildSpotDcaCreateTx({
+      user,
+      inputMint: bodyJson?.inputMint,
+      outputMint: bodyJson?.outputMint,
+      inAmount: bodyJson?.inAmount,
+      numberOfOrders: bodyJson?.numberOfOrders,
+      intervalSec: bodyJson?.intervalSec,
+      minPrice: bodyJson?.minPrice ?? null,
+      maxPrice: bodyJson?.maxPrice ?? null,
+      startAt: bodyJson?.startAt ?? null,
+      apiKey: String(env?.JUPITER_API_KEY || '').trim()
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to create recurring DCA plan' }
+    };
+  }
+}
+
+export async function handleSpotDcaCancelPost(bodyJson = {}, env = {}) {
+  try {
+    const out = await buildSpotDcaCancelTx({
+      user: bodyJson?.user || bodyJson?.wallet,
+      order: bodyJson?.order || bodyJson?.orderKey,
+      apiKey: String(env?.JUPITER_API_KEY || '').trim()
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to cancel recurring DCA plan' }
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Unified DeFi / CeDeFi Account Handlers
+// ---------------------------------------------------------------------------
+
+export async function handleAccountMeGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const wallet = String(url.searchParams.get('wallet') || url.searchParams.get('owner') || '').trim();
+    const profile = await getAccountProfile(env, wallet);
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: profile
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load account profile' }
+    };
+  }
+}
+
+export async function handleAccountSessionPost(bodyJson = {}, env = {}) {
+  try {
+    const out = await createSiwsSession(env, {
+      wallet: bodyJson?.wallet,
+      timestamp: bodyJson?.timestamp,
+      signature: bodyJson?.signature,
+      payload: bodyJson?.payload || {}
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 401,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'SIWS login failed' }
+    };
+  }
+}
+
+export async function handleAccountSessionRevokePost(bodyJson = {}, env = {}, reqHeaders = {}) {
+  try {
+    const out = await revokeSiwsSession(env, {
+      reqHeaders,
+      bodyJson,
+      revokeAll: Boolean(bodyJson?.revokeAll || bodyJson?.payload?.revokeAll)
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to revoke session' }
+    };
+  }
+}
+
+export async function handleAccountProfilePost(bodyJson = {}, env = {}, reqHeaders = {}) {
+  try {
+    const { wallet } = await verifyAuthOrSignedAction(env, {
+      reqHeaders,
+      bodyJson,
+      action: 'update_profile'
+    });
+    const payload = bodyJson?.payload || bodyJson || {};
+    const profile = await updateAccountProfile(env, {
+      wallet,
+      handle: payload.handle,
+      jurisdictionCountry: payload.jurisdictionCountry
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: profile
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to update account profile' }
+    };
+  }
+}
+
+export async function handleAccountWalletLinkPost(bodyJson = {}, env = {}, reqHeaders = {}) {
+  try {
+    const { wallet } = await verifyAuthOrSignedAction(env, {
+      reqHeaders,
+      bodyJson,
+      action: 'link_wallet_primary'
+    });
+    const payload = bodyJson?.payload || bodyJson || {};
+    const profile = await linkSecondaryWallet(env, {
+      primaryWallet: wallet,
+      secondaryWallet: payload.secondaryWallet,
+      secondaryTimestamp: payload.secondaryTimestamp,
+      secondarySignature: payload.secondarySignature,
+      label: payload.label,
+      custodyType: payload.custodyType
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: profile
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to link wallet' }
+    };
+  }
+}
+
+export async function handleAccountWalletUnlinkPost(bodyJson = {}, env = {}, reqHeaders = {}) {
+  try {
+    const { wallet } = await verifyAuthOrSignedAction(env, {
+      reqHeaders,
+      bodyJson,
+      action: 'unlink_wallet'
+    });
+    const payload = bodyJson?.payload || bodyJson || {};
+    const profile = await unlinkSecondaryWallet(env, {
+      wallet,
+      targetWallet: payload.targetWallet
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: profile
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to unlink wallet' }
+    };
+  }
+}
+
+export async function handleAccountComplianceRequestPost(bodyJson = {}, env = {}, reqHeaders = {}) {
+  try {
+    const { wallet } = await verifyAuthOrSignedAction(env, {
+      reqHeaders,
+      bodyJson,
+      action: 'request_compliance'
+    });
+    const payload = bodyJson?.payload || bodyJson || {};
+    const profile = await submitComplianceRequest(env, {
+      wallet,
+      provider: payload.provider,
+      targetTier: payload.targetTier,
+      jurisdictionCountry: payload.jurisdictionCountry,
+      attestationPda: payload.attestationPda,
+      externalRefId: payload.externalRefId
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: profile
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to submit compliance attestation request' }
+    };
+  }
+}
+
+export async function handleAccountComplianceWebhookPost(rawBody = '', env = {}, reqHeaders = {}) {
+  try {
+    const sigHeader =
+      getHeader(reqHeaders, 'x-katz-webhook-signature') ||
+      getHeader(reqHeaders, 'x-hub-signature-256') ||
+      getHeader(reqHeaders, 'x-payload-digest');
+    const profile = await processComplianceWebhook(env, { rawBody, signatureHeader: sigHeader });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: profile
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Compliance webhook verification failed' }
     };
   }
 }

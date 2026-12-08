@@ -1,7 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { useKatz } from '../context/KatzContext';
 import { formatCompactUsd, formatSignedUsd, formatUsd, truncatePubkey } from '../lib/format';
-import { Award, Shield, Zap, Layers } from 'lucide-react';
+import { formatUserError } from '../lib/errors';
+import {
+  linkSecondaryWalletApi,
+  requestComplianceUpgradeApi,
+  unlinkSecondaryWalletApi,
+  updateAccountProfileApi
+} from '../lib/platformApi';
+import { CoinIcon } from '../components/ui/KatzMark';
+import { Award, CheckCircle2, KeyRound, Link2, Shield, ShieldCheck, UserCheck, Zap, Layers } from 'lucide-react';
 
 export const PortfolioView = () => {
   const {
@@ -27,6 +35,13 @@ export const PortfolioView = () => {
     referralLink,
     copyReferralLink,
     platformConfig,
+    accountProfile,
+    refreshAccountProfile,
+    siwsSession,
+    signInWithSolana,
+    signOutSiws,
+    spotBalances,
+    openSpotMarket,
     referralStats,
     bindReferrerWallet,
     syncTraderLeaderboardStats,
@@ -35,15 +50,120 @@ export const PortfolioView = () => {
     isMainnetDrift,
     isMainnetJupiter,
     clusterConfig,
-    refreshMainnetState
+    refreshMainnetState,
+    pushToast
   } = useKatz();
 
   const [refInput, setRefInput] = useState(referrerWallet || '');
   const [bindingRef, setBindingRef] = useState(false);
 
+  // Unified Account & CeDeFi Verification states
+  const [handleInput, setHandleInput] = useState('');
+  const [countryInput, setCountryInput] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [showLinkForm, setShowLinkForm] = useState(false);
+  const [secWallet, setSecWallet] = useState('');
+  const [secLabel, setSecLabel] = useState('Trading Vault');
+  const [secTimestamp, setSecTimestamp] = useState(() => String(Date.now()));
+  const [secSig, setSecSig] = useState('');
+  const [linkingWallet, setLinkingWallet] = useState(false);
+  const [showKycForm, setShowKycForm] = useState(false);
+  const [kycProvider, setKycProvider] = useState('sas');
+  const [kycTierTarget, setKycTierTarget] = useState('1');
+  const [kycPda, setKycPda] = useState('');
+  const [submittingKyc, setSubmittingKyc] = useState(false);
+  const [showAudit, setShowAudit] = useState(false);
+
   useEffect(() => {
     if (referrerWallet && !refInput) setRefInput(referrerWallet);
   }, [referrerWallet]);
+
+  useEffect(() => {
+    if (accountProfile?.account) {
+      setHandleInput(accountProfile.account.handle || '');
+      setCountryInput(accountProfile.account.jurisdictionCountry || '');
+    }
+  }, [accountProfile?.account?.accountId]);
+
+  const acct = accountProfile?.account || null;
+  const linkedWallets = accountProfile?.wallets || [];
+  const auditRows = accountProfile?.auditLog || [];
+  const activePolicy = accountProfile?.compliancePolicy || platformConfig?.compliancePolicy;
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    if (!wallet.isConnected) return;
+    setSavingProfile(true);
+    try {
+      await updateAccountProfileApi({
+        wallet,
+        handle: handleInput.trim(),
+        jurisdictionCountry: countryInput.trim().toUpperCase()
+      });
+      await refreshAccountProfile();
+      pushToast('Account Updated', 'Handle and residency profile saved.', 'success');
+    } catch (err) {
+      pushToast('Profile Update Failed', formatUserError(err), 'error');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleLinkWallet = async (e) => {
+    e.preventDefault();
+    if (!wallet.isConnected) return;
+    setLinkingWallet(true);
+    try {
+      await linkSecondaryWalletApi({
+        wallet,
+        secondaryWallet: secWallet.trim(),
+        secondaryTimestamp: Number(secTimestamp),
+        secondarySignature: secSig.trim(),
+        label: secLabel.trim() || 'Linked Wallet',
+        custodyType: 'self_custody'
+      });
+      await refreshAccountProfile();
+      setShowLinkForm(false);
+      setSecWallet('');
+      setSecSig('');
+      pushToast('Wallet Linked', '30d VIP volume now aggregates across linked wallets.', 'success');
+    } catch (err) {
+      pushToast('Link Wallet Failed', formatUserError(err), 'error');
+    } finally {
+      setLinkingWallet(false);
+    }
+  };
+
+  const handleUnlinkWallet = async (targetWallet) => {
+    try {
+      await unlinkSecondaryWalletApi({ wallet, targetWallet });
+      await refreshAccountProfile();
+      pushToast('Wallet Unlinked', truncatePubkey(targetWallet), 'info');
+    } catch (err) {
+      pushToast('Unlink Failed', formatUserError(err), 'error');
+    }
+  };
+
+  const handleSubmitKyc = async (e) => {
+    e.preventDefault();
+    setSubmittingKyc(true);
+    try {
+      await requestComplianceUpgradeApi({
+        wallet,
+        provider: kycProvider,
+        targetTier: Number(kycTierTarget),
+        jurisdictionCountry: countryInput.trim().toUpperCase(),
+        attestationPda: kycPda.trim()
+      });
+      await refreshAccountProfile();
+      setShowKycForm(false);
+      pushToast('Verification Submitted', `Tier ${kycTierTarget} attestation queued (${kycProvider.toUpperCase()}).`, 'success');
+    } catch (err) {
+      pushToast('Verification Request Failed', formatUserError(err), 'error');
+    } finally {
+      setSubmittingKyc(false);
+    }
+  };
 
   const solPx = Number(prices['SOL-PERP']?.price || 0);
   const jitoPx = solPx * 1.08;
@@ -463,6 +583,339 @@ export const PortfolioView = () => {
                   {isDelegatedEr ? 'Commit & Undelegate to L1' : 'Delegate Account to MagicBlock ER'}
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+
+        {/* Unified DeFi -> CeDeFi Account, Multi-Wallet & Compliance System */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+          {/* Canonical Identity, SIWS Session & Multi-Wallet Linking */}
+          <div className="katz-card rounded-2xl p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-emerald-400" />
+                <span className="text-sm font-bold text-white">Unified Account &amp; SIWS Session</span>
+              </div>
+              {acct && (
+                <span className="px-2 py-0.5 rounded-full bg-white/[0.06] text-[10px] font-bold text-zinc-300 tabular-nums">
+                  {acct.accountId}
+                </span>
+              )}
+            </div>
+
+            {wallet.isConnected ? (
+              <>
+                <div className="katz-surface rounded-xl p-3 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-bold text-white flex items-center gap-1.5">
+                      <span>1-Click Sign-In Session (SIWS)</span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${siwsSession.active ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.06] text-zinc-400'}`}>
+                        {siwsSession.active ? 'Active' : 'Per-Action Sig'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5">
+                      Sign once per week for gasless Feed posts, Likes, Profile &amp; Referral actions with zero popups.
+                    </div>
+                  </div>
+                  {siwsSession.active ? (
+                    <button
+                      type="button"
+                      onClick={() => signOutSiws(false)}
+                      className="px-3 py-1.5 rounded-lg katz-surface text-rose-300 hover:text-rose-200 font-bold shrink-0 cursor-pointer"
+                    >
+                      Sign Out
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={signInWithSolana}
+                      className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-bold shrink-0 cursor-pointer"
+                    >
+                      Enable Session
+                    </button>
+                  )}
+                </div>
+
+                <form onSubmit={handleSaveProfile} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={handleInput}
+                    onChange={(e) => setHandleInput(e.target.value)}
+                    placeholder="Trader handle..."
+                    maxLength={28}
+                    className="sm:col-span-2 katz-input px-3 py-2 rounded-xl text-white"
+                  />
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={countryInput}
+                      onChange={(e) => setCountryInput(e.target.value.toUpperCase().slice(0, 2))}
+                      placeholder="ISO (SG)"
+                      maxLength={2}
+                      className="w-20 katz-input px-2.5 py-2 rounded-xl text-white uppercase text-center"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingProfile}
+                      className="flex-1 py-2 rounded-xl katz-surface text-white font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {savingProfile ? '...' : 'Save'}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Linked Wallets */}
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-zinc-200 flex items-center gap-1.5">
+                      <Link2 className="w-3.5 h-3.5 text-zinc-400" />
+                      <span>Linked Wallets ({linkedWallets.length || 1})</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowLinkForm((v) => !v)}
+                      className="text-[11px] font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                    >
+                      {showLinkForm ? 'Close' : '+ Link Wallet'}
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {linkedWallets.map((w) => (
+                      <div key={w.wallet} className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2 tabular-nums">
+                        <div className="min-w-0">
+                          <div className="font-bold text-white flex items-center gap-1.5">
+                            <span>{truncatePubkey(w.wallet, 6, 6)}</span>
+                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/[0.06] text-zinc-400">
+                              {w.isPrimary ? 'Primary' : w.label}
+                            </span>
+                            <span className="text-[10px] text-zinc-500">
+                              {w.custodyType === 'mpc_passkey' ? 'MPC/Passkey' : 'Self-Custody'}
+                            </span>
+                          </div>
+                        </div>
+                        {!w.isPrimary && (
+                          <button
+                            type="button"
+                            onClick={() => handleUnlinkWallet(w.wallet)}
+                            className="text-[11px] text-rose-400 hover:text-rose-300 font-semibold cursor-pointer"
+                          >
+                            Unlink
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  {showLinkForm && (
+                    <form onSubmit={handleLinkWallet} className="katz-surface rounded-xl p-3 space-y-2 text-[11px]">
+                      <div className="text-zinc-400">
+                        Sign <code className="text-zinc-200">KATZ_AUTH_V1|link_wallet|&lt;secWallet&gt;|&lt;ts&gt;|{`{"primaryWallet":"${wallet.address}"}`}</code> with your secondary wallet to merge VIP volume tiers.
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={secWallet}
+                          onChange={(e) => setSecWallet(e.target.value)}
+                          placeholder="Secondary Solana pubkey..."
+                          className="katz-input px-2.5 py-1.5 rounded-lg text-white"
+                        />
+                        <input
+                          type="text"
+                          value={secLabel}
+                          onChange={(e) => setSecLabel(e.target.value)}
+                          placeholder="Wallet label (e.g. Hardware)"
+                          className="katz-input px-2.5 py-1.5 rounded-lg text-white"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={secTimestamp}
+                          onChange={(e) => setSecTimestamp(e.target.value)}
+                          placeholder="Timestamp ms"
+                          className="katz-input px-2.5 py-1.5 rounded-lg text-white tabular-nums"
+                        />
+                        <input
+                          type="text"
+                          required
+                          value={secSig}
+                          onChange={(e) => setSecSig(e.target.value)}
+                          placeholder="Base58 Ed25519 Signature"
+                          className="sm:col-span-2 katz-input px-2.5 py-1.5 rounded-lg text-white tabular-nums"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={linkingWallet}
+                        className="w-full py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        {linkingWallet ? 'Verifying Signatures...' : 'Verify & Link Secondary Wallet'}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="text-zinc-500 py-4">
+                Connect any Solana wallet to auto-provision a non-custodial canonical DeFi account with optional CeDeFi upgradeability.
+              </div>
+            )}
+          </div>
+
+          {/* CeDeFi Compliance Tier, Spot Holdings & Security Audit Log */}
+          <div className="space-y-4">
+            <div className="katz-card rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-sky-400" />
+                  <span className="text-sm font-bold text-white">DeFi &amp; CeDeFi Compliance Readiness</span>
+                </div>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                  acct?.kycStatus === 'approved' && acct?.kycTier >= 1
+                    ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-300'
+                    : 'bg-sky-500/15 border border-sky-500/30 text-sky-300'
+                }`}>
+                  {acct?.kycStatus === 'approved' && acct?.kycTier >= 1
+                    ? `Tier ${acct.kycTier} Verified · CeDeFi Ready`
+                    : acct?.kycStatus === 'pending'
+                      ? 'Pending Review'
+                      : 'Tier 0 · Permissionless DeFi'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {Object.entries(activePolicy?.products || {}).map(([key, prod]) => {
+                  const userTier = acct?.kycStatus === 'approved' ? Number(acct.kycTier || 0) : 0;
+                  const unlocked = userTier >= Number(prod.minKycTier || 0);
+                  return (
+                    <div key={key} className="katz-surface rounded-xl p-2.5 flex items-center justify-between gap-1.5">
+                      <span className="text-[11px] font-semibold text-zinc-200 truncate">{prod.label}</span>
+                      {unlocked ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      ) : (
+                        <span className="text-[10px] font-bold text-amber-300 shrink-0">T{prod.minKycTier}</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {wallet.isConnected && (
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowKycForm((v) => !v)}
+                    className="px-3 py-2 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
+                    <span>{showKycForm ? 'Hide Verification Form' : 'Submit SAS / KYC Attestation'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAudit((v) => !v)}
+                    className="text-[11px] text-zinc-400 hover:text-white font-semibold cursor-pointer"
+                  >
+                    {showAudit ? 'Hide Audit Log' : `Audit Log (${auditRows.length})`}
+                  </button>
+                </div>
+              )}
+
+              {showKycForm && (
+                <form onSubmit={handleSubmitKyc} className="katz-surface rounded-xl p-3 space-y-2.5 text-[11px]">
+                  <p className="text-zinc-400">
+                    Zero PII is ever stored on-chain or in D1. Link a privacy-preserving Solana Attestation Service (SAS), Civic Pass, or off-chain Sumsub/Persona verification when CeDeFi gates are enabled.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={kycProvider}
+                      onChange={(e) => setKycProvider(e.target.value)}
+                      className="katz-input px-2.5 py-1.5 rounded-lg text-white"
+                    >
+                      <option value="sas" className="bg-[#0b0d12]">Solana Attestation Service (SAS)</option>
+                      <option value="civic" className="bg-[#0b0d12]">Civic Pass Gateway</option>
+                      <option value="sumsub" className="bg-[#0b0d12]">Sumsub Identity</option>
+                      <option value="persona" className="bg-[#0b0d12]">Persona KYC</option>
+                    </select>
+                    <select
+                      value={kycTierTarget}
+                      onChange={(e) => setKycTierTarget(e.target.value)}
+                      className="katz-input px-2.5 py-1.5 rounded-lg text-white"
+                    >
+                      <option value="1" className="bg-[#0b0d12]">Tier 1 — Verified Individual</option>
+                      <option value="2" className="bg-[#0b0d12]">Tier 2 — Accredited / Pro</option>
+                    </select>
+                  </div>
+                  <input
+                    type="text"
+                    value={kycPda}
+                    onChange={(e) => setKycPda(e.target.value)}
+                    placeholder="Optional On-Chain SAS / Civic Attestation PDA..."
+                    className="w-full katz-input px-2.5 py-1.5 rounded-lg text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={submittingKyc}
+                    className="w-full py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {submittingKyc ? 'Signing Request...' : 'Submit Verification Request'}
+                  </button>
+                </form>
+              )}
+
+              {showAudit && (
+                <div className="max-h-40 overflow-y-auto thin-scrollbar space-y-1 pt-1">
+                  {auditRows.map((ev) => (
+                    <div key={ev.id} className="katz-surface rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[10px]">
+                      <span className="font-bold text-zinc-200">{ev.eventType}</span>
+                      <span className="text-zinc-500 tabular-nums">
+                        {new Date(ev.createdAt).toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                  {auditRows.length === 0 && <div className="text-zinc-500 text-center py-2">No audit events recorded yet.</div>}
+                </div>
+              )}
+            </div>
+
+            {/* Spot & Tokenized Stock Holdings Summary */}
+            <div className="katz-card rounded-2xl p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-white">Spot &amp; Tokenized Stock Holdings</span>
+                <button
+                  type="button"
+                  onClick={() => openSpotMarket('NVDAx')}
+                  className="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer"
+                >
+                  Open Spot Terminal →
+                </button>
+              </div>
+              <div className="space-y-1.5 tabular-nums">
+                {(spotBalances?.tokens || []).slice(0, 5).map((tok) => (
+                  <div key={tok.mint} className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <CoinIcon symbol={tok.symbol} size="w-5 h-5" />
+                      <div>
+                        <span className="font-bold text-white">{tok.symbol}</span>
+                        <span className="ml-2 text-[10px] text-zinc-500">{tok.standard}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openSpotMarket(tok.mint)}
+                      className="font-bold text-zinc-200 hover:text-white cursor-pointer"
+                    >
+                      {tok.amountUi.toLocaleString('en-US', { maximumFractionDigits: 5 })} {tok.symbol} →
+                    </button>
+                  </div>
+                ))}
+                {(spotBalances?.tokens || []).length === 0 && (
+                  <div className="text-zinc-500 text-[11px] py-2">
+                    Buy 24/7 SPL tokens &amp; Tokenized US Stocks (`NVDAx`, `TSLAx`, `SPYx`) in the Spot tab with non-custodial atomic settlement.
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

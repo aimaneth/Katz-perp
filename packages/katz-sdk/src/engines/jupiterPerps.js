@@ -1,3 +1,4 @@
+import { SPL_TOKEN_PROGRAM_ID } from '../clusters.js';
 import { KATZ_MARKETS } from '../markets.js';
 
 export const JUPITER_PERPS_API_URL = 'https://perps-api.jup.ag';
@@ -7,7 +8,6 @@ export const JUPITER_JLP_POOL_ID = '5BUwFW4nRbftYTDMbgxykoFWqWHPzahFSNAaaaJtVKsq
 export const MAINNET_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 export const MAINNET_SOL_MINT = 'So11111111111111111111111111111111111111112';
 export const MAINNET_JITOSOL_MINT = 'J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn';
-export const SPL_TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 
 export function isJupiterSupportedMarket(market) {
   return Boolean(market?.jupiterSupported && market?.jupiterMint);

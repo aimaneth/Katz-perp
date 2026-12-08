@@ -8,6 +8,7 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ToastContainer } from './components/ui/ToastContainer';
 
 const MarketsView = lazy(() => import('./views/MarketsView').then((m) => ({ default: m.MarketsView })));
+const SpotView = lazy(() => import('./views/SpotView').then((m) => ({ default: m.SpotView })));
 const LeaderboardView = lazy(() => import('./views/LeaderboardView').then((m) => ({ default: m.LeaderboardView })));
 const FeedView = lazy(() => import('./views/FeedView').then((m) => ({ default: m.FeedView })));
 const AdminView = lazy(() => import('./views/AdminView').then((m) => ({ default: m.AdminView })));
@@ -94,6 +95,7 @@ function MainShell() {
               </div>
             }
           >
+            {activeView === 'spot' && <SpotView />}
             {activeView === 'markets' && <MarketsView />}
             {activeView === 'leaderboard' && <LeaderboardView />}
             {activeView === 'feed' && <FeedView />}

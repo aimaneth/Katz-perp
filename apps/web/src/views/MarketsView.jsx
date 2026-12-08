@@ -97,11 +97,15 @@ export const MarketsView = () => {
           <div className="flex items-center gap-1.5 flex-wrap">
             {[
               { id: 'ALL', label: 'All Slabs' },
-              { id: 'SOLANA', label: 'Solana Ecosystem' },
+              { id: 'STOCKS', label: 'Stocks' },
+              { id: 'INDICES', label: 'Indices' },
+              { id: 'COMMODITIES', label: 'Commodities' },
+              { id: 'FOREX', label: 'Forex' },
+              { id: 'SOLANA', label: 'Solana' },
               { id: 'MAJORS', label: 'Majors' },
               { id: 'MEMES', label: 'Memes' },
               { id: 'ALTS', label: 'Alts' },
-              { id: 'OUTCOME', label: 'Bounded [0, 1] Events' }
+              { id: 'OUTCOME', label: 'Bounded [0, 1]' }
             ].map((c) => (
               <button
                 key={c.id}

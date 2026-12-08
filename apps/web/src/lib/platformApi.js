@@ -1,6 +1,8 @@
 import { bytesToBase58, sortJsonKeysRecursive } from '@katz/sdk';
 import { signOffchainMessageWithWallet } from './walletStandard';
 
+const SIWS_STORAGE_KEY = 'katz_siws_sessions_v1';
+
 async function parseJsonResponse(res, fallbackMsg) {
   const ct = res?.headers?.get?.('content-type') || '';
   if (!ct.includes('application/json')) {
@@ -8,9 +10,46 @@ async function parseJsonResponse(res, fallbackMsg) {
   }
   const json = await res.json();
   if (!res.ok || json?.ok === false) {
-    throw new Error(json?.error || fallbackMsg || `Request failed (${res.status})`);
+    const err = new Error(json?.error || fallbackMsg || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
   }
   return json;
+}
+
+export function getStoredSiwsSession(walletAddress = '') {
+  const clean = String(walletAddress || '').trim();
+  if (!clean || typeof localStorage === 'undefined') return null;
+  try {
+    const map = JSON.parse(localStorage.getItem(SIWS_STORAGE_KEY) || '{}');
+    const entry = map[clean];
+    if (!entry?.token || !entry?.expiresAt || Number(entry.expiresAt) <= Date.now() + 30_000) {
+      return null;
+    }
+    return { token: entry.token, expiresAt: Number(entry.expiresAt) };
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredSiwsSession(walletAddress, token, expiresAt) {
+  const clean = String(walletAddress || '').trim();
+  if (!clean || !token || typeof localStorage === 'undefined') return;
+  try {
+    const map = JSON.parse(localStorage.getItem(SIWS_STORAGE_KEY) || '{}');
+    map[clean] = { token, expiresAt: Number(expiresAt || Date.now() + 7 * 86_400_000) };
+    localStorage.setItem(SIWS_STORAGE_KEY, JSON.stringify(map));
+  } catch {}
+}
+
+export function clearStoredSiwsSession(walletAddress = '') {
+  const clean = String(walletAddress || '').trim();
+  if (!clean || typeof localStorage === 'undefined') return;
+  try {
+    const map = JSON.parse(localStorage.getItem(SIWS_STORAGE_KEY) || '{}');
+    delete map[clean];
+    localStorage.setItem(SIWS_STORAGE_KEY, JSON.stringify(map));
+  } catch {}
 }
 
 /**
@@ -43,6 +82,36 @@ export async function buildSignedPlatformRequest({ wallet, action, payload = {} 
   };
 }
 
+async function postWithSessionOrSignature({ url, wallet, action, payload = {}, fallbackMsg = 'Request failed' }) {
+  const stored = getStoredSiwsSession(wallet?.address);
+  if (stored?.token) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${stored.token}`
+        },
+        body: JSON.stringify({ wallet: wallet.address, payload })
+      });
+      return await parseJsonResponse(res, fallbackMsg);
+    } catch (err) {
+      if (err?.status === 401) {
+        clearStoredSiwsSession(wallet?.address);
+      } else {
+        throw err;
+      }
+    }
+  }
+  const signedBody = await buildSignedPlatformRequest({ wallet, action, payload });
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(signedBody)
+  });
+  return parseJsonResponse(res, fallbackMsg);
+}
+
 export async function fetchPublicPlatformConfig(walletAddress = '') {
   const qs = walletAddress ? `?wallet=${encodeURIComponent(walletAddress)}` : '';
   const res = await fetch(`/api/config/public${qs}`);
@@ -71,17 +140,13 @@ export async function fetchReferralDashboardData(walletAddress) {
 }
 
 export async function bindReferralSigned({ wallet, referrerWallet }) {
-  const signedBody = await buildSignedPlatformRequest({
+  return postWithSessionOrSignature({
+    url: '/api/referrals/bind',
     wallet,
     action: 'bind_referral',
-    payload: { referrerWallet }
+    payload: { referrerWallet },
+    fallbackMsg: 'Failed to bind referral code'
   });
-  const res = await fetch('/api/referrals/bind', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(signedBody)
-  });
-  return parseJsonResponse(res, 'Failed to bind referral code');
 }
 
 export async function fetchFeedPostsData({ market = '', parentId = '', wallet = '', sort = 'latest', verifiedOnly = false, limit = 30 } = {}) {
@@ -95,45 +160,33 @@ export async function fetchFeedPostsData({ market = '', parentId = '', wallet = 
 }
 
 export async function createFeedPostSigned({ wallet, payload }) {
-  const signedBody = await buildSignedPlatformRequest({
+  return postWithSessionOrSignature({
+    url: '/api/feed/post',
     wallet,
     action: 'create_post',
-    payload
+    payload,
+    fallbackMsg: 'Failed to publish post'
   });
-  const res = await fetch('/api/feed/post', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(signedBody)
-  });
-  return parseJsonResponse(res, 'Failed to publish post');
 }
 
 export async function toggleFeedLikeSigned({ wallet, postId }) {
-  const signedBody = await buildSignedPlatformRequest({
+  return postWithSessionOrSignature({
+    url: '/api/feed/like',
     wallet,
     action: 'like_post',
-    payload: { postId }
+    payload: { postId },
+    fallbackMsg: 'Failed to update like'
   });
-  const res = await fetch('/api/feed/like', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(signedBody)
-  });
-  return parseJsonResponse(res, 'Failed to update like');
 }
 
 export async function deleteFeedPostSigned({ wallet, postId }) {
-  const signedBody = await buildSignedPlatformRequest({
+  return postWithSessionOrSignature({
+    url: '/api/feed/delete',
     wallet,
     action: 'delete_post',
-    payload: { postId }
+    payload: { postId },
+    fallbackMsg: 'Failed to delete post'
   });
-  const res = await fetch('/api/feed/delete', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(signedBody)
-  });
-  return parseJsonResponse(res, 'Failed to delete post');
 }
 
 export async function fetchAdminOverviewData(walletAddress) {
@@ -153,4 +206,184 @@ export async function saveAdminConfigSigned({ wallet, payload }) {
     body: JSON.stringify(signedBody)
   });
   return parseJsonResponse(res, 'Failed to save platform config');
+}
+
+export async function saveCompliancePolicySigned({ wallet, payload }) {
+  const signedBody = await buildSignedPlatformRequest({
+    wallet,
+    action: 'admin_compliance_policy',
+    payload
+  });
+  const res = await fetch('/api/admin/compliance-policy', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(signedBody)
+  });
+  return parseJsonResponse(res, 'Failed to update compliance policy');
+}
+
+export async function adminUpdateAccountKycSigned({ wallet, payload }) {
+  const signedBody = await buildSignedPlatformRequest({
+    wallet,
+    action: 'admin_account_kyc',
+    payload
+  });
+  const res = await fetch('/api/admin/account-kyc', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(signedBody)
+  });
+  return parseJsonResponse(res, 'Failed to update account verification');
+}
+
+// Spot Trading APIs
+export async function fetchSpotCatalogData(query = '') {
+  const qs = query ? `?q=${encodeURIComponent(query)}` : '';
+  const res = await fetch(`/api/spot/tokens${qs}`);
+  return parseJsonResponse(res, 'Failed to load spot tokens');
+}
+
+export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120) {
+  const qs = new URLSearchParams({ mint, interval, limit: String(limit) });
+  const res = await fetch(`/api/spot/candles?${qs.toString()}`);
+  return parseJsonResponse(res, 'Failed to load spot candles');
+}
+
+export async function fetchSpotBalancesData(walletAddress, cluster = 'mainnet-beta') {
+  const qs = new URLSearchParams({ wallet: walletAddress, cluster });
+  const res = await fetch(`/api/spot/balances?${qs.toString()}`);
+  return parseJsonResponse(res, 'Failed to load spot balances');
+}
+
+export async function fetchSpotLimitOrdersData(walletAddress, status = 'active') {
+  const qs = new URLSearchParams({ wallet: walletAddress, status });
+  const res = await fetch(`/api/spot/limit/orders?${qs.toString()}`);
+  return parseJsonResponse(res, 'Failed to load spot limit orders');
+}
+
+export async function createSpotLimitOrderTx(body) {
+  const res = await fetch('/api/spot/limit/create', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  return parseJsonResponse(res, 'Failed to build spot limit order');
+}
+
+export async function cancelSpotLimitOrderTx(body) {
+  const res = await fetch('/api/spot/limit/cancel', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  return parseJsonResponse(res, 'Failed to cancel spot limit order');
+}
+
+export async function fetchSpotDcaOrdersData(walletAddress, status = 'active') {
+  const qs = new URLSearchParams({ wallet: walletAddress, status });
+  const res = await fetch(`/api/spot/dca/orders?${qs.toString()}`);
+  return parseJsonResponse(res, 'Failed to load recurring DCA plans');
+}
+
+export async function createSpotDcaTx(body) {
+  const res = await fetch('/api/spot/dca/create', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  return parseJsonResponse(res, 'Failed to create recurring DCA plan');
+}
+
+export async function cancelSpotDcaTx(body) {
+  const res = await fetch('/api/spot/dca/cancel', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  return parseJsonResponse(res, 'Failed to cancel recurring DCA plan');
+}
+
+// Unified Account & CeDeFi Verification APIs
+export async function fetchAccountProfileData(walletAddress) {
+  const res = await fetch(`/api/account/me?wallet=${encodeURIComponent(walletAddress)}`);
+  return parseJsonResponse(res, 'Failed to load account profile');
+}
+
+export async function loginSiwsSession(wallet) {
+  const signedBody = await buildSignedPlatformRequest({
+    wallet,
+    action: 'siws_login',
+    payload: { domain: typeof window !== 'undefined' ? window.location.host : 'katz' }
+  });
+  const res = await fetch('/api/account/session', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(signedBody)
+  });
+  const data = await parseJsonResponse(res, 'Failed to create SIWS session');
+  if (data.sessionToken) {
+    setStoredSiwsSession(wallet.address, data.sessionToken, data.expiresAt);
+  }
+  return data;
+}
+
+export async function revokeSiwsSessionApi({ wallet, revokeAll = false }) {
+  const stored = getStoredSiwsSession(wallet?.address);
+  let body = { wallet: wallet?.address, revokeAll };
+  const headers = { 'content-type': 'application/json' };
+  if (stored?.token) {
+    headers.authorization = `Bearer ${stored.token}`;
+  } else {
+    body = await buildSignedPlatformRequest({ wallet, action: 'siws_revoke', payload: { revokeAll } });
+  }
+  const res = await fetch('/api/account/session/revoke', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body)
+  });
+  clearStoredSiwsSession(wallet?.address);
+  return parseJsonResponse(res, 'Failed to revoke session');
+}
+
+export async function updateAccountProfileApi({ wallet, handle, jurisdictionCountry }) {
+  return postWithSessionOrSignature({
+    url: '/api/account/profile',
+    wallet,
+    action: 'update_profile',
+    payload: {
+      ...(handle !== undefined ? { handle } : {}),
+      ...(jurisdictionCountry !== undefined ? { jurisdictionCountry } : {})
+    },
+    fallbackMsg: 'Failed to update account profile'
+  });
+}
+
+export async function linkSecondaryWalletApi({ wallet, secondaryWallet, secondaryTimestamp, secondarySignature, label, custodyType }) {
+  return postWithSessionOrSignature({
+    url: '/api/account/wallets/link',
+    wallet,
+    action: 'link_wallet_primary',
+    payload: { secondaryWallet, secondaryTimestamp, secondarySignature, label, custodyType },
+    fallbackMsg: 'Failed to link secondary wallet'
+  });
+}
+
+export async function unlinkSecondaryWalletApi({ wallet, targetWallet }) {
+  return postWithSessionOrSignature({
+    url: '/api/account/wallets/unlink',
+    wallet,
+    action: 'unlink_wallet',
+    payload: { targetWallet },
+    fallbackMsg: 'Failed to unlink wallet'
+  });
+}
+
+export async function requestComplianceUpgradeApi({ wallet, provider, targetTier, jurisdictionCountry, attestationPda }) {
+  return postWithSessionOrSignature({
+    url: '/api/account/compliance/request',
+    wallet,
+    action: 'request_compliance',
+    payload: { provider, targetTier, jurisdictionCountry, attestationPda },
+    fallbackMsg: 'Failed to submit verification request'
+  });
 }

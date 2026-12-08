@@ -75,3 +75,93 @@ CREATE TABLE IF NOT EXISTS feed_likes (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (post_id, wallet)
 );
+
+-- Unified DeFi-First + CeDeFi / KYC-Ready Account System
+
+CREATE TABLE IF NOT EXISTS accounts (
+  account_id TEXT PRIMARY KEY,
+  primary_wallet TEXT NOT NULL UNIQUE,
+  handle TEXT NOT NULL DEFAULT '',
+  account_mode TEXT NOT NULL DEFAULT 'defi',
+  kyc_tier INTEGER NOT NULL DEFAULT 0,
+  kyc_status TEXT NOT NULL DEFAULT 'none',
+  jurisdiction_country TEXT NOT NULL DEFAULT '',
+  compliance_provider TEXT NOT NULL DEFAULT 'none',
+  attestation_pda TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS account_wallets (
+  wallet TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  chain TEXT NOT NULL DEFAULT 'solana',
+  custody_type TEXT NOT NULL DEFAULT 'self_custody',
+  label TEXT NOT NULL DEFAULT 'Primary Wallet',
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  verified_at INTEGER NOT NULL,
+  revoked_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_account_wallets_account ON account_wallets (account_id);
+
+CREATE TABLE IF NOT EXISTS auth_identities (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  provider_subject TEXT NOT NULL,
+  verified_at INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  UNIQUE(provider, provider_subject)
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_identities_account ON auth_identities (account_id);
+
+CREATE TABLE IF NOT EXISTS account_sessions (
+  token_hash TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  wallet TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  revoked_at INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_account_sessions_account ON account_sessions (account_id);
+
+CREATE TABLE IF NOT EXISTS compliance_attestations (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  external_ref_id TEXT NOT NULL DEFAULT '',
+  tier INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending',
+  jurisdiction_country TEXT NOT NULL DEFAULT '',
+  onchain_attestation_pda TEXT NOT NULL DEFAULT '',
+  issued_at INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_compliance_attestations_account ON compliance_attestations (account_id);
+
+CREATE TABLE IF NOT EXISTS account_audit_log (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  wallet TEXT NOT NULL DEFAULT '',
+  event_type TEXT NOT NULL,
+  metadata_json TEXT NOT NULL DEFAULT '{}',
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_log_account ON account_audit_log (account_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS compliance_policy (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  mode TEXT NOT NULL DEFAULT 'defi_open',
+  kyc_provider TEXT NOT NULL DEFAULT 'none',
+  sas_issuer_pubkey TEXT NOT NULL DEFAULT '',
+  blocked_countries_json TEXT NOT NULL DEFAULT '[]',
+  products_json TEXT NOT NULL,
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);

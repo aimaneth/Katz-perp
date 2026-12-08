@@ -73,6 +73,13 @@ export function formatMarketDisplayPair(marketOrPair) {
     return { basePair: raw, badge: 'OUTCOME' };
   }
   const base = raw.toUpperCase().endsWith('-PERP') ? raw.slice(0, -5) : raw;
+  const upperBase = base.toUpperCase();
+  if (upperBase === 'EURUSD') {
+    return { basePair: 'EUR/USD', badge: 'PERP' };
+  }
+  if (upperBase === 'USDJPY') {
+    return { basePair: 'USD/JPY', badge: 'PERP' };
+  }
   return { basePair: `${base}/USDC`, badge: 'PERP' };
 }
 

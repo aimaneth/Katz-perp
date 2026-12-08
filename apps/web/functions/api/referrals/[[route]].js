@@ -17,7 +17,7 @@ export async function onRequest(context) {
   }
   if (action === 'bind' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
-    const out = await handleReferralsBindPost(body, env);
+    const out = await handleReferralsBindPost(body, env, request.headers);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
 

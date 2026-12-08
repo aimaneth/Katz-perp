@@ -1,4 +1,6 @@
+import { SPL_TOKEN_PROGRAM_ID } from '../clusters.js';
 import { deriveAssociatedTokenAddress } from '../transport.js';
+import { findSpotToken } from './spot.js';
 
 export const SWAP_LITE_API_BASE = 'https://lite-api.jup.ag/swap/v1';
 export const SWAP_V2_API_BASE = 'https://api.jup.ag/swap/v2';
@@ -34,13 +36,15 @@ export function resolveSwapToken(symbolOrMint) {
   const clean = String(symbolOrMint || '').trim();
   if (!clean) return null;
   const upper = clean.toUpperCase();
-  if (upper === 'USDC') return SWAP_COLLATERAL_TOKENS.USDC;
-  if (upper === 'SOL' || upper === 'WSOL') return SWAP_COLLATERAL_TOKENS.SOL;
-  if (upper === 'JITOSOL') return SWAP_COLLATERAL_TOKENS.jitoSOL;
+  if (upper === 'USDC') return { ...SWAP_COLLATERAL_TOKENS.USDC, tokenProgram: SPL_TOKEN_PROGRAM_ID };
+  if (upper === 'SOL' || upper === 'WSOL') return { ...SWAP_COLLATERAL_TOKENS.SOL, tokenProgram: SPL_TOKEN_PROGRAM_ID };
+  if (upper === 'JITOSOL') return { ...SWAP_COLLATERAL_TOKENS.jitoSOL, tokenProgram: SPL_TOKEN_PROGRAM_ID };
+  const spotMatch = findSpotToken(clean);
+  if (spotMatch) return spotMatch;
   const byMint = Object.values(SWAP_COLLATERAL_TOKENS).find((t) => t.mint === clean);
-  if (byMint) return byMint;
+  if (byMint) return { ...byMint, tokenProgram: SPL_TOKEN_PROGRAM_ID };
   if (isValidPubkeyStr(clean)) {
-    return { symbol: clean.slice(0, 4), name: clean, mint: clean, decimals: 6 };
+    return { symbol: clean.slice(0, 4), name: clean, mint: clean, decimals: 6, tokenProgram: SPL_TOKEN_PROGRAM_ID };
   }
   return null;
 }
@@ -82,12 +86,16 @@ async function fetchJson(url, options = {}, fetchImpl = fetch, timeoutMs = 8500)
   }
 }
 
-export async function deriveSwapFeeAccount(feeWallet, outputMint) {
+export async function deriveSwapFeeAccount(feeWallet, outputMint, tokenProgramId = SPL_TOKEN_PROGRAM_ID) {
   if (!isValidPubkeyStr(feeWallet) || !isValidPubkeyStr(outputMint)) {
     return null;
   }
   try {
-    const [ata] = await deriveAssociatedTokenAddress(feeWallet.trim(), outputMint.trim());
+    const [ata] = await deriveAssociatedTokenAddress(
+      feeWallet.trim(),
+      outputMint.trim(),
+      tokenProgramId || SPL_TOKEN_PROGRAM_ID
+    );
     return String(ata);
   } catch {
     return null;
@@ -145,7 +153,11 @@ export async function fetchMainnetSwapQuote({
       { headers: { 'x-api-key': cleanApiKey } },
       fetchImpl
     );
-    const feeAccount = await deriveSwapFeeAccount(cleanFeeWallet, outToken.mint);
+    const feeAccount = await deriveSwapFeeAccount(
+      cleanFeeWallet,
+      outToken.mint,
+      outToken.tokenProgram || SPL_TOKEN_PROGRAM_ID
+    );
     return {
       ok: true,
       mode: 'v2',
@@ -166,7 +178,7 @@ export async function fetchMainnetSwapQuote({
   }
 
   const feeAccount = requestedFeeBps > 0
-    ? await deriveSwapFeeAccount(cleanFeeWallet, outToken.mint)
+    ? await deriveSwapFeeAccount(cleanFeeWallet, outToken.mint, outToken.tokenProgram || SPL_TOKEN_PROGRAM_ID)
     : null;
   const activeFeeBps = feeAccount ? requestedFeeBps : 0;
 
@@ -265,7 +277,7 @@ export async function buildMainnetSwapTx({
   let effectiveQuote = rawFromArg;
   let activeFeeBps = requestedFeeBps;
   let feeAccount = activeFeeBps > 0
-    ? await deriveSwapFeeAccount(cleanFeeWallet, resolvedOut.mint)
+    ? await deriveSwapFeeAccount(cleanFeeWallet, resolvedOut.mint, resolvedOut.tokenProgram || SPL_TOKEN_PROGRAM_ID)
     : null;
 
   if (!effectiveQuote) {
@@ -297,37 +309,75 @@ export async function buildMainnetSwapTx({
     };
   }
 
-  const quoteHasFee = Boolean(effectiveQuote?.platformFee?.feeBps > 0);
-  const body = {
-    quoteResponse: effectiveQuote,
-    userPublicKey: signer,
-    wrapAndUnwrapSol: true,
-    dynamicComputeUnitLimit: true,
-    prioritizationFeeLamports: priorityLamports,
-    ...(feeAccount && (quoteHasFee || activeFeeBps > 0) ? { feeAccount } : {})
+  const sendV1Swap = async (qResp, fAcct) => {
+    const qHasFee = Boolean(qResp?.platformFee?.feeBps > 0);
+    const reqBody = {
+      quoteResponse: qResp,
+      userPublicKey: signer,
+      wrapAndUnwrapSol: true,
+      dynamicComputeUnitLimit: true,
+      prioritizationFeeLamports: priorityLamports,
+      ...(fAcct && (qHasFee || activeFeeBps > 0) ? { feeAccount: fAcct } : {})
+    };
+    return fetchJson(
+      `${SWAP_LITE_API_BASE}/swap`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(reqBody)
+      },
+      fetchImpl
+    );
   };
 
-  const json = await fetchJson(
-    `${SWAP_LITE_API_BASE}/swap`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body)
-    },
-    fetchImpl
-  );
+  let json;
+  let feeFallbackZero = false;
+  try {
+    json = await sendV1Swap(effectiveQuote, feeAccount);
+  } catch (err) {
+    const errMsg = String(err?.message || '');
+    const hadFee = Boolean(feeAccount && (effectiveQuote?.platformFee?.feeBps > 0 || activeFeeBps > 0));
+    if (hadFee && /fee|account|mint|token|invalid/i.test(errMsg)) {
+      const zeroInMint = inputMint || effectiveQuote?.inputMint || '';
+      const zeroAmt = amountRaw || effectiveQuote?.inAmount || '';
+      if (zeroInMint && zeroAmt) {
+        const freshZero = await fetchMainnetSwapQuote({
+          inputMint: zeroInMint,
+          outputMint: resolvedOut.mint,
+          amountRaw: zeroAmt,
+          slippageBps,
+          taker: signer,
+          feeWallet: '',
+          feeBps: 0,
+          apiKey: cleanApiKey,
+          fetchImpl
+        });
+        effectiveQuote = freshZero.rawQuote;
+      } else {
+        effectiveQuote = { ...effectiveQuote, platformFee: null };
+      }
+      activeFeeBps = 0;
+      feeAccount = null;
+      feeFallbackZero = true;
+      json = await sendV1Swap(effectiveQuote, null);
+    } else {
+      throw err;
+    }
+  }
 
   if (!json?.swapTransaction) {
     throw new Error('Swap builder did not return swapTransaction');
   }
 
+  const finalHasFee = Boolean(effectiveQuote?.platformFee?.feeBps > 0);
   return {
     ok: true,
     mode: 'v1',
     swapTransaction: json.swapTransaction,
     lastValidBlockHeight: json.lastValidBlockHeight ?? null,
     prioritizationFeeLamports: json.prioritizationFeeLamports ?? null,
-    feeBps: quoteHasFee ? Number(effectiveQuote.platformFee.feeBps) : activeFeeBps,
-    feeAccount
+    feeBps: finalHasFee ? Number(effectiveQuote.platformFee.feeBps) : activeFeeBps,
+    feeAccount,
+    feeFallbackZero
   };
 }

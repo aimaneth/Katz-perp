@@ -1,9 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useKatz } from '../context/KatzContext';
-import { fetchAdminOverviewData, saveAdminConfigSigned } from '../lib/platformApi';
+import {
+  adminUpdateAccountKycSigned,
+  fetchAdminOverviewData,
+  saveAdminConfigSigned,
+  saveCompliancePolicySigned
+} from '../lib/platformApi';
 import { formatCompactUsd } from '../lib/format';
 import { formatUserError } from '../lib/errors';
-import { Database, Lock, Save, Settings } from 'lucide-react';
+import { Database, Lock, Save, Settings, ShieldCheck, UserCheck } from 'lucide-react';
 
 export const AdminView = () => {
   const {
@@ -26,6 +31,23 @@ export const AdminView = () => {
   const [feeTiers, setFeeTiers] = useState(platformConfig.feeTiers || []);
   const [saving, setSaving] = useState(false);
 
+  // CeDeFi & Compliance Governance state
+  const [policyMode, setPolicyMode] = useState(platformConfig?.compliancePolicy?.mode || 'defi_open');
+  const [kycProvider, setKycProvider] = useState(platformConfig?.compliancePolicy?.kycProvider || 'none');
+  const [sasIssuerPubkey, setSasIssuerPubkey] = useState(platformConfig?.compliancePolicy?.sasIssuerPubkey || '');
+  const [blockedCountriesStr, setBlockedCountriesStr] = useState((platformConfig?.compliancePolicy?.blockedCountries || []).join(', '));
+  const [policyProducts, setPolicyProducts] = useState(platformConfig?.compliancePolicy?.products || {});
+  const [savingPolicy, setSavingPolicy] = useState(false);
+
+  // Admin Account Compliance Override state
+  const [kycWallet, setKycWallet] = useState('');
+  const [kycTier, setKycTier] = useState('1');
+  const [kycStatus, setKycStatus] = useState('approved');
+  const [kycOverrideProvider, setKycOverrideProvider] = useState('sas');
+  const [kycOverrideCountry, setKycOverrideCountry] = useState('');
+  const [kycOverridePda, setKycOverridePda] = useState('');
+  const [savingKycOverride, setSavingKycOverride] = useState(false);
+
   const loadOverview = useCallback(async () => {
     if (!wallet.isConnected || !platformConfig.isAdmin) return;
     try {
@@ -42,6 +64,13 @@ export const AdminView = () => {
         setSeasonName(c.seasonName || 'Season 1');
         setAnnouncement(c.announcement || '');
         setFeeTiers(c.feeTiers || []);
+      }
+      if (res.compliancePolicy) {
+        setPolicyMode(res.compliancePolicy.mode || 'defi_open');
+        setKycProvider(res.compliancePolicy.kycProvider || 'none');
+        setSasIssuerPubkey(res.compliancePolicy.sasIssuerPubkey || '');
+        setBlockedCountriesStr((res.compliancePolicy.blockedCountries || []).join(', '));
+        setPolicyProducts(res.compliancePolicy.products || {});
       }
     } catch {}
   }, [wallet.isConnected, wallet.address, platformConfig.isAdmin]);
@@ -162,7 +191,15 @@ export const AdminView = () => {
 
         {/* Live Telemetry Counters */}
         {overview?.stats && (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
+          <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 tabular-nums">
+            <div className="katz-card rounded-2xl p-4 space-y-1">
+              <div className="text-zinc-500">Accounts</div>
+              <div className="text-xl font-extrabold text-white">{overview.stats.accountsCount || 0}</div>
+            </div>
+            <div className="katz-card rounded-2xl p-4 space-y-1">
+              <div className="text-zinc-500">Verified KYC</div>
+              <div className="text-xl font-extrabold text-sky-400">{overview.stats.verifiedAccountsCount || 0}</div>
+            </div>
             <div className="katz-card rounded-2xl p-4 space-y-1">
               <div className="text-zinc-500">Ranked Traders</div>
               <div className="text-xl font-extrabold text-white">{overview.stats.tradersCount}</div>
@@ -363,6 +400,222 @@ export const AdminView = () => {
           </div>
         </div>
       </form>
+
+      {/* CeDeFi & Compliance Readiness + Account KYC Manager */}
+      <div className="max-w-5xl mx-auto mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <div className="katz-card rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold text-white flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-sky-400" />
+              <span>CeDeFi &amp; Compliance Policy</span>
+            </span>
+            <button
+              type="button"
+              disabled={savingPolicy}
+              onClick={async () => {
+                setSavingPolicy(true);
+                try {
+                  await saveCompliancePolicySigned({
+                    wallet,
+                    payload: {
+                      mode: policyMode,
+                      kycProvider,
+                      sasIssuerPubkey: sasIssuerPubkey.trim(),
+                      blockedCountries: blockedCountriesStr
+                        .split(/[\s,;]+/)
+                        .map((c) => c.trim().toUpperCase())
+                        .filter(Boolean),
+                      products: policyProducts
+                    }
+                  });
+                  await Promise.all([refreshPlatformConfig(), loadOverview()]);
+                  pushToast('Compliance Policy Saved', `Mode: ${policyMode}`, 'success');
+                } catch (err) {
+                  pushToast('Policy Save Failed', formatUserError(err), 'error');
+                } finally {
+                  setSavingPolicy(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-extrabold cursor-pointer disabled:opacity-50"
+            >
+              {savingPolicy ? 'Sign...' : 'Save Policy'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1">
+              <label className="text-zinc-400">Compliance Mode</label>
+              <select
+                value={policyMode}
+                onChange={(e) => setPolicyMode(e.target.value)}
+                className="w-full katz-input px-2.5 py-2 rounded-xl text-white"
+              >
+                <option value="defi_open" className="bg-[#0b0d12]">100% Open DeFi (Default)</option>
+                <option value="hybrid_cedefi" className="bg-[#0b0d12]">Hybrid CeDeFi (Selective KYC)</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-zinc-400">KYC / Attestation Provider</label>
+              <select
+                value={kycProvider}
+                onChange={(e) => setKycProvider(e.target.value)}
+                className="w-full katz-input px-2.5 py-2 rounded-xl text-white"
+              >
+                <option value="none" className="bg-[#0b0d12]">None (Permissionless)</option>
+                <option value="sas" className="bg-[#0b0d12]">Solana Attestation Service (SAS)</option>
+                <option value="civic" className="bg-[#0b0d12]">Civic Pass Gateway</option>
+                <option value="sumsub" className="bg-[#0b0d12]">Sumsub Identity</option>
+                <option value="persona" className="bg-[#0b0d12]">Persona KYC</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="space-y-1">
+              <label className="text-zinc-400">SAS Issuer Pubkey (optional)</label>
+              <input
+                type="text"
+                value={sasIssuerPubkey}
+                onChange={(e) => setSasIssuerPubkey(e.target.value)}
+                placeholder="On-chain SAS Authority..."
+                className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-zinc-400">Blocked Countries (ISO-2)</label>
+              <input
+                type="text"
+                value={blockedCountriesStr}
+                onChange={(e) => setBlockedCountriesStr(e.target.value)}
+                placeholder="KP, IR..."
+                className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white uppercase"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5 pt-1">
+            <div className="text-zinc-400 font-semibold">Product Gate Matrix (Tier 0 = Open DeFi, 1 = KYC, 2 = Pro)</div>
+            <div className="space-y-1">
+              {Object.entries(policyProducts || {}).map(([key, prod]) => (
+                <div key={key} className="katz-surface rounded-xl px-3 py-1.5 flex items-center justify-between gap-2">
+                  <span className="font-semibold text-zinc-200">{prod.label}</span>
+                  <select
+                    value={String(prod.minKycTier ?? 0)}
+                    onChange={(e) =>
+                      setPolicyProducts((prev) => ({
+                        ...prev,
+                        [key]: { ...prod, minKycTier: Number(e.target.value) }
+                      }))
+                    }
+                    className="katz-input px-2 py-1 rounded-lg text-white text-[11px]"
+                  >
+                    <option value="0" className="bg-[#0b0d12]">Tier 0 · Open DeFi</option>
+                    <option value="1" className="bg-[#0b0d12]">Tier 1 · KYC Required</option>
+                    <option value="2" className="bg-[#0b0d12]">Tier 2 · Accredited</option>
+                  </select>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Account KYC Tier / SAS Attestation Override */}
+        <div className="katz-card rounded-2xl p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <UserCheck className="w-4 h-4 text-emerald-400" />
+            <span className="text-sm font-bold text-white">Account Verification Override (CeDeFi)</span>
+          </div>
+          <p className="text-zinc-400">
+            Manually approve or revoke a trader&apos;s Tier 1 / Tier 2 verification or attach an on-chain SAS attestation PDA. Automated provider webhooks also hit <code className="text-zinc-300">/api/account/compliance/webhook</code>.
+          </p>
+          <div className="space-y-2">
+            <input
+              type="text"
+              value={kycWallet}
+              onChange={(e) => setKycWallet(e.target.value)}
+              placeholder="Target Solana wallet pubkey..."
+              className="w-full katz-input px-3 py-2 rounded-xl text-white tabular-nums"
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <select
+                value={kycTier}
+                onChange={(e) => setKycTier(e.target.value)}
+                className="katz-input px-2.5 py-2 rounded-xl text-white"
+              >
+                <option value="0" className="bg-[#0b0d12]">Tier 0</option>
+                <option value="1" className="bg-[#0b0d12]">Tier 1 KYC</option>
+                <option value="2" className="bg-[#0b0d12]">Tier 2 Pro</option>
+              </select>
+              <select
+                value={kycStatus}
+                onChange={(e) => setKycStatus(e.target.value)}
+                className="katz-input px-2.5 py-2 rounded-xl text-white"
+              >
+                <option value="approved" className="bg-[#0b0d12]">Approved</option>
+                <option value="pending" className="bg-[#0b0d12]">Pending</option>
+                <option value="rejected" className="bg-[#0b0d12]">Rejected</option>
+                <option value="none" className="bg-[#0b0d12]">Reset (None)</option>
+              </select>
+              <select
+                value={kycOverrideProvider}
+                onChange={(e) => setKycOverrideProvider(e.target.value)}
+                className="katz-input px-2.5 py-2 rounded-xl text-white"
+              >
+                <option value="sas" className="bg-[#0b0d12]">SAS</option>
+                <option value="civic" className="bg-[#0b0d12]">Civic</option>
+                <option value="sumsub" className="bg-[#0b0d12]">Sumsub</option>
+                <option value="persona" className="bg-[#0b0d12]">Persona</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={kycOverrideCountry}
+                onChange={(e) => setKycOverrideCountry(e.target.value.toUpperCase().slice(0, 2))}
+                placeholder="Country (SG)"
+                maxLength={2}
+                className="katz-input px-2.5 py-2 rounded-xl text-white uppercase text-center"
+              />
+              <input
+                type="text"
+                value={kycOverridePda}
+                onChange={(e) => setKycOverridePda(e.target.value)}
+                placeholder="Optional On-Chain SAS Attestation PDA..."
+                className="col-span-2 katz-input px-2.5 py-2 rounded-xl text-white tabular-nums"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={savingKycOverride || !kycWallet.trim()}
+              onClick={async () => {
+                setSavingKycOverride(true);
+                try {
+                  await adminUpdateAccountKycSigned({
+                    wallet,
+                    payload: {
+                      targetWallet: kycWallet.trim(),
+                      kycTier: Number(kycTier),
+                      kycStatus,
+                      provider: kycOverrideProvider,
+                      jurisdictionCountry: kycOverrideCountry.trim().toUpperCase(),
+                      attestationPda: kycOverridePda.trim()
+                    }
+                  });
+                  await loadOverview();
+                  pushToast('Account Verification Updated', `${kycWallet.trim().slice(0, 6)}... -> Tier ${kycTier} (${kycStatus})`, 'success');
+                } catch (err) {
+                  pushToast('Verification Update Failed', formatUserError(err), 'error');
+                } finally {
+                  setSavingKycOverride(false);
+                }
+              }}
+              className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-extrabold cursor-pointer disabled:opacity-50"
+            >
+              {savingKycOverride ? 'Sign in Wallet...' : 'Apply Verification Status'}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

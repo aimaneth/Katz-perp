@@ -24,22 +24,22 @@ export async function onRequest(context) {
   if (action === 'post') {
     const body = await request.json().catch(() => ({}));
     if (request.method === 'POST') {
-      const out = await handleFeedPost(body, env);
+      const out = await handleFeedPost(body, env, request.headers);
       return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
     }
     if (request.method === 'DELETE') {
-      const out = await handleFeedDelete(body, env);
+      const out = await handleFeedDelete(body, env, request.headers);
       return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
     }
   }
   if (action === 'delete' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
-    const out = await handleFeedDelete(body, env);
+    const out = await handleFeedDelete(body, env, request.headers);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
   if (action === 'like' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
-    const out = await handleFeedLikePost(body, env);
+    const out = await handleFeedLikePost(body, env, request.headers);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
 

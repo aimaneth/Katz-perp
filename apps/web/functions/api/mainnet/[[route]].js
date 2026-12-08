@@ -1,4 +1,5 @@
 import {
+  CORS_HEADERS,
   handleMainnetBalancesGet,
   handleMainnetDecreasePost,
   handleMainnetHistoryGet,
@@ -13,12 +14,6 @@ import {
   handleMainnetSwiftOrderPost,
   handleMainnetTradesGet
 } from '../../../server/apiHandlers.js';
-
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type'
-};
 
 export async function onRequest(context) {
   const { request, env, params } = context;
@@ -83,7 +78,7 @@ export async function onRequest(context) {
   }
   if (action === 'swap-tx' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
-    const out = await handleMainnetSwapTxPost(body, env);
+    const out = await handleMainnetSwapTxPost(body, env, request.headers);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
   if (action === 'history') {

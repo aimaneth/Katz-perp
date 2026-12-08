@@ -14,6 +14,23 @@ export const DEFAULT_FEE_TIERS = [
   { name: 'Diamond', minVolumeUsd: 5_000_000, builderFeeBps: 0, swapFeeBps: 0, pointsMultiplier: 3.0 }
 ];
 
+export const DEFAULT_COMPLIANCE_POLICY = {
+  mode: 'defi_open',
+  kycProvider: 'none',
+  sasIssuerPubkey: '',
+  blockedCountries: [],
+  products: {
+    crypto_perps: { label: 'Crypto Perpetuals', minKycTier: 0 },
+    equity_perps: { label: 'Stocks & Index Perps', minKycTier: 0 },
+    commodity_fx_perps: { label: 'Commodities & FX Perps', minKycTier: 0 },
+    crypto_spot: { label: 'Crypto Spot Swaps & Orders', minKycTier: 0 },
+    stock_spot: { label: 'Tokenized Stock Spot', minKycTier: 0 },
+    fiat_rails: { label: 'Fiat On/Off-Ramps', minKycTier: 1 }
+  },
+  updatedBy: '',
+  updatedAt: 0
+};
+
 const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS platform_config (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -75,6 +92,82 @@ const SCHEMA_STATEMENTS = [
     wallet TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     PRIMARY KEY (post_id, wallet)
+  )`,
+  `CREATE TABLE IF NOT EXISTS accounts (
+    account_id TEXT PRIMARY KEY,
+    primary_wallet TEXT NOT NULL UNIQUE,
+    handle TEXT NOT NULL DEFAULT '',
+    account_mode TEXT NOT NULL DEFAULT 'defi',
+    kyc_tier INTEGER NOT NULL DEFAULT 0,
+    kyc_status TEXT NOT NULL DEFAULT 'none',
+    jurisdiction_country TEXT NOT NULL DEFAULT '',
+    compliance_provider TEXT NOT NULL DEFAULT 'none',
+    attestation_pda TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS account_wallets (
+    wallet TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    chain TEXT NOT NULL DEFAULT 'solana',
+    custody_type TEXT NOT NULL DEFAULT 'self_custody',
+    label TEXT NOT NULL DEFAULT 'Primary Wallet',
+    is_primary INTEGER NOT NULL DEFAULT 0,
+    verified_at INTEGER NOT NULL,
+    revoked_at INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_account_wallets_account ON account_wallets (account_id)`,
+  `CREATE TABLE IF NOT EXISTS auth_identities (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    provider_subject TEXT NOT NULL,
+    verified_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    UNIQUE(provider, provider_subject)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_auth_identities_account ON auth_identities (account_id)`,
+  `CREATE TABLE IF NOT EXISTS account_sessions (
+    token_hash TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    wallet TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    revoked_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_account_sessions_account ON account_sessions (account_id)`,
+  `CREATE TABLE IF NOT EXISTS compliance_attestations (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    external_ref_id TEXT NOT NULL DEFAULT '',
+    tier INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    jurisdiction_country TEXT NOT NULL DEFAULT '',
+    onchain_attestation_pda TEXT NOT NULL DEFAULT '',
+    issued_at INTEGER NOT NULL DEFAULT 0,
+    expires_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_compliance_attestations_account ON compliance_attestations (account_id)`,
+  `CREATE TABLE IF NOT EXISTS account_audit_log (
+    id TEXT PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    wallet TEXT NOT NULL DEFAULT '',
+    event_type TEXT NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_audit_log_account ON account_audit_log (account_id, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS compliance_policy (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    mode TEXT NOT NULL DEFAULT 'defi_open',
+    kyc_provider TEXT NOT NULL DEFAULT 'none',
+    sas_issuer_pubkey TEXT NOT NULL DEFAULT '',
+    blocked_countries_json TEXT NOT NULL DEFAULT '[]',
+    products_json TEXT NOT NULL,
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL
   )`
 ];
 
@@ -86,7 +179,14 @@ const memoryStore = {
   referrals: new Map(),
   posts: new Map(),
   likes: new Set(),
-  postRates: new Map()
+  postRates: new Map(),
+  accounts: new Map(),
+  accountWallets: new Map(),
+  authIdentities: new Map(),
+  accountSessions: new Map(),
+  complianceAttestations: new Map(),
+  auditLogs: [],
+  compliancePolicy: null
 };
 
 export function resetMemoryPlatformStore() {
@@ -96,6 +196,13 @@ export function resetMemoryPlatformStore() {
   memoryStore.posts.clear();
   memoryStore.likes.clear();
   memoryStore.postRates.clear();
+  memoryStore.accounts.clear();
+  memoryStore.accountWallets.clear();
+  memoryStore.authIdentities.clear();
+  memoryStore.accountSessions.clear();
+  memoryStore.complianceAttestations.clear();
+  memoryStore.auditLogs.length = 0;
+  memoryStore.compliancePolicy = null;
 }
 
 function makeHttpError(message, status = 400) {
@@ -452,11 +559,30 @@ async function getReferralRow(env, refereeWallet) {
 export async function resolveUserFeeProfile(env = {}, wallet = '') {
   const cfg = await getPlatformConfig(env);
   const clean = String(wallet || '').trim();
-  const [trader, refRow] = clean
-    ? await Promise.all([getTraderRow(env, clean), getReferralRow(env, clean)])
-    : [null, null];
+  const [trader, refRow, linkedWallets] = clean
+    ? await Promise.all([
+        getTraderRow(env, clean),
+        getReferralRow(env, clean),
+        listAccountWalletsByMemberWallet(env, clean)
+      ])
+    : [null, null, []];
 
-  const volume30d = Number(trader?.volume_30d || 0);
+  let volume30d = Number(trader?.volume_30d || 0);
+  let points = Number(trader?.points || 0);
+  if (linkedWallets.length > 1) {
+    const others = await Promise.all(
+      linkedWallets
+        .map((w) => w.wallet)
+        .filter((w) => w !== clean)
+        .map((w) => getTraderRow(env, w))
+    );
+    for (const row of others) {
+      if (!row) continue;
+      volume30d += Number(row.volume_30d || 0);
+      points += Number(row.points || 0);
+    }
+  }
+
   const { tier, nextTier } = matchTierForVolume(cfg.feeTiers, volume30d);
   const referrerWallet = String(trader?.referrer_wallet || refRow?.referrer_wallet || '').trim();
   const hasReferrer = isValidSolanaPubkey(referrerWallet);
@@ -465,10 +591,11 @@ export async function resolveUserFeeProfile(env = {}, wallet = '') {
 
   return {
     wallet: clean,
+    linkedWalletsCount: linkedWallets.length || (clean ? 1 : 0),
     tier: tier.name,
     nextTier: nextTier ? { name: nextTier.name, minVolumeUsd: nextTier.minVolumeUsd } : null,
-    volume30d,
-    points: Number(trader?.points || 0),
+    volume30d: Number(volume30d.toFixed(2)),
+    points: Math.round(points),
     pointsMultiplier: Number(tier.pointsMultiplier || 1),
     effectiveBuilderFeeBps: Number((Number(tier.builderFeeBps || 0) * mult).toFixed(2)),
     effectiveSwapFeeBps: Math.round(Number(tier.swapFeeBps || 0) * mult),
@@ -1122,29 +1249,40 @@ export async function deleteFeedPost(env = {}, { wallet, postId, isAdmin = false
 }
 
 export async function getAdminOverview(env = {}) {
-  const cfg = await getPlatformConfig(env);
+  const [cfg, compliancePolicy] = await Promise.all([getPlatformConfig(env), getCompliancePolicy(env)]);
   const db = getDb(env);
   let tradersCount = 0;
   let totalVolumeUsd = 0;
   let referralsCount = 0;
   let postsCount = 0;
+  let accountsCount = 0;
+  let verifiedAccountsCount = 0;
 
   if (db) {
     await ensureD1Schema(db);
-    const [tRow, rRow, pRow] = await Promise.all([
+    const [tRow, rRow, pRow, aRow] = await Promise.all([
       db.prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(volume_all), 0) AS vol FROM trader_stats').first(),
       db.prepare('SELECT COUNT(*) AS cnt FROM referrals').first(),
-      db.prepare('SELECT COUNT(*) AS cnt FROM feed_posts').first()
+      db.prepare('SELECT COUNT(*) AS cnt FROM feed_posts').first(),
+      db
+        .prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(CASE WHEN kyc_tier >= 1 AND kyc_status = 'approved' THEN 1 ELSE 0 END), 0) AS ver FROM accounts")
+        .first()
     ]);
     tradersCount = Number(tRow?.cnt || 0);
     totalVolumeUsd = Number(tRow?.vol || 0);
     referralsCount = Number(rRow?.cnt || 0);
     postsCount = Number(pRow?.cnt || 0);
+    accountsCount = Number(aRow?.cnt || 0);
+    verifiedAccountsCount = Number(aRow?.ver || 0);
   } else {
     tradersCount = memoryStore.traders.size;
     for (const t of memoryStore.traders.values()) totalVolumeUsd += Number(t.volume_all || 0);
     referralsCount = memoryStore.referrals.size;
     postsCount = memoryStore.posts.size;
+    accountsCount = memoryStore.accounts.size;
+    for (const a of memoryStore.accounts.values()) {
+      if (Number(a.kyc_tier || 0) >= 1 && a.kyc_status === 'approved') verifiedAccountsCount++;
+    }
   }
 
   return {
@@ -1154,8 +1292,1030 @@ export async function getAdminOverview(env = {}) {
       tradersCount,
       totalVolumeUsd: Number(totalVolumeUsd.toFixed(2)),
       referralsCount,
-      postsCount
+      postsCount,
+      accountsCount,
+      verifiedAccountsCount
     },
-    config: cfg
+    config: cfg,
+    compliancePolicy
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Unified DeFi-First -> CeDeFi / KYC-Ready Account & Policy Engine
+// ---------------------------------------------------------------------------
+
+function makeUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+async function sha256Hex(input) {
+  const bytes = new TextEncoder().encode(String(input || ''));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function generateSessionSecretHex() {
+  const buf = new Uint8Array(32);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function getReqHeaderValue(headers, name) {
+  if (!headers) return '';
+  if (typeof headers.get === 'function') return String(headers.get(name) || '').trim();
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target && v !== undefined && v !== null) {
+      return Array.isArray(v) ? String(v[0] || '').trim() : String(v).trim();
+    }
+  }
+  return '';
+}
+
+function sanitizeProductsPolicy(rawProducts) {
+  const out = {};
+  for (const [key, def] of Object.entries(DEFAULT_COMPLIANCE_POLICY.products)) {
+    const incoming = rawProducts && typeof rawProducts === 'object' ? rawProducts[key] : null;
+    out[key] = {
+      label: String(incoming?.label || def.label).trim().slice(0, 60) || def.label,
+      minKycTier: Math.round(clampNum(incoming?.minKycTier ?? def.minKycTier, 0, 2, def.minKycTier))
+    };
+  }
+  return out;
+}
+
+function sanitizeCountryList(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : String(raw || '')
+        .split(/[\s,;]+/)
+        .filter(Boolean);
+  return Array.from(
+    new Set(
+      list
+        .map((c) => String(c || '').trim().toUpperCase())
+        .filter((c) => /^[A-Z]{2}$/.test(c))
+    )
+  ).slice(0, 64);
+}
+
+export async function getCompliancePolicy(env = {}) {
+  const db = getDb(env);
+  let row = null;
+  if (db) {
+    await ensureD1Schema(db);
+    row = await db.prepare('SELECT * FROM compliance_policy WHERE id = 1').first();
+  } else {
+    row = memoryStore.compliancePolicy;
+  }
+  if (!row) {
+    return {
+      ...DEFAULT_COMPLIANCE_POLICY,
+      products: sanitizeProductsPolicy(DEFAULT_COMPLIANCE_POLICY.products)
+    };
+  }
+  let blockedCountries = [];
+  let products = DEFAULT_COMPLIANCE_POLICY.products;
+  try {
+    blockedCountries = sanitizeCountryList(
+      typeof row.blocked_countries_json === 'string'
+        ? JSON.parse(row.blocked_countries_json)
+        : row.blockedCountries
+    );
+  } catch {}
+  try {
+    products = sanitizeProductsPolicy(
+      typeof row.products_json === 'string' ? JSON.parse(row.products_json) : row.products
+    );
+  } catch {
+    products = sanitizeProductsPolicy(DEFAULT_COMPLIANCE_POLICY.products);
+  }
+
+  return {
+    mode: row.mode === 'hybrid_cedefi' ? 'hybrid_cedefi' : 'defi_open',
+    kycProvider: ['sumsub', 'persona', 'civic', 'sas'].includes(row.kyc_provider) ? row.kyc_provider : 'none',
+    sasIssuerPubkey: String(row.sas_issuer_pubkey || ''),
+    blockedCountries,
+    products,
+    updatedBy: String(row.updated_by || ''),
+    updatedAt: Number(row.updated_at || 0)
+  };
+}
+
+export async function saveCompliancePolicy(env = {}, updates = {}, adminWallet = '') {
+  if (!isAdminWallet(adminWallet, env)) {
+    throw makeHttpError('Wallet is not authorized as a Katz platform admin.', 403);
+  }
+  const current = await getCompliancePolicy(env);
+  const nextMode = updates.mode === 'hybrid_cedefi' ? 'hybrid_cedefi' : updates.mode === 'defi_open' ? 'defi_open' : current.mode;
+  const rawProv = String(updates.kycProvider ?? current.kycProvider).toLowerCase();
+  const nextProvider = ['none', 'sumsub', 'persona', 'civic', 'sas'].includes(rawProv) ? rawProv : current.kycProvider;
+  const nextSasIssuer = updates.sasIssuerPubkey !== undefined ? String(updates.sasIssuerPubkey || '').trim() : current.sasIssuerPubkey;
+  if (nextSasIssuer && !isValidSolanaPubkey(nextSasIssuer)) {
+    throw makeHttpError('SAS issuer must be a valid Solana public key.', 400);
+  }
+  const nextBlocked =
+    updates.blockedCountries !== undefined
+      ? sanitizeCountryList(updates.blockedCountries)
+      : current.blockedCountries;
+  const mergedProducts = updates.products && typeof updates.products === 'object'
+    ? { ...current.products, ...updates.products }
+    : current.products;
+  const nextProducts = sanitizeProductsPolicy(mergedProducts);
+  const now = Date.now();
+
+  const db = getDb(env);
+  if (db) {
+    await ensureD1Schema(db);
+    await db
+      .prepare(
+        `INSERT INTO compliance_policy (
+          id, mode, kyc_provider, sas_issuer_pubkey, blocked_countries_json, products_json, updated_by, updated_at
+        ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          mode = excluded.mode,
+          kyc_provider = excluded.kyc_provider,
+          sas_issuer_pubkey = excluded.sas_issuer_pubkey,
+          blocked_countries_json = excluded.blocked_countries_json,
+          products_json = excluded.products_json,
+          updated_by = excluded.updated_by,
+          updated_at = excluded.updated_at`
+      )
+      .bind(
+        nextMode,
+        nextProvider,
+        nextSasIssuer,
+        JSON.stringify(nextBlocked),
+        JSON.stringify(nextProducts),
+        adminWallet,
+        now
+      )
+      .run();
+  } else {
+    memoryStore.compliancePolicy = {
+      mode: nextMode,
+      kyc_provider: nextProvider,
+      sas_issuer_pubkey: nextSasIssuer,
+      blocked_countries_json: JSON.stringify(nextBlocked),
+      products_json: JSON.stringify(nextProducts),
+      updated_by: adminWallet,
+      updated_at: now
+    };
+  }
+  return getCompliancePolicy(env);
+}
+
+async function appendAuditEvent(env, { accountId, wallet = '', eventType, metadata = {} }) {
+  if (!accountId || !eventType) return;
+  const id = `evt_${makeUuid().replace(/-/g, '').slice(0, 16)}`;
+  const now = Date.now();
+  const metaStr = JSON.stringify(metadata || {}).slice(0, 1000);
+  const db = getDb(env);
+  if (db) {
+    await ensureD1Schema(db);
+    await db
+      .prepare('INSERT INTO account_audit_log (id, account_id, wallet, event_type, metadata_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(id, accountId, wallet, eventType, metaStr, now)
+      .run();
+  } else {
+    memoryStore.auditLogs.push({
+      id,
+      account_id: accountId,
+      wallet,
+      event_type: eventType,
+      metadata_json: metaStr,
+      created_at: now
+    });
+  }
+}
+
+async function listAccountWalletsByMemberWallet(env, wallet) {
+  const clean = String(wallet || '').trim();
+  if (!isValidSolanaPubkey(clean)) return [];
+  const db = getDb(env);
+  if (db) {
+    await ensureD1Schema(db);
+    const link = await db
+      .prepare('SELECT account_id FROM account_wallets WHERE wallet = ? AND revoked_at = 0')
+      .bind(clean)
+      .first();
+    if (!link?.account_id) return [];
+    const rows = await db
+      .prepare('SELECT * FROM account_wallets WHERE account_id = ? AND revoked_at = 0 ORDER BY is_primary DESC, verified_at ASC')
+      .bind(link.account_id)
+      .all();
+    return Array.isArray(rows?.results) ? rows.results : [];
+  }
+  const link = memoryStore.accountWallets.get(clean);
+  if (!link || Number(link.revoked_at || 0) > 0) return [];
+  const out = [];
+  for (const row of memoryStore.accountWallets.values()) {
+    if (row.account_id === link.account_id && Number(row.revoked_at || 0) === 0) out.push(row);
+  }
+  return out.sort((a, b) => Number(b.is_primary) - Number(a.is_primary) || a.verified_at - b.verified_at);
+}
+
+function formatAccountRow(row) {
+  if (!row) return null;
+  return {
+    accountId: row.account_id,
+    primaryWallet: row.primary_wallet,
+    handle: row.handle || '',
+    accountMode: row.account_mode || 'defi',
+    kycTier: Number(row.kyc_tier || 0),
+    kycStatus: row.kyc_status || 'none',
+    jurisdictionCountry: row.jurisdiction_country || '',
+    complianceProvider: row.compliance_provider || 'none',
+    attestationPda: row.attestation_pda || '',
+    createdAt: Number(row.created_at || 0),
+    updatedAt: Number(row.updated_at || 0)
+  };
+}
+
+export async function ensureAccountForWallet(env = {}, wallet = '') {
+  const clean = String(wallet || '').trim();
+  if (!isValidSolanaPubkey(clean)) {
+    throw makeHttpError('Valid Solana wallet address is required.', 400);
+  }
+  const db = getDb(env);
+  const now = Date.now();
+
+  if (db) {
+    await ensureD1Schema(db);
+    const walletRow = await db
+      .prepare('SELECT * FROM account_wallets WHERE wallet = ? AND revoked_at = 0')
+      .bind(clean)
+      .first();
+    if (walletRow?.account_id) {
+      const acct = await db.prepare('SELECT * FROM accounts WHERE account_id = ?').bind(walletRow.account_id).first();
+      if (acct) return formatAccountRow(acct);
+    }
+    const existingPrimary = await db.prepare('SELECT * FROM accounts WHERE primary_wallet = ?').bind(clean).first();
+    if (existingPrimary) return formatAccountRow(existingPrimary);
+
+    const accountId = `acct_${makeUuid().replace(/-/g, '').slice(0, 16)}`;
+    const trader = await getTraderRow(env, clean);
+    const handle = String(trader?.handle || '').trim();
+    await db
+      .prepare(
+        `INSERT INTO accounts (
+          account_id, primary_wallet, handle, account_mode, kyc_tier, kyc_status,
+          jurisdiction_country, compliance_provider, attestation_pda, created_at, updated_at
+        ) VALUES (?, ?, ?, 'defi', 0, 'none', '', 'none', '', ?, ?)`
+      )
+      .bind(accountId, clean, handle, now, now)
+      .run();
+    await db
+      .prepare(
+        `INSERT INTO account_wallets (wallet, account_id, chain, custody_type, label, is_primary, verified_at, revoked_at)
+         VALUES (?, ?, 'solana', 'self_custody', 'Primary Wallet', 1, ?, 0)
+         ON CONFLICT(wallet) DO UPDATE SET account_id = excluded.account_id, is_primary = 1, revoked_at = 0`
+      )
+      .bind(clean, accountId, now)
+      .run();
+    const idKey = `id_${makeUuid().replace(/-/g, '').slice(0, 16)}`;
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO auth_identities (id, account_id, provider, provider_subject, verified_at, created_at)
+         VALUES (?, ?, 'solana_siws', ?, ?, ?)`
+      )
+      .bind(idKey, accountId, clean, now, now)
+      .run();
+    await appendAuditEvent(env, {
+      accountId,
+      wallet: clean,
+      eventType: 'account_created',
+      metadata: { mode: 'defi', custodyType: 'self_custody' }
+    });
+    const created = await db.prepare('SELECT * FROM accounts WHERE account_id = ?').bind(accountId).first();
+    return formatAccountRow(created);
+  }
+
+  const memWallet = memoryStore.accountWallets.get(clean);
+  if (memWallet && Number(memWallet.revoked_at || 0) === 0 && memoryStore.accounts.has(memWallet.account_id)) {
+    return formatAccountRow(memoryStore.accounts.get(memWallet.account_id));
+  }
+  for (const a of memoryStore.accounts.values()) {
+    if (a.primary_wallet === clean) return formatAccountRow(a);
+  }
+  const accountId = `acct_${makeUuid().replace(/-/g, '').slice(0, 16)}`;
+  const trader = memoryStore.traders.get(clean);
+  const row = {
+    account_id: accountId,
+    primary_wallet: clean,
+    handle: String(trader?.handle || '').trim(),
+    account_mode: 'defi',
+    kyc_tier: 0,
+    kyc_status: 'none',
+    jurisdiction_country: '',
+    compliance_provider: 'none',
+    attestation_pda: '',
+    created_at: now,
+    updated_at: now
+  };
+  memoryStore.accounts.set(accountId, row);
+  memoryStore.accountWallets.set(clean, {
+    wallet: clean,
+    account_id: accountId,
+    chain: 'solana',
+    custody_type: 'self_custody',
+    label: 'Primary Wallet',
+    is_primary: 1,
+    verified_at: now,
+    revoked_at: 0
+  });
+  memoryStore.authIdentities.set(`solana_siws:${clean}`, {
+    id: `id_${makeUuid().replace(/-/g, '').slice(0, 16)}`,
+    account_id: accountId,
+    provider: 'solana_siws',
+    provider_subject: clean,
+    verified_at: now,
+    created_at: now
+  });
+  await appendAuditEvent(env, {
+    accountId,
+    wallet: clean,
+    eventType: 'account_created',
+    metadata: { mode: 'defi', custodyType: 'self_custody' }
+  });
+  return formatAccountRow(row);
+}
+
+export async function verifySessionToken(env = {}, authHeader = '') {
+  const raw = String(authHeader || '').trim();
+  const match = raw.match(/^Bearer\s+([A-Za-z0-9._-]+)$/i);
+  if (!match) return null;
+  const token = match[1];
+  const tokenHash = await sha256Hex(token);
+  const now = Date.now();
+  const db = getDb(env);
+  if (db) {
+    await ensureD1Schema(db);
+    const row = await db
+      .prepare('SELECT * FROM account_sessions WHERE token_hash = ?')
+      .bind(tokenHash)
+      .first();
+    if (!row || Number(row.revoked_at || 0) > 0 || Number(row.expires_at || 0) <= now) {
+      return null;
+    }
+    return {
+      tokenHash,
+      accountId: row.account_id,
+      wallet: row.wallet,
+      expiresAt: Number(row.expires_at)
+    };
+  }
+  const row = memoryStore.accountSessions.get(tokenHash);
+  if (!row || Number(row.revoked_at || 0) > 0 || Number(row.expires_at || 0) <= now) {
+    return null;
+  }
+  return {
+    tokenHash,
+    accountId: row.account_id,
+    wallet: row.wallet,
+    expiresAt: Number(row.expires_at)
+  };
+}
+
+export async function createSiwsSession(env = {}, { wallet, timestamp, signature, payload = {} } = {}) {
+  const verifiedWallet = await verifySignedWalletAction({
+    wallet,
+    action: 'siws_login',
+    timestamp,
+    signature,
+    payload: payload || {}
+  });
+  const account = await ensureAccountForWallet(env, verifiedWallet);
+  const sessionToken = generateSessionSecretHex();
+  const tokenHash = await sha256Hex(sessionToken);
+  const now = Date.now();
+  const ttlMs = 7 * 86_400_000;
+  const expiresAt = now + ttlMs;
+
+  const db = getDb(env);
+  if (db) {
+    await ensureD1Schema(db);
+    await db
+      .prepare('INSERT INTO account_sessions (token_hash, account_id, wallet, expires_at, revoked_at, created_at) VALUES (?, ?, ?, ?, 0, ?)')
+      .bind(tokenHash, account.accountId, verifiedWallet, expiresAt, now)
+      .run();
+  } else {
+    memoryStore.accountSessions.set(tokenHash, {
+      token_hash: tokenHash,
+      account_id: account.accountId,
+      wallet: verifiedWallet,
+      expires_at: expiresAt,
+      revoked_at: 0,
+      created_at: now
+    });
+  }
+
+  await appendAuditEvent(env, {
+    accountId: account.accountId,
+    wallet: verifiedWallet,
+    eventType: 'session_created',
+    metadata: { expiresAt }
+  });
+
+  return { ok: true, sessionToken, expiresAt, account };
+}
+
+export async function verifyAuthOrSignedAction(env = {}, { reqHeaders = {}, bodyJson = {}, action = '' } = {}) {
+  const authHeader = getReqHeaderValue(reqHeaders, 'authorization');
+  const session = await verifySessionToken(env, authHeader);
+  if (session) {
+    const requestedWallet = String(bodyJson?.wallet || '').trim();
+    if (requestedWallet && requestedWallet !== session.wallet) {
+      const wallets = await listAccountWalletsByMemberWallet(env, session.wallet);
+      const belongs = wallets.some((w) => w.wallet === requestedWallet);
+      if (!belongs) {
+        throw makeHttpError('Session wallet does not match request wallet.', 403);
+      }
+      return { wallet: requestedWallet, accountId: session.accountId, via: 'session', tokenHash: session.tokenHash };
+    }
+    return { wallet: session.wallet, accountId: session.accountId, via: 'session', tokenHash: session.tokenHash };
+  }
+
+  const signedWallet = await verifySignedWalletAction({
+    wallet: bodyJson?.wallet,
+    action,
+    timestamp: bodyJson?.timestamp,
+    signature: bodyJson?.signature,
+    payload: bodyJson?.payload || {}
+  });
+  const account = await ensureAccountForWallet(env, signedWallet);
+  return { wallet: signedWallet, accountId: account.accountId, via: 'signature', tokenHash: null };
+}
+
+export async function revokeSiwsSession(env = {}, { reqHeaders = {}, bodyJson = {}, revokeAll = false } = {}) {
+  const authHeader = getReqHeaderValue(reqHeaders, 'authorization');
+  const session = await verifySessionToken(env, authHeader);
+  let targetAccountId = session?.accountId || '';
+  let targetWallet = session?.wallet || '';
+  const targetHash = session?.tokenHash || '';
+
+  if (!session) {
+    const verified = await verifySignedWalletAction({
+      wallet: bodyJson?.wallet,
+      action: 'siws_revoke',
+      timestamp: bodyJson?.timestamp,
+      signature: bodyJson?.signature,
+      payload: bodyJson?.payload || {}
+    });
+    const acct = await ensureAccountForWallet(env, verified);
+    targetAccountId = acct.accountId;
+    targetWallet = verified;
+  }
+
+  const now = Date.now();
+  const db = getDb(env);
+  if (db) {
+    await ensureD1Schema(db);
+    if (revokeAll || !targetHash) {
+      await db.prepare('UPDATE account_sessions SET revoked_at = ? WHERE account_id = ?').bind(now, targetAccountId).run();
+    } else {
+      await db.prepare('UPDATE account_sessions SET revoked_at = ? WHERE token_hash = ?').bind(now, targetHash).run();
+    }
+  } else {
+    for (const [k, s] of memoryStore.accountSessions.entries()) {
+      if ((revokeAll || !targetHash) && s.account_id === targetAccountId) {
+        memoryStore.accountSessions.set(k, { ...s, revoked_at: now });
+      } else if (k === targetHash) {
+        memoryStore.accountSessions.set(k, { ...s, revoked_at: now });
+      }
+    }
+  }
+
+  await appendAuditEvent(env, {
+    accountId: targetAccountId,
+    wallet: targetWallet,
+    eventType: 'session_revoked',
+    metadata: { revokeAll: Boolean(revokeAll || !targetHash) }
+  });
+
+  return { ok: true, revoked: true };
+}
+
+export async function getAccountProfile(env = {}, wallet = '') {
+  const clean = String(wallet || '').trim();
+  if (!isValidSolanaPubkey(clean)) {
+    throw makeHttpError('Valid wallet query parameter is required.', 400);
+  }
+  const account = await ensureAccountForWallet(env, clean);
+  const db = getDb(env);
+  let wallets = [];
+  let identities = [];
+  let attestations = [];
+  let auditLog = [];
+
+  if (db) {
+    await ensureD1Schema(db);
+    const [wRes, iRes, cRes, aRes] = await Promise.all([
+      db.prepare('SELECT * FROM account_wallets WHERE account_id = ? AND revoked_at = 0 ORDER BY is_primary DESC, verified_at ASC').bind(account.accountId).all(),
+      db.prepare('SELECT * FROM auth_identities WHERE account_id = ? ORDER BY created_at ASC').bind(account.accountId).all(),
+      db.prepare('SELECT * FROM compliance_attestations WHERE account_id = ? ORDER BY updated_at DESC LIMIT 20').bind(account.accountId).all(),
+      db.prepare('SELECT * FROM account_audit_log WHERE account_id = ? ORDER BY created_at DESC LIMIT 25').bind(account.accountId).all()
+    ]);
+    wallets = wRes?.results || [];
+    identities = iRes?.results || [];
+    attestations = cRes?.results || [];
+    auditLog = aRes?.results || [];
+  } else {
+    for (const row of memoryStore.accountWallets.values()) {
+      if (row.account_id === account.accountId && Number(row.revoked_at || 0) === 0) wallets.push(row);
+    }
+    wallets.sort((a, b) => Number(b.is_primary) - Number(a.is_primary) || a.verified_at - b.verified_at);
+    for (const row of memoryStore.authIdentities.values()) {
+      if (row.account_id === account.accountId) identities.push(row);
+    }
+    for (const row of memoryStore.complianceAttestations.values()) {
+      if (row.account_id === account.accountId) attestations.push(row);
+    }
+    attestations.sort((a, b) => b.updated_at - a.updated_at);
+    auditLog = memoryStore.auditLogs
+      .filter((l) => l.account_id === account.accountId)
+      .sort((a, b) => b.created_at - a.created_at)
+      .slice(0, 25);
+  }
+
+  const [feeProfile, compliancePolicy] = await Promise.all([
+    resolveUserFeeProfile(env, clean),
+    getCompliancePolicy(env)
+  ]);
+
+  return {
+    ok: true,
+    account,
+    wallets: wallets.map((w) => ({
+      wallet: w.wallet,
+      chain: w.chain || 'solana',
+      custodyType: w.custody_type || 'self_custody',
+      label: w.label || 'Wallet',
+      isPrimary: Boolean(w.is_primary),
+      verifiedAt: Number(w.verified_at || 0)
+    })),
+    identities: identities.map((i) => ({
+      id: i.id,
+      provider: i.provider,
+      subject: i.provider_subject,
+      verifiedAt: Number(i.verified_at || 0)
+    })),
+    attestations: attestations.map((c) => ({
+      id: c.id,
+      provider: c.provider,
+      externalRefId: c.external_ref_id || '',
+      tier: Number(c.tier || 0),
+      status: c.status,
+      jurisdictionCountry: c.jurisdiction_country || '',
+      onchainAttestationPda: c.onchain_attestation_pda || '',
+      issuedAt: Number(c.issued_at || 0),
+      expiresAt: Number(c.expires_at || 0),
+      updatedAt: Number(c.updated_at || 0)
+    })),
+    auditLog: auditLog.map((l) => {
+      let metadata = {};
+      try {
+        metadata = JSON.parse(l.metadata_json || '{}');
+      } catch {}
+      return {
+        id: l.id,
+        wallet: l.wallet || '',
+        eventType: l.event_type,
+        metadata,
+        createdAt: Number(l.created_at || 0)
+      };
+    }),
+    feeProfile,
+    compliancePolicy
+  };
+}
+
+export async function updateAccountProfile(env = {}, { wallet, handle, jurisdictionCountry } = {}) {
+  const account = await ensureAccountForWallet(env, wallet);
+  const nextHandle =
+    handle !== undefined ? String(handle || '').trim().slice(0, 28) : account.handle;
+  const rawCountry = jurisdictionCountry !== undefined ? String(jurisdictionCountry || '').trim().toUpperCase() : account.jurisdictionCountry;
+  const nextCountry = rawCountry === '' ? '' : /^[A-Z]{2}$/.test(rawCountry) ? rawCountry : account.jurisdictionCountry;
+  const now = Date.now();
+  const db = getDb(env);
+
+  if (db) {
+    await ensureD1Schema(db);
+    await db
+      .prepare('UPDATE accounts SET handle = ?, jurisdiction_country = ?, updated_at = ? WHERE account_id = ?')
+      .bind(nextHandle, nextCountry, now, account.accountId)
+      .run();
+    if (handle !== undefined) {
+      await db.prepare('UPDATE trader_stats SET handle = ? WHERE wallet = ?').bind(nextHandle, account.primaryWallet).run();
+    }
+  } else {
+    const prev = memoryStore.accounts.get(account.accountId);
+    if (prev) {
+      memoryStore.accounts.set(account.accountId, {
+        ...prev,
+        handle: nextHandle,
+        jurisdiction_country: nextCountry,
+        updated_at: now
+      });
+    }
+    if (handle !== undefined && memoryStore.traders.has(account.primaryWallet)) {
+      const tr = memoryStore.traders.get(account.primaryWallet);
+      memoryStore.traders.set(account.primaryWallet, { ...tr, handle: nextHandle });
+    }
+  }
+
+  await appendAuditEvent(env, {
+    accountId: account.accountId,
+    wallet,
+    eventType: 'profile_updated',
+    metadata: { handle: nextHandle, jurisdictionCountry: nextCountry }
+  });
+  return getAccountProfile(env, wallet);
+}
+
+export async function linkSecondaryWallet(
+  env = {},
+  {
+    primaryWallet,
+    secondaryWallet,
+    secondaryTimestamp,
+    secondarySignature,
+    label = 'Linked Wallet',
+    custodyType = 'self_custody'
+  } = {}
+) {
+  const cleanPrimary = String(primaryWallet || '').trim();
+  const verifiedSecondary = await verifySignedWalletAction({
+    wallet: secondaryWallet,
+    action: 'link_wallet',
+    timestamp: secondaryTimestamp,
+    signature: secondarySignature,
+    payload: { primaryWallet: cleanPrimary }
+  });
+  if (verifiedSecondary === cleanPrimary) {
+    throw makeHttpError('Secondary wallet must be different from your primary wallet.', 400);
+  }
+
+  const account = await ensureAccountForWallet(env, cleanPrimary);
+  const cleanLabel = String(label || 'Linked Wallet').trim().slice(0, 32) || 'Linked Wallet';
+  const cleanCustody = custodyType === 'mpc_passkey' || custodyType === 'delegated' ? custodyType : 'self_custody';
+  const now = Date.now();
+  const db = getDb(env);
+
+  if (db) {
+    await ensureD1Schema(db);
+    const existing = await db
+      .prepare('SELECT * FROM account_wallets WHERE wallet = ? AND revoked_at = 0')
+      .bind(verifiedSecondary)
+      .first();
+    if (existing && existing.account_id !== account.accountId) {
+      throw makeHttpError('That wallet is already linked to another active account.', 409);
+    }
+    await db
+      .prepare(
+        `INSERT INTO account_wallets (wallet, account_id, chain, custody_type, label, is_primary, verified_at, revoked_at)
+         VALUES (?, ?, 'solana', ?, ?, 0, ?, 0)
+         ON CONFLICT(wallet) DO UPDATE SET account_id = excluded.account_id, custody_type = excluded.custody_type, label = excluded.label, is_primary = 0, verified_at = excluded.verified_at, revoked_at = 0`
+      )
+      .bind(verifiedSecondary, account.accountId, cleanCustody, cleanLabel, now)
+      .run();
+    const idKey = `id_${makeUuid().replace(/-/g, '').slice(0, 16)}`;
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO auth_identities (id, account_id, provider, provider_subject, verified_at, created_at)
+         VALUES (?, ?, 'solana_siws', ?, ?, ?)`
+      )
+      .bind(idKey, account.accountId, verifiedSecondary, now, now)
+      .run();
+  } else {
+    const existing = memoryStore.accountWallets.get(verifiedSecondary);
+    if (existing && Number(existing.revoked_at || 0) === 0 && existing.account_id !== account.accountId) {
+      throw makeHttpError('That wallet is already linked to another active account.', 409);
+    }
+    memoryStore.accountWallets.set(verifiedSecondary, {
+      wallet: verifiedSecondary,
+      account_id: account.accountId,
+      chain: 'solana',
+      custody_type: cleanCustody,
+      label: cleanLabel,
+      is_primary: 0,
+      verified_at: now,
+      revoked_at: 0
+    });
+    memoryStore.authIdentities.set(`solana_siws:${verifiedSecondary}`, {
+      id: `id_${makeUuid().replace(/-/g, '').slice(0, 16)}`,
+      account_id: account.accountId,
+      provider: 'solana_siws',
+      provider_subject: verifiedSecondary,
+      verified_at: now,
+      created_at: now
+    });
+  }
+
+  await appendAuditEvent(env, {
+    accountId: account.accountId,
+    wallet: cleanPrimary,
+    eventType: 'wallet_linked',
+    metadata: { secondaryWallet: verifiedSecondary, label: cleanLabel, custodyType: cleanCustody }
+  });
+  return getAccountProfile(env, cleanPrimary);
+}
+
+export async function unlinkSecondaryWallet(env = {}, { wallet, targetWallet } = {}) {
+  const account = await ensureAccountForWallet(env, wallet);
+  const target = String(targetWallet || '').trim();
+  if (!isValidSolanaPubkey(target)) {
+    throw makeHttpError('Valid targetWallet is required.', 400);
+  }
+  if (target === account.primaryWallet) {
+    throw makeHttpError('Primary account wallet cannot be unlinked.', 400);
+  }
+  const now = Date.now();
+  const db = getDb(env);
+  if (db) {
+    await ensureD1Schema(db);
+    await db
+      .prepare('UPDATE account_wallets SET revoked_at = ? WHERE account_id = ? AND wallet = ?')
+      .bind(now, account.accountId, target)
+      .run();
+  } else {
+    const prev = memoryStore.accountWallets.get(target);
+    if (prev && prev.account_id === account.accountId) {
+      memoryStore.accountWallets.set(target, { ...prev, revoked_at: now });
+    }
+  }
+  await appendAuditEvent(env, {
+    accountId: account.accountId,
+    wallet,
+    eventType: 'wallet_unlinked',
+    metadata: { targetWallet: target }
+  });
+  return getAccountProfile(env, wallet);
+}
+
+export async function submitComplianceRequest(
+  env = {},
+  { wallet, provider = 'sas', targetTier = 1, jurisdictionCountry = '', attestationPda = '', externalRefId = '' } = {}
+) {
+  const account = await ensureAccountForWallet(env, wallet);
+  const rawProv = String(provider || 'sas').toLowerCase();
+  const cleanProv = ['sumsub', 'persona', 'civic', 'sas'].includes(rawProv) ? rawProv : 'sas';
+  const cleanTier = Math.round(clampNum(targetTier, 1, 2, 1));
+  const cleanCountry = String(jurisdictionCountry || '').trim().toUpperCase();
+  if (cleanCountry && !/^[A-Z]{2}$/.test(cleanCountry)) {
+    throw makeHttpError('jurisdictionCountry must be a 2-letter ISO code (e.g. SG, GB, US).', 400);
+  }
+  const cleanPda = String(attestationPda || '').trim();
+  if (cleanPda && !isValidSolanaPubkey(cleanPda)) {
+    throw makeHttpError('attestationPda must be a valid Solana address.', 400);
+  }
+  const cleanRef = String(externalRefId || '').trim().slice(0, 64);
+  const id = `cmp_${makeUuid().replace(/-/g, '').slice(0, 16)}`;
+  const now = Date.now();
+
+  const db = getDb(env);
+  if (db) {
+    await ensureD1Schema(db);
+    await db
+      .prepare(
+        `INSERT INTO compliance_attestations (
+          id, account_id, provider, external_ref_id, tier, status,
+          jurisdiction_country, onchain_attestation_pda, issued_at, expires_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, 0, 0, ?)`
+      )
+      .bind(id, account.accountId, cleanProv, cleanRef, cleanTier, cleanCountry, cleanPda, now)
+      .run();
+    await db
+      .prepare(
+        "UPDATE accounts SET kyc_status = ?, compliance_provider = ?, jurisdiction_country = COALESCE(NULLIF(?, ''), jurisdiction_country), attestation_pda = COALESCE(NULLIF(?, ''), attestation_pda), updated_at = ? WHERE account_id = ?"
+      )
+      .bind('pending', cleanProv, cleanCountry, cleanPda, now, account.accountId)
+      .run();
+  } else {
+    memoryStore.complianceAttestations.set(id, {
+      id,
+      account_id: account.accountId,
+      provider: cleanProv,
+      external_ref_id: cleanRef,
+      tier: cleanTier,
+      status: 'pending',
+      jurisdiction_country: cleanCountry,
+      onchain_attestation_pda: cleanPda,
+      issued_at: 0,
+      expires_at: 0,
+      updated_at: now
+    });
+    const prev = memoryStore.accounts.get(account.accountId);
+    if (prev) {
+      memoryStore.accounts.set(account.accountId, {
+        ...prev,
+        kyc_status: 'pending',
+        compliance_provider: cleanProv,
+        jurisdiction_country: cleanCountry || prev.jurisdiction_country,
+        attestation_pda: cleanPda || prev.attestation_pda,
+        updated_at: now
+      });
+    }
+  }
+
+  await appendAuditEvent(env, {
+    accountId: account.accountId,
+    wallet,
+    eventType: 'compliance_requested',
+    metadata: { provider: cleanProv, targetTier: cleanTier, attestationPda: cleanPda }
+  });
+  return getAccountProfile(env, wallet);
+}
+
+export async function applyComplianceDecision(
+  env = {},
+  {
+    targetWallet,
+    kycTier = 1,
+    kycStatus = 'approved',
+    provider = 'sas',
+    jurisdictionCountry = '',
+    attestationPda = '',
+    externalRefId = '',
+    actor = 'admin'
+  } = {}
+) {
+  const account = await ensureAccountForWallet(env, targetWallet);
+  const cleanTier = Math.round(clampNum(kycTier, 0, 2, 0));
+  const cleanStatus = ['none', 'pending', 'approved', 'rejected'].includes(kycStatus) ? kycStatus : 'approved';
+  const cleanProv = ['none', 'sumsub', 'persona', 'civic', 'sas'].includes(String(provider || '').toLowerCase())
+    ? String(provider).toLowerCase()
+    : 'sas';
+  const cleanCountry = String(jurisdictionCountry || account.jurisdictionCountry || '').trim().toUpperCase();
+  const cleanPda = String(attestationPda || '').trim();
+  if (cleanPda && !isValidSolanaPubkey(cleanPda)) {
+    throw makeHttpError('Invalid on-chain attestation PDA pubkey.', 400);
+  }
+  const now = Date.now();
+  const nextMode = cleanTier >= 1 && cleanStatus === 'approved' ? 'cedefi' : 'defi';
+  const db = getDb(env);
+
+  if (db) {
+    await ensureD1Schema(db);
+    await db
+      .prepare(
+        `UPDATE accounts SET
+          account_mode = ?, kyc_tier = ?, kyc_status = ?, compliance_provider = ?,
+          jurisdiction_country = ?, attestation_pda = ?, updated_at = ?
+         WHERE account_id = ?`
+      )
+      .bind(nextMode, cleanTier, cleanStatus, cleanProv, cleanCountry, cleanPda, now, account.accountId)
+      .run();
+    const cmpId = `cmp_${makeUuid().replace(/-/g, '').slice(0, 16)}`;
+    await db
+      .prepare(
+        `INSERT INTO compliance_attestations (
+          id, account_id, provider, external_ref_id, tier, status,
+          jurisdiction_country, onchain_attestation_pda, issued_at, expires_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        cmpId,
+        account.accountId,
+        cleanProv,
+        String(externalRefId || '').slice(0, 64),
+        cleanTier,
+        cleanStatus,
+        cleanCountry,
+        cleanPda,
+        cleanStatus === 'approved' ? now : 0,
+        cleanStatus === 'approved' ? now + 365 * 86_400_000 : 0,
+        now
+      )
+      .run();
+  } else {
+    const prev = memoryStore.accounts.get(account.accountId);
+    if (prev) {
+      memoryStore.accounts.set(account.accountId, {
+        ...prev,
+        account_mode: nextMode,
+        kyc_tier: cleanTier,
+        kyc_status: cleanStatus,
+        compliance_provider: cleanProv,
+        jurisdiction_country: cleanCountry,
+        attestation_pda: cleanPda,
+        updated_at: now
+      });
+    }
+    const cmpId = `cmp_${makeUuid().replace(/-/g, '').slice(0, 16)}`;
+    memoryStore.complianceAttestations.set(cmpId, {
+      id: cmpId,
+      account_id: account.accountId,
+      provider: cleanProv,
+      external_ref_id: String(externalRefId || '').slice(0, 64),
+      tier: cleanTier,
+      status: cleanStatus,
+      jurisdiction_country: cleanCountry,
+      onchain_attestation_pda: cleanPda,
+      issued_at: cleanStatus === 'approved' ? now : 0,
+      expires_at: cleanStatus === 'approved' ? now + 365 * 86_400_000 : 0,
+      updated_at: now
+    });
+  }
+
+  await appendAuditEvent(env, {
+    accountId: account.accountId,
+    wallet: targetWallet,
+    eventType: 'compliance_updated',
+    metadata: { actor, kycTier: cleanTier, kycStatus: cleanStatus, provider: cleanProv, attestationPda: cleanPda }
+  });
+  return getAccountProfile(env, targetWallet);
+}
+
+export async function adminUpdateAccountCompliance(env = {}, params = {}) {
+  if (!isAdminWallet(params.adminWallet, env)) {
+    throw makeHttpError('Wallet is not authorized as a Katz platform admin.', 403);
+  }
+  return applyComplianceDecision(env, { ...params, actor: `admin:${params.adminWallet}` });
+}
+
+function timingSafeEqualHex(aHex, bHex) {
+  const a = String(aHex || '').trim().toLowerCase().replace(/^sha256=/, '');
+  const b = String(bHex || '').trim().toLowerCase().replace(/^sha256=/, '');
+  if (!a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export async function processComplianceWebhook(env = {}, { rawBody = '', signatureHeader = '' } = {}) {
+  const secret = String(env?.KATZ_KYC_WEBHOOK_SECRET || '').trim();
+  if (!secret) {
+    throw makeHttpError('KATZ_KYC_WEBHOOK_SECRET is not configured on this server.', 503);
+  }
+  if (!signatureHeader) {
+    throw makeHttpError('Missing compliance webhook HMAC signature.', 401);
+  }
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const macBuf = await crypto.subtle.sign('HMAC', key, encoder.encode(rawBody));
+  const expectedHex = Array.from(new Uint8Array(macBuf), (b) => b.toString(16).padStart(2, '0')).join('');
+  if (!timingSafeEqualHex(expectedHex, signatureHeader)) {
+    throw makeHttpError('Invalid compliance webhook HMAC signature.', 401);
+  }
+
+  let body;
+  try {
+    body = JSON.parse(rawBody || '{}');
+  } catch {
+    throw makeHttpError('Malformed JSON webhook payload.', 400);
+  }
+  const wallet = String(body.wallet || body.externalUserId || '').trim();
+  if (!isValidSolanaPubkey(wallet)) {
+    throw makeHttpError('Webhook payload must identify a valid Solana wallet.', 400);
+  }
+  return applyComplianceDecision(env, {
+    targetWallet: wallet,
+    kycTier: body.kycTier ?? body.tier ?? 1,
+    kycStatus: body.kycStatus ?? body.status ?? 'approved',
+    provider: body.provider ?? 'sumsub',
+    jurisdictionCountry: body.jurisdictionCountry ?? body.country ?? '',
+    attestationPda: body.attestationPda ?? body.onchainAttestationPda ?? '',
+    externalRefId: body.externalRefId ?? body.applicantId ?? '',
+    actor: `webhook:${body.provider || 'kyc'}`
+  });
+}
+
+export async function checkProductCompliance(env = {}, { wallet = '', productKey = 'crypto_spot', countryHeader = '' } = {}) {
+  const policy = await getCompliancePolicy(env);
+  const spec = policy.products[productKey] || DEFAULT_COMPLIANCE_POLICY.products[productKey] || { label: productKey, minKycTier: 0 };
+  const requiredTier = Number(spec.minKycTier || 0);
+
+  let account = null;
+  if (wallet && isValidSolanaPubkey(wallet)) {
+    account = await ensureAccountForWallet(env, wallet);
+  }
+
+  const resolvedCountry = String(account?.jurisdictionCountry || countryHeader || '').trim().toUpperCase();
+  if (resolvedCountry && policy.blockedCountries.includes(resolvedCountry)) {
+    throw makeHttpError(`${spec.label} is unavailable in restricted jurisdiction (${resolvedCountry}).`, 403);
+  }
+
+  const currentTier = account?.kycStatus === 'approved' ? Number(account.kycTier || 0) : 0;
+  if (requiredTier > 0 && currentTier < requiredTier) {
+    throw makeHttpError(
+      `${spec.label} requires Verification Tier ${requiredTier} (${policy.kycProvider === 'none' ? 'CeDeFi KYC' : policy.kycProvider.toUpperCase()}). Complete verification in Account.`,
+      403
+    );
+  }
+
+  return {
+    allowed: true,
+    mode: policy.mode,
+    productKey,
+    requiredTier,
+    currentTier,
+    jurisdictionCountry: resolvedCountry
   };
 }

@@ -45,7 +45,7 @@ test('GET /api/health and SPA fallback delegate cleanly through Worker fetch', a
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
   assert.equal(healthJson.cluster, 'mainnet-beta');
-  assert.equal(healthJson.marketsCount, 40);
+  assert.equal(healthJson.marketsCount, 63);
 
   const spaRes = await workerMod.default.fetch(new Request('https://katz-perp.example/portfolio'), env);
   assert.equal(spaRes.status, 200);
@@ -950,6 +950,340 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
       env
     );
     assert.equal(delRes.status, 200);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeDeFi KYC Policy Gates', async () => {
+  const admin = await makeSignedWallet();
+  const primary = await makeSignedWallet();
+  const secondary = await makeSignedWallet();
+  const sasPda = (await makeSignedWallet()).pubB58;
+  const nvdaxMint = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh';
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('lite-api.jup.ag/price/v3')) {
+      return Response.json({
+        [nvdaxMint]: { usdPrice: 132.45, priceChange24h: 1.85, liquidity: 2_500_000, decimals: 8 }
+      });
+    }
+    if (u.includes('geckoterminal.com/api/v2/networks/solana/tokens/')) {
+      return Response.json({ data: [{ id: 'solana_PoolNVDAx1111111111111111111111111111111' }] });
+    }
+    if (u.includes('geckoterminal.com/api/v2/networks/solana/pools/')) {
+      return Response.json({
+        data: { attributes: { ohlcv_list: [[1796003600, 131.0, 133.0, 130.5, 132.45, 5000]] } }
+      });
+    }
+    if (u.includes('/trigger/v1/createOrder')) {
+      return Response.json({ order: 'LimOrd111', requestId: 'r1', transaction: 'LIMIT_TX_B64' });
+    }
+    if (u.includes('/recurring/v1/createOrder')) {
+      return Response.json({ requestId: 'r2', transaction: 'DCA_TX_B64' });
+    }
+    if (u.includes('/swap/v1/quote')) {
+      return Response.json({
+        inputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        outputMint: nvdaxMint,
+        inAmount: '100000000',
+        outAmount: '75500000',
+        otherAmountThreshold: '75000000',
+        priceImpactPct: '0.0002',
+        routePlan: [{ swapInfo: { label: 'Raydium CLMM' } }]
+      });
+    }
+    if (u.includes('/swap/v1/swap')) {
+      return Response.json({ swapTransaction: 'SWAP_TX_B64', lastValidBlockHeight: 999 });
+    }
+    if (init?.method === 'POST') {
+      const rpc = JSON.parse(init.body || '{}');
+      if (rpc.method === 'getBalance') {
+        return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { value: 2_500_000_000 } });
+      }
+      if (rpc.method === 'getTokenAccountsByOwner') {
+        const prog = rpc.params?.[1]?.programId;
+        if (prog === 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb') {
+          return Response.json({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: {
+              value: [
+                {
+                  account: {
+                    data: {
+                      parsed: {
+                        info: { mint: nvdaxMint, tokenAmount: { amount: '150000000', decimals: 8 } }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          });
+        }
+        return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { value: [] } });
+      }
+    }
+    return new Response('unexpected ' + u, { status: 404 });
+  };
+
+  try {
+    const webhookSecret = 'katz-webhook-hmac-test-secret';
+    const env = {
+      ASSETS: mockAssets(),
+      KATZ_CLUSTER: 'mainnet-beta',
+      KATZ_ADMIN_WALLETS: admin.pubB58,
+      KATZ_KYC_WEBHOOK_SECRET: webhookSecret
+    };
+
+    // 1. Spot Tokens, Candles & Balances (SPL + Token-2022)
+    const tokJson = await (await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/spot/tokens'),
+      env
+    )).json();
+    assert.equal(tokJson.ok, true);
+    const nvdaxTok = tokJson.tokens.find((t) => t.symbol === 'NVDAx');
+    assert.equal(nvdaxTok.usdPrice, 132.45);
+    assert.equal(nvdaxTok.assetClass, 'stock');
+
+    const candleJson = await (await workerMod.default.fetch(
+      new Request(`https://katz-perp.example/api/spot/candles?mint=${nvdaxMint}&interval=1h`),
+      env
+    )).json();
+    assert.equal(candleJson.ok, true);
+    assert.equal(candleJson.candles[0].close, 132.45);
+
+    const balJson = await (await workerMod.default.fetch(
+      new Request(`https://katz-perp.example/api/spot/balances?wallet=${primary.pubB58}`),
+      env
+    )).json();
+    assert.equal(balJson.ok, true);
+    assert.equal(balJson.sol, 2.5);
+    assert.equal(balJson.tokens[0].symbol, 'NVDAx');
+    assert.equal(balJson.tokens[0].standard, 'Token-2022');
+    assert.equal(balJson.tokens[0].amountUi, 1.5);
+
+    // 2. Auto-provisioned Unified Account + SIWS Session Bearer Auth
+    const acctJson = await (await workerMod.default.fetch(
+      new Request(`https://katz-perp.example/api/account/me?wallet=${primary.pubB58}`),
+      env
+    )).json();
+    assert.equal(acctJson.ok, true);
+    assert.ok(acctJson.account.accountId.startsWith('acct_'));
+    assert.equal(acctJson.account.kycTier, 0);
+
+    const loginRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/account/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(await signAuth(primary, 'siws_login', { domain: 'katz-perp.example' }))
+      }),
+      env
+    );
+    assert.equal(loginRes.status, 200);
+    const { sessionToken } = await loginRes.json();
+    assert.ok(sessionToken && sessionToken.length >= 32);
+
+    // Bearer token updates profile & posts to feed with zero second signature!
+    const profRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/account/profile', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+        body: JSON.stringify({ wallet: primary.pubB58, payload: { handle: 'unified_katz', jurisdictionCountry: 'SG' } })
+      }),
+      env
+    );
+    assert.equal(profRes.status, 200);
+    const profJson = await profRes.json();
+    assert.equal(profJson.account.handle, 'unified_katz');
+    assert.equal(profJson.account.jurisdictionCountry, 'SG');
+
+    const bearerFeedRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/feed/post', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+        body: JSON.stringify({
+          wallet: primary.pubB58,
+          payload: { marketId: 'NVDA-PERP', side: 'LONG', leverage: 5, body: 'Bullish NVDA earnings setup!' }
+        })
+      }),
+      env
+    );
+    assert.equal(bearerFeedRes.status, 200);
+
+    // 3. Link Secondary Wallet & Revoke SIWS Session
+    const secProof = await signAuth(secondary, 'link_wallet', { primaryWallet: primary.pubB58 });
+    const linkRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/account/wallets/link', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+        body: JSON.stringify({
+          wallet: primary.pubB58,
+          payload: {
+            secondaryWallet: secondary.pubB58,
+            secondaryTimestamp: secProof.timestamp,
+            secondarySignature: secProof.signature,
+            label: 'Ledger Vault'
+          }
+        })
+      }),
+      env
+    );
+    assert.equal(linkRes.status, 200);
+    const linkJson = await linkRes.json();
+    assert.equal(linkJson.wallets.length, 2);
+
+    const revRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/account/session/revoke', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+        body: JSON.stringify({ wallet: primary.pubB58 })
+      }),
+      env
+    );
+    assert.equal(revRes.status, 200);
+
+    const revokedAttempt = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/account/profile', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
+        body: JSON.stringify({ wallet: primary.pubB58, payload: { handle: 'should_fail' } })
+      }),
+      env
+    );
+    assert.equal(revokedAttempt.status, 401);
+
+    // 4. Open DeFi Spot works on Tier 0 by default -> Admin flips stock_spot to Tier 1 KYC -> blocked 403 -> Webhook HMAC unlocks!
+    const openLimitRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/spot/limit/create', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          maker: primary.pubB58,
+          inputMint: 'USDC',
+          outputMint: 'NVDAx',
+          makingAmount: '100000000',
+          takingAmount: '80000000'
+        })
+      }),
+      env
+    );
+    assert.equal(openLimitRes.status, 200);
+    assert.equal((await openLimitRes.json()).transaction, 'LIMIT_TX_B64');
+
+    const policyRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/admin/compliance-policy', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(
+          await signAuth(admin, 'admin_compliance_policy', {
+            mode: 'hybrid_cedefi',
+            kycProvider: 'sumsub',
+            products: { stock_spot: { label: 'Tokenized Stock Spot', minKycTier: 1 } }
+          })
+        )
+      }),
+      env
+    );
+    assert.equal(policyRes.status, 200);
+
+    const gatedSwapRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/swap-tx', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          userPublicKey: primary.pubB58,
+          inputMint: 'USDC',
+          outputMint: 'NVDAx',
+          amountRaw: '100000000'
+        })
+      }),
+      env
+    );
+    assert.equal(gatedSwapRes.status, 403);
+
+    // Invalid HMAC rejected 401; valid HMAC-SHA256 upgrades user to Tier 1 + SAS PDA
+    const webhookBody = JSON.stringify({
+      wallet: primary.pubB58,
+      provider: 'sas',
+      kycTier: 1,
+      kycStatus: 'approved',
+      jurisdictionCountry: 'SG',
+      attestationPda: sasPda,
+      externalRefId: 'sumsub-app-42'
+    });
+    const badWh = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/account/compliance/webhook', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-katz-webhook-signature': 'deadbeef' },
+        body: webhookBody
+      }),
+      env
+    );
+    assert.equal(badWh.status, 401);
+
+    const hmacKey = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(webhookSecret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const macHex = Array.from(
+      new Uint8Array(await crypto.subtle.sign('HMAC', hmacKey, new TextEncoder().encode(webhookBody))),
+      (b) => b.toString(16).padStart(2, '0')
+    ).join('');
+
+    const okWh = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/account/compliance/webhook', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-katz-webhook-signature': `sha256=${macHex}` },
+        body: webhookBody
+      }),
+      env
+    );
+    assert.equal(okWh.status, 200);
+    const whJson = await okWh.json();
+    assert.equal(whJson.account.kycTier, 1);
+    assert.equal(whJson.account.accountMode, 'cedefi');
+    assert.equal(whJson.account.attestationPda, sasPda);
+
+    const unlockedSwapRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/swap-tx', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          userPublicKey: primary.pubB58,
+          inputMint: 'USDC',
+          outputMint: 'NVDAx',
+          amountRaw: '100000000'
+        })
+      }),
+      env
+    );
+    assert.equal(unlockedSwapRes.status, 200);
+    assert.equal((await unlockedSwapRes.json()).swapTransaction, 'SWAP_TX_B64');
+
+    const dcaRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/spot/dca/create', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          user: primary.pubB58,
+          inputMint: 'USDC',
+          outputMint: 'NVDAx',
+          inAmount: 100_000_000,
+          numberOfOrders: 4,
+          intervalSec: 86_400
+        })
+      }),
+      env
+    );
+    assert.equal(dcaRes.status, 200);
+    assert.equal((await dcaRes.json()).transaction, 'DCA_TX_B64');
   } finally {
     globalThis.fetch = origFetch;
   }

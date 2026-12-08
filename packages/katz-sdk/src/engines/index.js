@@ -31,4 +31,5 @@ export function resolveActiveEngine(cluster = 'devnet', env = {}) {
 export * from './pacifica.js';
 export * from './jupiterPerps.js';
 export * from './swap.js';
+export * from './spot.js';
 export * from './driftHistory.js';
