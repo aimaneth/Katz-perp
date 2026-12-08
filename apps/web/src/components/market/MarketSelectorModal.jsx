@@ -236,7 +236,7 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
                     key={tok.mint}
                     type="button"
                     onClick={() => {
-                      openSpotMarket(tok.mint);
+                      openSpotMarket(tok);
                       onClose();
                     }}
                     className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between hover:bg-white/[0.05] cursor-pointer text-left transition-colors"

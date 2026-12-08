@@ -88,6 +88,13 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
   }, [activeMarketLeverage.leverage, activeMarket?.id, maxLev]);
 
   useEffect(() => {
+    setLimitPriceInput('');
+    setTpInput('');
+    setSlInput('');
+    setSliderPct(0);
+  }, [activeMarket?.id]);
+
+  useEffect(() => {
     if (isMainnetJupiter && orderType !== 'Market') {
       setOrderType('Market');
     }

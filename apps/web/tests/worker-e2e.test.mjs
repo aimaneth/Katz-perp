@@ -1313,6 +1313,44 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     );
     assert.equal(privAcctRes.status, 200);
     assert.equal(privAcctRes.headers.get('cache-control'), 'private, no-store');
+
+    // Empty Spot candle response MUST NOT be public edge-cached, whereas non-empty is public
+    const prevTestFetch = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('11111111111111111111111111111111/pools')) {
+        return Response.json({ data: [] });
+      }
+      if (u.includes('22222222222222222222222222222222/pools')) {
+        return Response.json({
+          data: [{ id: 'solana_TestPool11111111111111111111111111111111', attributes: { reserve_in_usd: '50000' } }]
+        });
+      }
+      if (u.includes('/pools/TestPool11111111111111111111111111111111/ohlcv/')) {
+        return Response.json({
+          data: { attributes: { ohlcv_list: [[1700000000, 10, 12, 9, 11, 500], [1700003600, 11, 13, 10, 12.5, 650]] } }
+        });
+      }
+      return prevTestFetch(url, init);
+    };
+
+    const emptyCandlesRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/spot/candles?mint=11111111111111111111111111111111&interval=1h'),
+      env
+    );
+    assert.equal(emptyCandlesRes.status, 200);
+    const emptyBody = await emptyCandlesRes.json();
+    assert.deepEqual(emptyBody.candles, []);
+    assert.equal(emptyCandlesRes.headers.get('cache-control'), 'private, no-store');
+
+    const okCandlesRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/spot/candles?mint=22222222222222222222222222222222&interval=1h'),
+      env
+    );
+    assert.equal(okCandlesRes.status, 200);
+    const okCandlesBody = await okCandlesRes.json();
+    assert.equal(okCandlesBody.candles.length, 2);
+    assert.match(okCandlesRes.headers.get('cache-control') || '', /public.*s-maxage=15/);
   } finally {
     globalThis.fetch = origFetch;
   }

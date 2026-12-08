@@ -8,7 +8,7 @@ import {
   createChart
 } from 'lightweight-charts';
 import { useKatz } from '../../context/KatzContext';
-import { fetchSpotCandlesData } from '../../lib/platformApi';
+import { fetchSpotCandlesData, getCachedSpotCandles } from '../../lib/platformApi';
 import { calcBollingerBands, calcEMA, calcVWAP } from '../../lib/chartIndicators';
 import { formatPrice } from '../../lib/format';
 import ChartDrawingOverlay from '../chart/ChartDrawingOverlay';
@@ -18,7 +18,8 @@ import {
   LineChart as LineChartIcon,
   Maximize2,
   Minimize2,
-  Pencil
+  Pencil,
+  RefreshCw
 } from 'lucide-react';
 
 const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1D'];
@@ -42,6 +43,8 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
   const indicatorSeriesRef = useRef([]);
   const candlesRef = useRef([]);
   const selectedPriceRef = useRef(100);
+  const indicatorsMenuRef = useRef(null);
+  const lastReloadNonceRef = useRef(0);
 
   selectedPriceRef.current = Number(selectedToken?.usdPrice || 0);
 
@@ -49,6 +52,9 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
   const [chartType, setChartType] = useState('candles');
   const [showIndicatorsMenu, setShowIndicatorsMenu] = useState(false);
   const [candlesLoading, setCandlesLoading] = useState(false);
+  const [hasEmptyCandles, setHasEmptyCandles] = useState(false);
+  const [candlesError, setCandlesError] = useState('');
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [seriesVersion, setSeriesVersion] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [mobileDrawOpen, setMobileDrawOpen] = useState(false);
@@ -63,6 +69,24 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
 
   const isLight = theme === 'light';
   const livePx = Number(selectedToken?.usdPrice || 0);
+
+  useEffect(() => {
+    if (!showIndicatorsMenu) return undefined;
+    const onPointerDown = (e) => {
+      if (indicatorsMenuRef.current && !indicatorsMenuRef.current.contains(e.target)) {
+        setShowIndicatorsMenu(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') setShowIndicatorsMenu(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [showIndicatorsMenu]);
 
   // Mount chart instance
   useEffect(() => {
@@ -97,10 +121,22 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
 
     chartRef.current = chart;
 
+    let prevWidth = el.clientWidth || 0;
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
-        if (width > 0 && height > 0) chart.applyOptions({ width, height });
+        if (width > 0 && height > 0) {
+          chart.applyOptions({ width, height });
+          if (prevWidth <= 0 && candlesRef.current.length > 0) {
+            const total = candlesRef.current.length;
+            if (total > 120) {
+              chart.timeScale().setVisibleLogicalRange({ from: total - 120, to: total + 4 });
+            } else {
+              chart.timeScale().fitContent();
+            }
+          }
+        }
+        prevWidth = width;
       }
     });
     ro.observe(el);
@@ -129,6 +165,10 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
     const chart = chartRef.current;
     if (!chart || !selectedToken?.mint) return undefined;
     let cancelled = false;
+    setHoverCandle(null);
+
+    const forceFetch = reloadNonce !== lastReloadNonceRef.current;
+    lastReloadNonceRef.current = reloadNonce;
 
     const clearOldSeries = () => {
       if (mainSeriesRef.current) {
@@ -145,84 +185,108 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
       indicatorSeriesRef.current = [];
     };
 
+    const renderSpotSeries = (rows) => {
+      candlesRef.current = rows;
+      clearOldSeries();
+
+      const pf = getPriceFormat(rows[rows.length - 1]?.close || selectedPriceRef.current || 100);
+      const mainSeries =
+        chartType === 'area'
+          ? chart.addSeries(AreaSeries, {
+              lineColor: '#34d399',
+              topColor: 'rgba(52, 211, 153, 0.22)',
+              bottomColor: 'rgba(52, 211, 153, 0.01)',
+              lineWidth: 2,
+              priceFormat: pf
+            })
+          : chart.addSeries(CandlestickSeries, {
+              upColor: '#10b981',
+              downColor: '#f43f5e',
+              borderUpColor: '#10b981',
+              borderDownColor: '#f43f5e',
+              wickUpColor: '#10b981',
+              wickDownColor: '#f43f5e',
+              priceFormat: pf
+            });
+
+      mainSeriesRef.current = mainSeries;
+      if (rows.length > 0) {
+        if (chartType === 'area') {
+          mainSeries.setData(rows.map((c) => ({ time: c.time, value: c.close })));
+        } else {
+          mainSeries.setData(rows);
+        }
+      }
+      setSeriesVersion((v) => v + 1);
+
+      const volSeries = chart.addSeries(HistogramSeries, {
+        priceFormat: { type: 'volume' },
+        priceScaleId: ''
+      });
+      volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+      if (rows.length > 0) {
+        volSeries.setData(
+          rows.map((c) => ({
+            time: c.time,
+            value: c.volume || 0,
+            color: c.close >= c.open ? 'rgba(16,185,129,0.22)' : 'rgba(244,63,94,0.22)'
+          }))
+        );
+      }
+      volSeriesRef.current = volSeries;
+
+      if (rows.length > 0) {
+        const addLine = (data, color, lineWidth = 1) => {
+          const ls = chart.addSeries(LineSeries, { color, lineWidth, priceLineVisible: false, lastValueVisible: false });
+          ls.setData(data);
+          indicatorSeriesRef.current.push(ls);
+        };
+        if (indicators.ema9) addLine(calcEMA(rows, 9), isLight ? '#18181b' : '#f4f4f5', 1);
+        if (indicators.ema21) addLine(calcEMA(rows, 21), isLight ? '#52525b' : '#a1a1aa', 1);
+        if (indicators.ema50) addLine(calcEMA(rows, 50), '#71717a', 1);
+        if (indicators.vwap) addLine(calcVWAP(rows), isLight ? '#0369a1' : '#d4d4d8', 1);
+        if (indicators.bb) {
+          const bb = calcBollingerBands(rows, 20, 2);
+          addLine(bb.upper, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
+          addLine(bb.lower, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
+        }
+
+        if (rows.length > 120) {
+          chart.timeScale().setVisibleLogicalRange({ from: rows.length - 120, to: rows.length + 4 });
+        } else {
+          chart.timeScale().fitContent();
+        }
+        setHasEmptyCandles(false);
+        setCandlesError('');
+      } else {
+        setHasEmptyCandles(true);
+      }
+    };
+
+    const cached = !forceFetch ? getCachedSpotCandles(selectedToken.mint, interval, 180) : null;
+    if (cached && Array.isArray(cached.candles) && cached.candles.length > 0) {
+      setCandlesLoading(false);
+      setCandlesError('');
+      renderSpotSeries(cached.candles);
+      return undefined;
+    }
+
     setCandlesLoading(true);
-    fetchSpotCandlesData(selectedToken.mint, interval, 180)
+    setHasEmptyCandles(false);
+    setCandlesError('');
+    fetchSpotCandlesData(selectedToken.mint, interval, 180, { force: forceFetch })
       .then((res) => {
         if (cancelled || !chartRef.current) return;
         const rows = Array.isArray(res?.candles) ? res.candles : [];
-        candlesRef.current = rows;
-        clearOldSeries();
-
-        const pf = getPriceFormat(rows[rows.length - 1]?.close || selectedPriceRef.current || 100);
-        const mainSeries =
-          chartType === 'area'
-            ? chart.addSeries(AreaSeries, {
-                lineColor: '#34d399',
-                topColor: 'rgba(52, 211, 153, 0.22)',
-                bottomColor: 'rgba(52, 211, 153, 0.01)',
-                lineWidth: 2,
-                priceFormat: pf
-              })
-            : chart.addSeries(CandlestickSeries, {
-                upColor: '#10b981',
-                downColor: '#f43f5e',
-                borderUpColor: '#10b981',
-                borderDownColor: '#f43f5e',
-                wickUpColor: '#10b981',
-                wickDownColor: '#f43f5e',
-                priceFormat: pf
-              });
-
-        mainSeriesRef.current = mainSeries;
-        if (rows.length > 0) {
-          if (chartType === 'area') {
-            mainSeries.setData(rows.map((c) => ({ time: c.time, value: c.close })));
-          } else {
-            mainSeries.setData(rows);
-          }
-        }
-        setSeriesVersion((v) => v + 1);
-
-        const volSeries = chart.addSeries(HistogramSeries, {
-          priceFormat: { type: 'volume' },
-          priceScaleId: ''
-        });
-        volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
-        if (rows.length > 0) {
-          volSeries.setData(
-            rows.map((c) => ({
-              time: c.time,
-              value: c.volume || 0,
-              color: c.close >= c.open ? 'rgba(16,185,129,0.22)' : 'rgba(244,63,94,0.22)'
-            }))
-          );
-        }
-        volSeriesRef.current = volSeries;
-
-        if (rows.length > 0) {
-          const addLine = (data, color, lineWidth = 1) => {
-            const ls = chart.addSeries(LineSeries, { color, lineWidth, priceLineVisible: false, lastValueVisible: false });
-            ls.setData(data);
-            indicatorSeriesRef.current.push(ls);
-          };
-          if (indicators.ema9) addLine(calcEMA(rows, 9), isLight ? '#18181b' : '#f4f4f5', 1);
-          if (indicators.ema21) addLine(calcEMA(rows, 21), isLight ? '#52525b' : '#a1a1aa', 1);
-          if (indicators.ema50) addLine(calcEMA(rows, 50), '#71717a', 1);
-          if (indicators.vwap) addLine(calcVWAP(rows), isLight ? '#0369a1' : '#d4d4d8', 1);
-          if (indicators.bb) {
-            const bb = calcBollingerBands(rows, 20, 2);
-            addLine(bb.upper, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
-            addLine(bb.lower, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
-          }
-
-          if (rows.length > 120) {
-            chart.timeScale().setVisibleLogicalRange({ from: rows.length - 120, to: rows.length + 4 });
-          } else {
-            chart.timeScale().fitContent();
-          }
-        }
+        renderSpotSeries(rows);
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (cancelled || !chartRef.current) return;
+        candlesRef.current = [];
+        clearOldSeries();
+        setHasEmptyCandles(true);
+        setCandlesError(err?.message || 'Unable to load chart feed');
+      })
       .finally(() => {
         if (!cancelled) setCandlesLoading(false);
       });
@@ -230,7 +294,31 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
     return () => {
       cancelled = true;
     };
-  }, [selectedToken?.mint, interval, chartType, indicators, isLight]);
+  }, [selectedToken?.mint, interval, chartType, indicators, isLight, reloadNonce]);
+
+  // Smoothly update final candle with live spot price ticks without resetting zoom
+  useEffect(() => {
+    const main = mainSeriesRef.current;
+    const list = candlesRef.current;
+    if (!main || !list.length || !livePx || livePx <= 0) return;
+    const last = list[list.length - 1];
+    if (!last?.close) return;
+    if (Math.abs(livePx - last.close) / last.close > 0.25) return;
+    const updated = {
+      ...last,
+      close: livePx,
+      high: Math.max(last.high, livePx),
+      low: Math.min(last.low, livePx)
+    };
+    list[list.length - 1] = updated;
+    try {
+      if (chartType === 'area') {
+        main.update({ time: updated.time, value: livePx });
+      } else {
+        main.update(updated);
+      }
+    } catch {}
+  }, [livePx, chartType, seriesVersion]);
 
   const lastBar = hoverCandle || candlesRef.current[candlesRef.current.length - 1];
 
@@ -267,7 +355,7 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
             <span className="hidden sm:inline">{chartType === 'candles' ? 'Candles' : 'Area'}</span>
           </button>
 
-          <div className="relative">
+          <div ref={indicatorsMenuRef} className="relative">
             <button
               type="button"
               onClick={() => setShowIndicatorsMenu((v) => !v)}
@@ -352,7 +440,33 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
         mobileOpen={mobileDrawOpen}
         onCloseMobile={() => setMobileDrawOpen(false)}
       >
-        <div ref={containerRef} className="w-full h-full relative" />
+        <div className="w-full h-full relative">
+          <div ref={containerRef} className="w-full h-full relative" />
+          {!candlesLoading && (hasEmptyCandles || candlesError) && (
+            <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-auto">
+              <div className="katz-panel rounded-2xl px-5 py-4 text-center space-y-2.5 max-w-xs">
+                <div className="text-xs font-extrabold text-white">
+                  {selectedToken?.symbol}/{quoteToken?.symbol || 'USDC'} Chart Unavailable
+                </div>
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  {candlesError
+                    ? candlesError
+                    : livePx > 0
+                      ? `Live quote price is $${formatPrice(livePx)}. No historical DEX pools indexed for ${selectedToken?.symbol} on this interval yet.`
+                      : `No historical OHLCV pools indexed for ${selectedToken?.symbol} yet.`}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-bold cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry Chart</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </ChartDrawingOverlay>
     </div>
   );

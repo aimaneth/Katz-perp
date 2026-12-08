@@ -1,4 +1,4 @@
-import React, { useState, useEffect, memo } from 'react';
+import React, { useState, useEffect, memo, useRef } from 'react';
 import { isDriftSupportedMarket } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
 import { formatPrice, formatPercent, formatCompactUsd } from '../../lib/format';
@@ -18,6 +18,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
   const { activeMarket, prices, isMainnetLive, isMainnetDrift, isMainnetJupiter, jupiterPoolInfo } = useKatz();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [countdown, setCountdown] = useState(getHourlyFundingCountdown);
+  const triggerRef = useRef(null);
 
   useEffect(() => {
     const timer = setInterval(() => setCountdown(getHourlyFundingCountdown()), 1000);
@@ -47,6 +48,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
       <div className="relative w-full bg-[#07090d] h-[38px] px-3 safe-px flex items-center justify-between gap-2 shrink-0 select-none z-30 text-xs">
         <div className="relative shrink-0">
           <button
+            ref={triggerRef}
             type="button"
             onClick={() => setDropdownOpen((v) => !v)}
             className="flex items-center gap-1.5 cursor-pointer py-0.5"
@@ -56,7 +58,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
             <span className="text-[11px] font-medium text-zinc-500">{displayMaxLev}x</span>
             <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
           </button>
-          <MarketDropdown isOpen={dropdownOpen} onClose={() => setDropdownOpen(false)} />
+          <MarketDropdown isOpen={dropdownOpen} onClose={() => setDropdownOpen(false)} triggerRef={triggerRef} />
         </div>
         <div className="flex items-center gap-2 tabular-nums">
           <span className="font-extrabold text-white">{mark !== null ? `$${formatPrice(mark)}` : '—'}</span>
@@ -77,6 +79,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
       <div className="flex items-center justify-between lg:justify-start lg:gap-5 xl:gap-7 min-w-0 w-full">
         <div className="relative shrink-0">
           <button
+            ref={triggerRef}
             type="button"
             onClick={() => setDropdownOpen((v) => !v)}
             className="flex items-center gap-2 cursor-pointer group py-1 px-1.5 -ml-1.5 rounded-xl hover:bg-white/[0.04] transition-colors"
@@ -93,7 +96,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
               }`}
             />
           </button>
-          <MarketDropdown isOpen={dropdownOpen} onClose={() => setDropdownOpen(false)} />
+          <MarketDropdown isOpen={dropdownOpen} onClose={() => setDropdownOpen(false)} triggerRef={triggerRef} />
         </div>
 
         {/* Mobile compact price */}

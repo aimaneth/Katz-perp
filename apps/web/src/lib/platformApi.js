@@ -293,10 +293,52 @@ export async function fetchSpotCatalogData(query = '', { force = false } = {}) {
   return req;
 }
 
-export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120) {
-  const qs = new URLSearchParams({ mint, interval, limit: String(limit) });
-  const res = await fetch(`/api/spot/candles?${qs.toString()}`);
-  return parseJsonResponse(res, 'Failed to load spot candles');
+const spotCandlesClientCache = new Map();
+const spotCandlesInFlight = new Map();
+const SPOT_CANDLES_CLIENT_TTL_MS = 30_000;
+
+function makeSpotCandleCacheKey(mint, interval = '1h', limit = 120) {
+  return `${String(mint || '').trim()}:${interval}:${limit}`;
+}
+
+export function getCachedSpotCandles(mint, interval = '1h', limit = 120) {
+  const key = makeSpotCandleCacheKey(mint, interval, limit);
+  const hit = spotCandlesClientCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > SPOT_CANDLES_CLIENT_TTL_MS) {
+    spotCandlesClientCache.delete(key);
+    return null;
+  }
+  return hit.data;
+}
+
+export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120, { force = false } = {}) {
+  const cleanMint = String(mint || '').trim();
+  const key = makeSpotCandleCacheKey(cleanMint, interval, limit);
+  if (!force) {
+    const cached = getCachedSpotCandles(cleanMint, interval, limit);
+    if (cached) return cached;
+    const inflight = spotCandlesInFlight.get(key);
+    if (inflight) return inflight;
+  }
+  const qs = new URLSearchParams({ mint: cleanMint, interval, limit: String(limit) });
+  const req = fetch(`/api/spot/candles?${qs.toString()}`)
+    .then((res) => parseJsonResponse(res, 'Failed to load spot candles'))
+    .then((json) => {
+      if (Array.isArray(json?.candles) && json.candles.length > 0) {
+        if (spotCandlesClientCache.size >= 60) {
+          const oldest = spotCandlesClientCache.keys().next().value;
+          if (oldest) spotCandlesClientCache.delete(oldest);
+        }
+        spotCandlesClientCache.set(key, { ts: Date.now(), data: json });
+      }
+      return json;
+    })
+    .finally(() => {
+      if (spotCandlesInFlight.get(key) === req) spotCandlesInFlight.delete(key);
+    });
+  spotCandlesInFlight.set(key, req);
+  return req;
 }
 
 export async function fetchSpotBalancesData(walletAddress, cluster = 'mainnet-beta') {

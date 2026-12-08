@@ -1,4 +1,3 @@
-export const loadTradeView = () => import('../views/TradeView').then((m) => ({ default: m.TradeView }));
 export const loadSpotView = () => import('../views/SpotView').then((m) => ({ default: m.SpotView }));
 export const loadMarketsView = () => import('../views/MarketsView').then((m) => ({ default: m.MarketsView }));
 export const loadLeaderboardView = () => import('../views/LeaderboardView').then((m) => ({ default: m.LeaderboardView }));
@@ -8,7 +7,6 @@ export const loadSlabRiskView = () => import('../views/SlabRiskView').then((m) =
 export const loadPortfolioView = () => import('../views/PortfolioView').then((m) => ({ default: m.PortfolioView }));
 
 const PREFETCH_MAP = {
-  trade: loadTradeView,
   spot: loadSpotView,
   markets: loadMarketsView,
   leaderboard: loadLeaderboardView,

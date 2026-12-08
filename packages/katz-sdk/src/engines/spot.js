@@ -24,6 +24,7 @@ function stockToken({
   decimals = 8,
   underlyingTicker,
   perpMarketId = null,
+  skipPerpCandleFallback = false,
   initialPrice = 100
 }) {
   return {
@@ -38,6 +39,7 @@ function stockToken({
     standard: 'Token-2022',
     underlyingTicker,
     perpMarketId,
+    skipPerpCandleFallback,
     initialPrice,
     logo: `/tokens/${symbol.toLowerCase()}.png`
   };
@@ -51,6 +53,11 @@ function cryptoSpotToken({
   tokenProgram = SPL_TOKEN_PROGRAM_ID,
   category = 'CRYPTO',
   perpMarketId = null,
+  okxSpotInstId = null,
+  okxInvertedInstId = null,
+  coinbaseProductId = null,
+  gatePair = null,
+  skipPerpCandleFallback = false,
   initialPrice = 1,
   logo = `/tokens/${symbol.toLowerCase()}.png`
 }) {
@@ -66,6 +73,11 @@ function cryptoSpotToken({
     standard: tokenProgram === TOKEN_2022_PROGRAM_ID ? 'Token-2022' : 'SPL',
     underlyingTicker: symbol,
     perpMarketId,
+    okxSpotInstId,
+    okxInvertedInstId,
+    coinbaseProductId,
+    gatePair,
+    skipPerpCandleFallback,
     initialPrice,
     logo
   };
@@ -102,6 +114,7 @@ export const SPOT_TOKEN_CATALOG = [
     mint: 'XsoCS1TfEyfFhfvj8EtZ528L3CaKBDBRqRapnBbDF2W',
     underlyingTicker: 'SPY',
     perpMarketId: 'SP500-PERP',
+    skipPerpCandleFallback: true,
     initialPrice: 722.0
   }),
   stockToken({
@@ -187,6 +200,7 @@ export const SPOT_TOKEN_CATALOG = [
     mint: 'Xsv9hRk1z5ystj9MhnA7Lq4vjSsLwzL2nxrwmwtD3re',
     underlyingTicker: 'GLD',
     perpMarketId: 'XAU-PERP',
+    skipPerpCandleFallback: true,
     initialPrice: 345.0
   }),
 
@@ -198,6 +212,7 @@ export const SPOT_TOKEN_CATALOG = [
     decimals: 9,
     category: 'SOLANA',
     perpMarketId: 'SOL-PERP',
+    okxSpotInstId: 'SOL-USDT',
     initialPrice: 58.9
   }),
   cryptoSpotToken({
@@ -207,6 +222,8 @@ export const SPOT_TOKEN_CATALOG = [
     decimals: 9,
     category: 'SOLANA',
     perpMarketId: 'SOL-PERP',
+    okxSpotInstId: 'JITOSOL-USDT',
+    skipPerpCandleFallback: true,
     initialPrice: 63.6
   }),
   cryptoSpotToken({
@@ -216,6 +233,7 @@ export const SPOT_TOKEN_CATALOG = [
     decimals: 8,
     category: 'CRYPTO',
     perpMarketId: 'BTC-PERP',
+    okxSpotInstId: 'BTC-USDT',
     initialPrice: 46400
   }),
   cryptoSpotToken({
@@ -225,6 +243,7 @@ export const SPOT_TOKEN_CATALOG = [
     decimals: 8,
     category: 'CRYPTO',
     perpMarketId: 'ETH-PERP',
+    okxSpotInstId: 'ETH-USDT',
     initialPrice: 1412
   }),
   cryptoSpotToken({
@@ -234,6 +253,7 @@ export const SPOT_TOKEN_CATALOG = [
     decimals: 6,
     category: 'SOLANA',
     perpMarketId: 'JUP-PERP',
+    okxSpotInstId: 'JUP-USDT',
     initialPrice: 0.197
   }),
   cryptoSpotToken({
@@ -242,7 +262,8 @@ export const SPOT_TOKEN_CATALOG = [
     mint: '4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R',
     decimals: 6,
     category: 'SOLANA',
-    perpMarketId: 'RAY-PERP',
+    perpMarketId: null,
+    okxSpotInstId: 'RAY-USDT',
     initialPrice: 0.72,
     logo: '/tokens/ray.jpg'
   }),
@@ -252,7 +273,8 @@ export const SPOT_TOKEN_CATALOG = [
     mint: 'HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3',
     decimals: 6,
     category: 'SOLANA',
-    perpMarketId: 'PYTH-PERP',
+    perpMarketId: null,
+    okxSpotInstId: 'PYTH-USDT',
     initialPrice: 0.085
   }),
   cryptoSpotToken({
@@ -261,7 +283,8 @@ export const SPOT_TOKEN_CATALOG = [
     mint: 'jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL',
     decimals: 9,
     category: 'SOLANA',
-    perpMarketId: 'JTO-PERP',
+    perpMarketId: null,
+    okxSpotInstId: 'JTO-USDT',
     initialPrice: 0.45
   }),
   cryptoSpotToken({
@@ -270,7 +293,9 @@ export const SPOT_TOKEN_CATALOG = [
     mint: 'hntyVP6YFm1Hg25TN9WGLqM12b8TQmcknKrdu1oxWux',
     decimals: 8,
     category: 'CRYPTO',
-    perpMarketId: 'HNT-PERP',
+    perpMarketId: null,
+    coinbaseProductId: 'HNT-USD',
+    gatePair: 'HNT_USDT',
     initialPrice: 2.1
   }),
   cryptoSpotToken({
@@ -280,6 +305,7 @@ export const SPOT_TOKEN_CATALOG = [
     decimals: 5,
     category: 'MEMES',
     perpMarketId: 'BONK-PERP',
+    okxSpotInstId: 'BONK-USDT',
     initialPrice: 0.000012
   }),
   cryptoSpotToken({
@@ -289,6 +315,7 @@ export const SPOT_TOKEN_CATALOG = [
     decimals: 6,
     category: 'MEMES',
     perpMarketId: 'WIF-PERP',
+    okxSpotInstId: 'WIF-USDT',
     initialPrice: 0.12
   }),
   cryptoSpotToken({
@@ -298,6 +325,7 @@ export const SPOT_TOKEN_CATALOG = [
     decimals: 6,
     category: 'MEMES',
     perpMarketId: 'PENGU-PERP',
+    okxSpotInstId: 'PENGU-USDT',
     initialPrice: 0.0033
   }),
   cryptoSpotToken({
@@ -307,6 +335,7 @@ export const SPOT_TOKEN_CATALOG = [
     decimals: 6,
     category: 'MEMES',
     perpMarketId: 'TRUMP-PERP',
+    okxSpotInstId: 'TRUMP-USDT',
     initialPrice: 0.75
   }),
   cryptoSpotToken({
@@ -316,6 +345,7 @@ export const SPOT_TOKEN_CATALOG = [
     decimals: 6,
     category: 'MEMES',
     perpMarketId: 'FARTCOIN-PERP',
+    gatePair: 'FARTCOIN_USDT',
     initialPrice: 0.059,
     logo: '/tokens/fartcoin.jpg'
   }),
@@ -327,6 +357,7 @@ export const SPOT_TOKEN_CATALOG = [
     tokenProgram: TOKEN_2022_PROGRAM_ID,
     category: 'MEMES',
     perpMarketId: 'PUMP-PERP',
+    okxSpotInstId: 'PUMP-USDT',
     initialPrice: 0.00235,
     logo: '/tokens/pump.jpg'
   }),
@@ -338,6 +369,7 @@ export const SPOT_TOKEN_CATALOG = [
     mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     decimals: 6,
     category: 'STABLES',
+    okxSpotInstId: 'USDC-USDT',
     initialPrice: 1.0
   }),
   cryptoSpotToken({
@@ -346,6 +378,8 @@ export const SPOT_TOKEN_CATALOG = [
     mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
     decimals: 6,
     category: 'STABLES',
+    coinbaseProductId: 'USDT-USD',
+    okxInvertedInstId: 'USDC-USDT',
     initialPrice: 1.0
   })
 ];
@@ -380,7 +414,9 @@ async function fetchJsonWithTimeout(url, options = {}, fetchImpl = fetch, timeou
       json = { error: text || `HTTP ${res.status}` };
     }
     if (!res.ok) {
-      throw new Error(String(json?.error || json?.message || `Spot API HTTP ${res.status}`));
+      const err = new Error(String(json?.error || json?.message || `Spot API HTTP ${res.status}`));
+      err.status = res.status;
+      throw err;
     }
     return json;
   } finally {
@@ -472,6 +508,325 @@ const GECKO_INTERVAL_MAP = {
   '1D': { tf: 'day', agg: 1 }
 };
 
+const OKX_SPOT_BAR_MAP = {
+  '1m': '1m',
+  '5m': '5m',
+  '15m': '15m',
+  '1h': '1H',
+  '4h': '4H',
+  '1D': '1D'
+};
+
+const YAHOO_RANGE_MAP = {
+  '1m': { yInt: '1m', range: '5d', aggSec: 0 },
+  '5m': { yInt: '5m', range: '5d', aggSec: 0 },
+  '15m': { yInt: '15m', range: '5d', aggSec: 0 },
+  '1h': { yInt: '1h', range: '1mo', aggSec: 0 },
+  '4h': { yInt: '1h', range: '3mo', aggSec: 14_400 },
+  '1D': { yInt: '1d', range: '1y', aggSec: 0 }
+};
+
+const CB_GRAN_MAP = {
+  '1m': { gran: 60, aggSec: 0 },
+  '5m': { gran: 300, aggSec: 0 },
+  '15m': { gran: 900, aggSec: 0 },
+  '1h': { gran: 3600, aggSec: 0 },
+  '4h': { gran: 3600, aggSec: 14_400 },
+  '1D': { gran: 86_400, aggSec: 0 }
+};
+
+const GATE_INT_MAP = {
+  '1m': '1m',
+  '5m': '5m',
+  '15m': '15m',
+  '1h': '1h',
+  '4h': '4h',
+  '1D': '1d'
+};
+
+const spotPoolAddrCache = new Map();
+let geckoRateLimitedUntil = 0;
+
+export function resetSpotEngineCachesForTests() {
+  spotPoolAddrCache.clear();
+  geckoRateLimitedUntil = 0;
+}
+
+export function normalizeSpotCandles(rows) {
+  if (!Array.isArray(rows)) return [];
+  const dedup = new Map();
+  for (const r of rows) {
+    const time = Math.floor(Number(r?.time));
+    const open = Number(r?.open);
+    const high = Number(r?.high);
+    const low = Number(r?.low);
+    const close = Number(r?.close);
+    const volume = Number(r?.volume || 0);
+    if (
+      !Number.isFinite(time) ||
+      time <= 0 ||
+      !Number.isFinite(open) ||
+      !Number.isFinite(high) ||
+      !Number.isFinite(low) ||
+      !Number.isFinite(close) ||
+      open <= 0 ||
+      high <= 0 ||
+      low <= 0 ||
+      close <= 0
+    ) {
+      continue;
+    }
+    dedup.set(time, {
+      time,
+      open,
+      high: Math.max(high, open, close),
+      low: Math.min(low, open, close),
+      close,
+      volume: Number.isFinite(volume) && volume >= 0 ? volume : 0
+    });
+  }
+  return Array.from(dedup.values()).sort((a, b) => a.time - b.time);
+}
+
+export function aggregateSpotCandles(candles, bucketSec) {
+  if (!Array.isArray(candles) || candles.length === 0 || !Number.isFinite(bucketSec) || bucketSec <= 0) {
+    return Array.isArray(candles) ? candles : [];
+  }
+  const sorted = candles.slice().sort((a, b) => a.time - b.time);
+  const buckets = new Map();
+  for (const c of sorted) {
+    const t = Math.floor(c.time / bucketSec) * bucketSec;
+    const prev = buckets.get(t);
+    if (!prev) {
+      buckets.set(t, {
+        time: t,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        volume: Number(c.volume || 0)
+      });
+    } else {
+      prev.high = Math.max(prev.high, c.high);
+      prev.low = Math.min(prev.low, c.low);
+      prev.close = c.close;
+      prev.volume += Number(c.volume || 0);
+    }
+  }
+  return Array.from(buckets.values()).sort((a, b) => a.time - b.time);
+}
+
+async function fetchYahooStockCandles(ticker, interval = '1h', limit = 120, fetchImpl = fetch) {
+  const cleanTicker = String(ticker || '').trim();
+  if (!cleanTicker) return [];
+  const spec = YAHOO_RANGE_MAP[interval] || YAHOO_RANGE_MAP['1h'];
+  const hosts = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
+
+  for (const host of hosts) {
+    try {
+      const url = `${host}/v8/finance/chart/${encodeURIComponent(cleanTicker)}?interval=${encodeURIComponent(
+        spec.yInt
+      )}&range=${encodeURIComponent(spec.range)}`;
+      const json = await fetchJsonWithTimeout(
+        url,
+        { headers: { 'user-agent': 'Mozilla/5.0' } },
+        fetchImpl,
+        4500
+      );
+      const q = json?.chart?.result?.[0];
+      const ts = Array.isArray(q?.timestamp) ? q.timestamp : [];
+      const quote = q?.indicators?.quote?.[0] || {};
+      const opens = Array.isArray(quote.open) ? quote.open : [];
+      const highs = Array.isArray(quote.high) ? quote.high : [];
+      const lows = Array.isArray(quote.low) ? quote.low : [];
+      const closes = Array.isArray(quote.close) ? quote.close : [];
+      const vols = Array.isArray(quote.volume) ? quote.volume : [];
+      const rows = [];
+      for (let i = 0; i < ts.length; i++) {
+        rows.push({
+          time: Number(ts[i]),
+          open: Number(opens[i]),
+          high: Number(highs[i]),
+          low: Number(lows[i]),
+          close: Number(closes[i]),
+          volume: Number(vols[i] || 0)
+        });
+      }
+      let candles = normalizeSpotCandles(rows);
+      if (spec.aggSec > 0 && candles.length > 0) {
+        candles = aggregateSpotCandles(candles, spec.aggSec);
+      }
+      if (candles.length > 0) {
+        return candles.slice(-limit);
+      }
+    } catch {
+      // Try secondary host cleanly
+    }
+  }
+  return [];
+}
+
+async function fetchOkxSpotCandles(instId, interval = '1h', limit = 120, { invert = false } = {}, fetchImpl = fetch) {
+  if (!instId) return [];
+  const bar = OKX_SPOT_BAR_MAP[interval] || '1H';
+  const url = `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=${encodeURIComponent(
+    bar
+  )}&limit=${Math.min(300, Math.max(20, limit))}`;
+  const json = await fetchJsonWithTimeout(url, {}, fetchImpl, 3500);
+  const rows = Array.isArray(json?.data) ? json.data : [];
+  if (rows.length === 0) return [];
+  const mapped = [];
+  for (const r of rows) {
+    if (!Array.isArray(r) || r.length < 5) continue;
+    const time = Math.floor(Number(r[0]) / 1000);
+    const o = Number(r[1]);
+    const h = Number(r[2]);
+    const l = Number(r[3]);
+    const c = Number(r[4]);
+    const volQuote = Number(r[7] || 0);
+    const baseVol = Number(r[6] || r[5] || 0);
+    if (!Number.isFinite(time) || o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+    if (invert) {
+      mapped.push({
+        time,
+        open: 1 / o,
+        high: 1 / l,
+        low: 1 / h,
+        close: 1 / c,
+        volume: volQuote || baseVol
+      });
+    } else {
+      mapped.push({
+        time,
+        open: o,
+        high: h,
+        low: l,
+        close: c,
+        volume: volQuote || baseVol * c
+      });
+    }
+  }
+  return normalizeSpotCandles(mapped).slice(-limit);
+}
+
+async function fetchCoinbaseSpotCandles(productId, interval = '1h', limit = 120, fetchImpl = fetch) {
+  if (!productId) return [];
+  const spec = CB_GRAN_MAP[interval] || CB_GRAN_MAP['1h'];
+  const url = `https://api.exchange.coinbase.com/products/${encodeURIComponent(productId)}/candles?granularity=${spec.gran}`;
+  const rows = await fetchJsonWithTimeout(url, {}, fetchImpl, 3500);
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  let candles = normalizeSpotCandles(
+    rows.map((r) => ({
+      time: Number(r?.[0]),
+      low: Number(r?.[1]),
+      high: Number(r?.[2]),
+      open: Number(r?.[3]),
+      close: Number(r?.[4]),
+      volume: Number(r?.[5] || 0)
+    }))
+  );
+  if (spec.aggSec > 0 && candles.length > 0) {
+    candles = aggregateSpotCandles(candles, spec.aggSec);
+  }
+  return candles.slice(-limit);
+}
+
+async function fetchGateSpotCandles(pair, interval = '1h', limit = 120, fetchImpl = fetch) {
+  if (!pair) return [];
+  const gInt = GATE_INT_MAP[interval] || '1h';
+  const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${encodeURIComponent(
+    pair
+  )}&interval=${encodeURIComponent(gInt)}&limit=${Math.min(300, Math.max(20, limit))}`;
+  const rows = await fetchJsonWithTimeout(url, {}, fetchImpl, 3500);
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  return normalizeSpotCandles(
+    rows.map((r) => ({
+      time: Number(r?.[0]),
+      open: Number(r?.[5]),
+      high: Number(r?.[3]),
+      low: Number(r?.[4]),
+      close: Number(r?.[2]),
+      volume: Number(r?.[1] || 0)
+    }))
+  ).slice(-limit);
+}
+
+async function fetchGeckoTerminalSpotCandles(targetMint, interval = '1h', limit = 120, fetchImpl = fetch) {
+  if (Date.now() < geckoRateLimitedUntil) return null;
+  const spec = GECKO_INTERVAL_MAP[interval] || GECKO_INTERVAL_MAP['1h'];
+  const now = Date.now();
+  const useCache = fetchImpl === fetch;
+
+  try {
+    let pools = null;
+    if (useCache) {
+      const cached = spotPoolAddrCache.get(targetMint);
+      if (cached && now - cached.ts <= 3_600_000) {
+        pools = cached.pools;
+      }
+    }
+    if (!pools) {
+      const poolsJson = await fetchJsonWithTimeout(
+        `${GECKOTERMINAL_API_BASE}/tokens/${targetMint}/pools?page=1`,
+        {},
+        fetchImpl,
+        5500
+      );
+      const rawPools = Array.isArray(poolsJson?.data) ? poolsJson.data : [];
+      pools = rawPools
+        .slice()
+        .sort((a, b) => Number(b?.attributes?.reserve_in_usd || 0) - Number(a?.attributes?.reserve_in_usd || 0))
+        .map((row) => String(row?.id || '').replace(/^solana_/, ''))
+        .filter(Boolean)
+        .slice(0, 2);
+      if (useCache && pools.length > 0) {
+        if (spotPoolAddrCache.size >= 200) {
+          const oldest = spotPoolAddrCache.keys().next().value;
+          if (oldest) spotPoolAddrCache.delete(oldest);
+        }
+        spotPoolAddrCache.set(targetMint, { ts: now, pools });
+      }
+    }
+
+    for (const poolAddr of pools) {
+      try {
+        const ohlcvJson = await fetchJsonWithTimeout(
+          `${GECKOTERMINAL_API_BASE}/pools/${poolAddr}/ohlcv/${spec.tf}?aggregate=${spec.agg}&limit=${limit}`,
+          {},
+          fetchImpl,
+          5500
+        );
+        const rawList = ohlcvJson?.data?.attributes?.ohlcv_list;
+        if (Array.isArray(rawList) && rawList.length > 0) {
+          const candles = normalizeSpotCandles(
+            rawList.map((row) => ({
+              time: Math.floor(Number(row?.[0])),
+              open: Number(row?.[1]),
+              high: Number(row?.[2]),
+              low: Number(row?.[3]),
+              close: Number(row?.[4]),
+              volume: Number(row?.[5] || 0)
+            }))
+          ).slice(-limit);
+          if (candles.length > 0) {
+            return { source: 'Solana DEX Pools', candles, poolAddress: poolAddr };
+          }
+        }
+      } catch (innerErr) {
+        if (innerErr?.status === 429 || /\b429\b/.test(String(innerErr?.message || ''))) {
+          geckoRateLimitedUntil = Date.now() + 15_000;
+          return null;
+        }
+      }
+    }
+  } catch (err) {
+    if (err?.status === 429 || /\b429\b/.test(String(err?.message || ''))) {
+      geckoRateLimitedUntil = Date.now() + 15_000;
+    }
+  }
+  return null;
+}
+
 export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, fetchImpl = fetch) {
   const cleanMint = String(mint || '').trim();
   const known = findSpotToken(cleanMint);
@@ -479,56 +834,76 @@ export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, 
   if (!isValidPubkey(targetMint)) {
     throw new Error('Valid Solana token mint is required for spot candles.');
   }
-  const spec = GECKO_INTERVAL_MAP[interval] || GECKO_INTERVAL_MAP['1h'];
   const safeLimit = Math.min(300, Math.max(20, Math.round(Number(limit || 120))));
 
-  try {
-    const poolsJson = await fetchJsonWithTimeout(
-      `${GECKOTERMINAL_API_BASE}/tokens/${targetMint}/pools?page=1`,
-      {},
-      fetchImpl,
-      5500
-    );
-    const poolRow = Array.isArray(poolsJson?.data) ? poolsJson.data[0] : null;
-    const poolAddr = String(poolRow?.id || '').replace(/^solana_/, '');
-    if (poolAddr) {
-      const ohlcvJson = await fetchJsonWithTimeout(
-        `${GECKOTERMINAL_API_BASE}/pools/${poolAddr}/ohlcv/${spec.tf}?aggregate=${spec.agg}&limit=${safeLimit}`,
-        {},
-        fetchImpl,
-        5500
-      );
-      const rawList = ohlcvJson?.data?.attributes?.ohlcv_list;
-      if (Array.isArray(rawList) && rawList.length > 0) {
-        const dedup = new Map();
-        for (const row of rawList) {
-          if (!Array.isArray(row) || row.length < 5) continue;
-          const time = Math.floor(Number(row[0]));
-          const open = Number(row[1]);
-          const high = Number(row[2]);
-          const low = Number(row[3]);
-          const close = Number(row[4]);
-          const volume = Number(row[5] || 0);
-          if ([time, open, high, low, close].every((v) => Number.isFinite(v) && v > 0)) {
-            dedup.set(time, { time, open, high, low, close, volume: Number.isFinite(volume) ? volume : 0 });
+  let offlineFallback = null;
+
+  if (known?.assetClass === 'stock') {
+    const eqCandles = await fetchYahooStockCandles(known.underlyingTicker, interval, safeLimit, fetchImpl);
+    if (eqCandles.length > 0) {
+      return { source: 'Equity Market Feed', candles: eqCandles, poolAddress: null };
+    }
+    if (known.perpMarketId && !known.skipPerpCandleFallback) {
+      const m = KATZ_MARKETS.find((x) => x.id === known.perpMarketId);
+      if (m) {
+        const res = await fetchMarketCandlesWithSource(m, interval, safeLimit);
+        if (res.candles?.length > 0) {
+          if (res.source !== 'Offline Fallback') {
+            return { source: res.source || 'Mainnet Perp Feed', candles: res.candles, poolAddress: null };
           }
-        }
-        const candles = Array.from(dedup.values()).sort((a, b) => a.time - b.time);
-        if (candles.length > 0) {
-          return { source: 'Solana DEX Pools', candles, poolAddress: poolAddr };
+          offlineFallback = { source: res.source, candles: res.candles, poolAddress: null };
         }
       }
     }
-  } catch {
-    // Fall back to linked perp oracle feed if available
+  } else if (known) {
+    const directSpotTasks = [];
+    if (known.okxSpotInstId) {
+      directSpotTasks.push(() => fetchOkxSpotCandles(known.okxSpotInstId, interval, safeLimit, {}, fetchImpl));
+    }
+    if (known.coinbaseProductId) {
+      directSpotTasks.push(() => fetchCoinbaseSpotCandles(known.coinbaseProductId, interval, safeLimit, fetchImpl));
+    }
+    if (known.gatePair) {
+      directSpotTasks.push(() => fetchGateSpotCandles(known.gatePair, interval, safeLimit, fetchImpl));
+    }
+    if (known.okxInvertedInstId) {
+      directSpotTasks.push(() =>
+        fetchOkxSpotCandles(known.okxInvertedInstId, interval, safeLimit, { invert: true }, fetchImpl)
+      );
+    }
+
+    for (const runTask of directSpotTasks) {
+      try {
+        const candles = await runTask();
+        if (Array.isArray(candles) && candles.length > 0) {
+          return { source: 'Global Spot Feed', candles, poolAddress: null };
+        }
+      } catch {
+        // try next direct spot source
+      }
+    }
+
+    if (known.perpMarketId && !known.skipPerpCandleFallback) {
+      const m = KATZ_MARKETS.find((x) => x.id === known.perpMarketId);
+      if (m) {
+        const res = await fetchMarketCandlesWithSource(m, interval, safeLimit);
+        if (res.candles?.length > 0) {
+          if (res.source !== 'Offline Fallback') {
+            return { source: res.source || 'Mainnet Perp Feed', candles: res.candles, poolAddress: null };
+          }
+          offlineFallback = { source: res.source, candles: res.candles, poolAddress: null };
+        }
+      }
+    }
   }
 
-  if (known?.perpMarketId) {
-    const m = KATZ_MARKETS.find((x) => x.id === known.perpMarketId);
-    if (m) {
-      const res = await fetchMarketCandlesWithSource(m, interval, safeLimit);
-      return { source: res.source || 'Benchmark Feed', candles: res.candles, poolAddress: null };
-    }
+  const dexRes = await fetchGeckoTerminalSpotCandles(targetMint, interval, safeLimit, fetchImpl);
+  if (dexRes && dexRes.candles?.length > 0) {
+    return dexRes;
+  }
+
+  if (offlineFallback) {
+    return offlineFallback;
   }
 
   return { source: 'Unavailable', candles: [], poolAddress: null };

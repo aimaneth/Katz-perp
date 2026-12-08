@@ -15,6 +15,29 @@ import { CandlestickChart, LineChart as LineChartIcon, Activity, Maximize2, Mini
 import ChartDrawingOverlay from './ChartDrawingOverlay';
 
 const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1D'];
+const perpCandlesCache = new Map();
+const PERP_CANDLES_TTL_MS = 30_000;
+
+function getCachedPerpCandles(marketId, interval) {
+  const key = `${marketId}:${interval}`;
+  const hit = perpCandlesCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > PERP_CANDLES_TTL_MS) {
+    perpCandlesCache.delete(key);
+    return null;
+  }
+  return hit.candles;
+}
+
+function setCachedPerpCandles(marketId, interval, candles) {
+  if (!Array.isArray(candles) || candles.length === 0) return;
+  const key = `${marketId}:${interval}`;
+  if (perpCandlesCache.size >= 60) {
+    const oldest = perpCandlesCache.keys().next().value;
+    if (oldest) perpCandlesCache.delete(oldest);
+  }
+  perpCandlesCache.set(key, { ts: Date.now(), candles });
+}
 
 function getPriceFormat(price) {
   const abs = Math.abs(Number(price || 0));
@@ -35,6 +58,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
   const indicatorSeriesRef = useRef([]);
   const priceLinesRef = useRef([]);
   const candlesRef = useRef([]);
+  const indicatorsMenuRef = useRef(null);
 
   const [interval, setIntervalState] = useState('1h');
   const [chartType, setChartType] = useState('candles'); // 'candles' | 'area'
@@ -60,6 +84,24 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
     activePriceEntry.publishTime || activePriceEntry.binanceLive || activePriceEntry.priceSource || activeMarket?.marketKind === 1
   );
   const isLight = theme === 'light';
+
+  useEffect(() => {
+    if (!showIndicatorsMenu) return undefined;
+    const onPointerDown = (e) => {
+      if (indicatorsMenuRef.current && !indicatorsMenuRef.current.contains(e.target)) {
+        setShowIndicatorsMenu(false);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') setShowIndicatorsMenu(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [showIndicatorsMenu]);
 
   // Mount chart instance
   useEffect(() => {
@@ -94,10 +136,22 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
 
     chartRef.current = chart;
 
+    let prevWidth = el.clientWidth || 0;
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width, height } = entry.contentRect;
-        if (width > 0 && height > 0) chart.applyOptions({ width, height });
+        if (width > 0 && height > 0) {
+          chart.applyOptions({ width, height });
+          if (prevWidth <= 0 && candlesRef.current.length > 0) {
+            const total = candlesRef.current.length;
+            if (total > 120) {
+              chart.timeScale().setVisibleLogicalRange({ from: total - 120, to: total + 4 });
+            } else {
+              chart.timeScale().fitContent();
+            }
+          }
+        }
+        prevWidth = width;
       }
     });
     ro.observe(el);
@@ -128,6 +182,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
     if (!chart || !activeMarket) return undefined;
 
     let cancelled = false;
+    setHoverCandle(null);
 
     const clearOldSeries = () => {
       if (mainSeriesRef.current) {
@@ -145,12 +200,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
       priceLinesRef.current = [];
     };
 
-    (async () => {
-      const candles = await fetchMarketCandles(activeMarket, interval, 300, {
-        ...(apiAvailable ? { apiBase: '' } : {}),
-        ...(livePx > 0 ? { livePrice: livePx } : {})
-      });
-      if (cancelled || !chartRef.current) return;
+    const renderPerpSeries = (candles) => {
       candlesRef.current = candles;
       clearOldSeries();
 
@@ -218,6 +268,22 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
       } else {
         chart.timeScale().fitContent();
       }
+    };
+
+    const cached = getCachedPerpCandles(activeMarket.id, interval);
+    if (cached && cached.length > 0) {
+      renderPerpSeries(cached);
+      return undefined;
+    }
+
+    (async () => {
+      const candles = await fetchMarketCandles(activeMarket, interval, 300, {
+        ...(apiAvailable ? { apiBase: '' } : {}),
+        ...(livePx > 0 ? { livePrice: livePx } : {})
+      });
+      if (cancelled || !chartRef.current) return;
+      setCachedPerpCandles(activeMarket.id, interval, candles);
+      renderPerpSeries(candles);
     })();
 
     return () => {
@@ -337,7 +403,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
             <span className="hidden sm:inline">{chartType === 'candles' ? 'Candles' : 'Area'}</span>
           </button>
 
-          <div className="relative">
+          <div ref={indicatorsMenuRef} className="relative">
             <button
               type="button"
               onClick={() => setShowIndicatorsMenu((v) => !v)}

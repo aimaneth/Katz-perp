@@ -33,6 +33,7 @@ import {
   findSpotToken,
   forwardPacificaSignedPost,
   isLiveDeployedProgram,
+  resetSpotEngineCachesForTests,
   resolveActiveEngine,
   searchSpotTokens,
   submitSwiftOrderPayload
@@ -258,15 +259,18 @@ export async function handleCandlesGet(reqUrl, origin) {
     };
   });
 
-  if (candlesCache.size >= 100) {
-    const oldestKey = candlesCache.keys().next().value;
-    if (oldestKey) candlesCache.delete(oldestKey);
+  const hasCandles = Array.isArray(payload?.candles) && payload.candles.length > 0;
+  if (hasCandles) {
+    if (candlesCache.size >= 100) {
+      const oldestKey = candlesCache.keys().next().value;
+      if (oldestKey) candlesCache.delete(oldestKey);
+    }
+    candlesCache.set(key, { ts: Date.now(), data: payload });
   }
-  candlesCache.set(key, { ts: Date.now(), data: payload });
 
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', 'Cache-Control': hasCandles ? CACHE_SLOW : CACHE_PRIVATE, ...CORS_HEADERS },
     body: payload
   };
 }
@@ -292,7 +296,8 @@ export async function handleBookGet(reqUrl, origin) {
     const book = await fetchLiveOrderBook(market, depth, { midPrice });
     return { ok: true, marketId: market.id, ...book };
   });
-  if (market.marketKind !== 1) {
+  const hasLevels = (Array.isArray(payload?.asks) && payload.asks.length > 0) || (Array.isArray(payload?.bids) && payload.bids.length > 0);
+  if (hasLevels && market.marketKind !== 1) {
     if (bookCache.size >= 30) {
       const oldest = bookCache.keys().next().value;
       if (oldest) bookCache.delete(oldest);
@@ -301,7 +306,7 @@ export async function handleBookGet(reqUrl, origin) {
   }
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_FAST, ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', 'Cache-Control': hasLevels ? CACHE_FAST : CACHE_PRIVATE, ...CORS_HEADERS },
     body: payload
   };
 }
@@ -326,14 +331,17 @@ export async function handleTradesGet(reqUrl, origin) {
     const out = await fetchLiveRecentTrades(market, limit);
     return { ok: true, marketId: market.id, ...out };
   });
-  if (tradesCache.size >= 30) {
-    const oldest = tradesCache.keys().next().value;
-    if (oldest) tradesCache.delete(oldest);
+  const hasTrades = Array.isArray(payload?.trades) && payload.trades.length > 0;
+  if (hasTrades) {
+    if (tradesCache.size >= 30) {
+      const oldest = tradesCache.keys().next().value;
+      if (oldest) tradesCache.delete(oldest);
+    }
+    tradesCache.set(key, { ts: Date.now(), data: payload });
   }
-  tradesCache.set(key, { ts: Date.now(), data: payload });
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_FAST, ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', 'Cache-Control': hasTrades ? CACHE_FAST : CACHE_PRIVATE, ...CORS_HEADERS },
     body: payload
   };
 }
@@ -1415,6 +1423,7 @@ export async function handleAdminAccountKycPost(bodyJson = {}, env = {}) {
 export function resetSpotCachesForTests() {
   spotCatalogCache = { ts: 0, data: null };
   spotCandlesCache.clear();
+  resetSpotEngineCachesForTests();
 }
 
 export async function handleSpotTokensGet(reqUrl, origin) {
@@ -1506,7 +1515,8 @@ export async function handleSpotCandlesGet(reqUrl, origin) {
       const res = await fetchSpotTokenCandles(mint, interval, limit);
       return { ok: true, mint, interval, ...res };
     });
-    if (payload.candles.length > 0) {
+    const hasCandles = Array.isArray(payload?.candles) && payload.candles.length > 0;
+    if (hasCandles) {
       if (spotCandlesCache.size >= 80) {
         const oldest = spotCandlesCache.keys().next().value;
         if (oldest) spotCandlesCache.delete(oldest);
@@ -1515,7 +1525,7 @@ export async function handleSpotCandlesGet(reqUrl, origin) {
     }
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': hasCandles ? CACHE_SLOW : CACHE_PRIVATE, ...CORS_HEADERS },
       body: payload
     };
   } catch (err) {

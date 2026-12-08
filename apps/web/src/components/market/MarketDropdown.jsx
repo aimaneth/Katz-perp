@@ -9,7 +9,7 @@ import { Search } from 'lucide-react';
 const MAINNET_CATS = ['ALL', 'STOCKS', 'INDICES', 'COMMODITIES', 'FOREX', 'SOLANA', 'MAJORS', 'MEMES', 'ALTS'];
 const DEVNET_CATS = [...MAINNET_CATS, 'OUTCOME'];
 
-export const MarketDropdown = ({ isOpen, onClose }) => {
+export const MarketDropdown = ({ isOpen, onClose, triggerRef = null }) => {
   const {
     markets,
     prices,
@@ -25,9 +25,18 @@ export const MarketDropdown = ({ isOpen, onClose }) => {
   const wrapRef = useRef(null);
 
   useEffect(() => {
-    if (!isOpen) return undefined;
+    if (!isOpen) {
+      setSearch('');
+      return undefined;
+    }
     const onPointerDown = (e) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) onClose();
+      if (
+        wrapRef.current &&
+        !wrapRef.current.contains(e.target) &&
+        !(triggerRef?.current && triggerRef.current.contains(e.target))
+      ) {
+        onClose();
+      }
     };
     const onKey = (e) => {
       if (e.key === 'Escape') onClose();
@@ -38,7 +47,7 @@ export const MarketDropdown = ({ isOpen, onClose }) => {
       document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, triggerRef]);
 
   useEffect(() => {
     if (isMainnetLive && tab === 'OUTCOME') setTab('ALL');

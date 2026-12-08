@@ -28,6 +28,8 @@ export const SpotView = () => {
     refreshSpotBalances,
     activeSpotMint,
     setActiveSpotMint,
+    customSpotTokens,
+    rememberSpotToken,
     setActiveMarketId,
     setActiveView,
     signAndSendRawBase64Tx,
@@ -59,7 +61,11 @@ export const SpotView = () => {
     try {
       const res = await fetchSpotCatalogData('');
       if (Array.isArray(res.tokens) && res.tokens.length > 0) {
-        setCatalog(res.tokens);
+        setCatalog((prev) => {
+          const incomingMints = new Set(res.tokens.map((t) => t.mint));
+          const customExtras = prev.filter((t) => t?.mint && !incomingMints.has(t.mint));
+          return customExtras.length > 0 ? [...customExtras, ...res.tokens] : res.tokens;
+        });
       }
     } catch {
       // retain existing catalog snapshot
@@ -75,11 +81,38 @@ export const SpotView = () => {
     return () => clearInterval(timer);
   }, [loadCatalog]);
 
-  const selectedToken = useMemo(
-    () =>
-      catalog.find(
-        (t) => t.mint === activeSpotMint || t.symbol.toUpperCase() === String(activeSpotMint || '').toUpperCase()
-      ) ||
+  useEffect(() => {
+    const clean = String(activeSpotMint || '').trim();
+    if (!clean || catalog.length === 0) return undefined;
+    const upper = clean.toUpperCase();
+    const inCatalog = catalog.some((t) => t.mint === clean || t.symbol.toUpperCase() === upper);
+    const inCustom = Boolean(customSpotTokens?.[clean]);
+    if (inCatalog || inCustom) return undefined;
+
+    let cancelled = false;
+    fetchSpotCatalogData(clean)
+      .then((res) => {
+        if (cancelled || !Array.isArray(res?.tokens)) return;
+        const hit =
+          res.tokens.find((t) => t.mint === clean || t.symbol.toUpperCase() === upper) || res.tokens[0];
+        if (hit?.mint) {
+          rememberSpotToken(hit);
+          setCatalog((prev) => (prev.some((x) => x.mint === hit.mint) ? prev : [hit, ...prev]));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSpotMint, catalog, customSpotTokens, rememberSpotToken]);
+
+  const selectedToken = useMemo(() => {
+    const clean = String(activeSpotMint || '').trim();
+    const upper = clean.toUpperCase();
+    return (
+      catalog.find((t) => t.mint === clean || t.symbol.toUpperCase() === upper) ||
+      customSpotTokens?.[clean] ||
       catalog[0] || {
         symbol: 'NVDAx',
         name: 'NVIDIA xStock',
@@ -91,9 +124,9 @@ export const SpotView = () => {
         standard: 'Token-2022',
         perpMarketId: 'NVDA-PERP',
         usdPrice: 130.0
-      },
-    [activeSpotMint, catalog]
-  );
+      }
+    );
+  }, [activeSpotMint, catalog, customSpotTokens]);
 
   const usdcToken = useMemo(
     () =>
@@ -192,10 +225,11 @@ export const SpotView = () => {
   const handleSelectToken = useCallback(
     (tok) => {
       if (!tok?.mint) return;
+      rememberSpotToken(tok);
       setCatalog((prev) => (prev.some((x) => x.mint === tok.mint) ? prev : [tok, ...prev]));
       setActiveSpotMint(tok.mint);
     },
-    [setActiveSpotMint]
+    [rememberSpotToken, setActiveSpotMint]
   );
 
   const handleTradePerp = useCallback(

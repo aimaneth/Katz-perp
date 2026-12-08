@@ -47,6 +47,15 @@ function fromBaseUnits(rawStr, decimals = 6) {
   }
 }
 
+function formatLimitDraft(px) {
+  const n = Number(px || 0);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n < 0.001) return n.toFixed(8);
+  if (n < 1) return n.toFixed(6);
+  if (n < 10) return n.toFixed(4);
+  return n.toFixed(2);
+}
+
 export const SpotOrderEntry = ({
   selectedToken,
   quoteToken,
@@ -106,7 +115,7 @@ export const SpotOrderEntry = ({
   useEffect(() => {
     const px = Number(selectedToken?.usdPrice || 0);
     if (px > 0) {
-      setLimitPriceInput(px < 1 ? px.toFixed(6) : px < 10 ? px.toFixed(4) : px.toFixed(2));
+      setLimitPriceInput(formatLimitDraft(px));
     }
   }, [selectedToken?.mint]);
 
@@ -124,8 +133,9 @@ export const SpotOrderEntry = ({
     return '';
   }, [platformConfig?.compliancePolicy, accountProfile, selectedToken?.assetClass, selectedToken?.symbol]);
 
-  // Debounced live quote for Market swaps (synchronously clears stale quote on param change)
+  // Debounced live quote for Market swaps (synchronously clears stale quote & loading flag on param change)
   useEffect(() => {
+    setQuoteLoading(false);
     setQuoteData(null);
     setQuoteError('');
     if (orderTab !== 'market') return undefined;
@@ -424,7 +434,7 @@ export const SpotOrderEntry = ({
               placeholder="0.00"
             />
             <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/[0.06] shrink-0">
-              <CoinIcon symbol={inputToken.symbol} size="w-4 h-4" />
+              <CoinIcon symbol={inputToken.symbol} size="w-4 h-4" logoUrl={inputToken.logoUrl} />
               <span className="font-bold text-white">{inputToken.symbol}</span>
             </div>
           </div>
@@ -459,7 +469,7 @@ export const SpotOrderEntry = ({
                 type="button"
                 onClick={() => {
                   const px = Number(selectedToken.usdPrice || 0);
-                  if (px > 0) setLimitPriceInput(px.toFixed(px < 1 ? 6 : 2));
+                  if (px > 0) setLimitPriceInput(formatLimitDraft(px));
                 }}
                 className="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer"
               >
@@ -482,7 +492,7 @@ export const SpotOrderEntry = ({
                   onClick={() => {
                     const base = Number(selectedToken.usdPrice || limitPriceInput || 1);
                     const next = base * (1 + pct / 100);
-                    setLimitPriceInput(next < 1 ? next.toFixed(6) : next.toFixed(2));
+                    setLimitPriceInput(formatLimitDraft(next));
                   }}
                   className="py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-[10px] font-semibold text-zinc-300 cursor-pointer"
                 >

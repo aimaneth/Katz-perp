@@ -26,10 +26,12 @@ import {
   SESSION_MAGIC,
   SLAB_MAGIC,
   SOL_PYTH_FEED_ID,
+  SYSTEM_PROGRAM_ID,
   SPOT_TOKEN_CATALOG,
   SPL_TOKEN_PROGRAM_ID,
   SWAP_COLLATERAL_TOKENS,
   TOKEN_2022_PROGRAM_ID,
+  aggregateSpotCandles,
   base58ToBytes,
   buildMainnetSwapTx,
   buildPacificaDepositIx,
@@ -75,6 +77,8 @@ import {
   isPacificaSupportedMarket,
   preparePacificaMessage,
   quotePropAmm,
+  normalizeSpotCandles,
+  resetSpotEngineCachesForTests,
   resolveActiveEngine,
   resolveClusterConfig,
   submitSwiftOrderPayload
@@ -791,4 +795,34 @@ test('Stock/FX perps catalog, Token-2022 Spot xStocks, Trigger Limit & Recurring
   assert.equal(dca.transaction, 'DCA_BASE64_TX');
   assert.equal(capturedDcaBody.params.time.numberOfOrders, 4);
   assert.equal(capturedDcaBody.params.time.interval, 86_400);
+});
+
+test('SPOT_TOKEN_CATALOG perpMarketId links all exist and Spot OHLCV normalize/aggregate helpers work cleanly', () => {
+  const perpIds = new Set(KATZ_MARKETS.map((m) => m.id));
+  assert.equal(SPOT_TOKEN_CATALOG.length, 32);
+  for (const tok of SPOT_TOKEN_CATALOG) {
+    if (tok.perpMarketId !== null && tok.perpMarketId !== undefined) {
+      assert.ok(perpIds.has(tok.perpMarketId), `Invalid perpMarketId ${tok.perpMarketId} on ${tok.symbol}`);
+    }
+  }
+
+  const normalized = normalizeSpotCandles([
+    { time: 14400, open: 100, high: 105, low: 98, close: 102, volume: 10 },
+    { time: 18000, open: 102, high: 108, low: 101, close: 107, volume: 20 },
+    { time: 18000, open: 102, high: 110, low: 101, close: 109, volume: 25 },
+    { time: 21600, open: 0, high: 5, low: 0, close: 5, volume: 1 },
+    { time: 28800, open: 110, high: 112, low: 109, close: 111, volume: 5 }
+  ]);
+  assert.equal(normalized.length, 3);
+  assert.equal(normalized[1].close, 109);
+
+  const agg4h = aggregateSpotCandles(normalized, 14_400);
+  assert.equal(agg4h.length, 2);
+  assert.equal(agg4h[0].time, 14400);
+  assert.equal(agg4h[0].open, 100);
+  assert.equal(agg4h[0].high, 110);
+  assert.equal(agg4h[0].low, 98);
+  assert.equal(agg4h[0].close, 109);
+  assert.equal(agg4h[0].volume, 35);
+  assert.equal(typeof resetSpotEngineCachesForTests, 'function');
 });

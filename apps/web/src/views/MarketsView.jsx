@@ -432,7 +432,7 @@ export const MarketsView = () => {
                 return (
                   <div
                     key={`${tok.mint}-mobile`}
-                    onClick={() => openSpotMarket(tok.mint)}
+                    onClick={() => openSpotMarket(tok)}
                     className="w-full text-left katz-card rounded-xl p-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] transition-colors"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -488,7 +488,7 @@ export const MarketsView = () => {
                       return (
                         <tr
                           key={tok.mint}
-                          onClick={() => openSpotMarket(tok.mint)}
+                          onClick={() => openSpotMarket(tok)}
                           className="hover:bg-white/[0.03] cursor-pointer transition-colors"
                         >
                           <td className="py-3 px-4">

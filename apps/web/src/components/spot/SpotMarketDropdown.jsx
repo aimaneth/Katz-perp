@@ -21,7 +21,8 @@ export const SpotMarketDropdown = ({
   catalog = [],
   activeMint,
   onSelectToken,
-  spotBalances
+  spotBalances,
+  triggerRef = null
 }) => {
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState('ALL');
@@ -30,9 +31,19 @@ export const SpotMarketDropdown = ({
   const wrapRef = useRef(null);
 
   useEffect(() => {
-    if (!isOpen) return undefined;
+    if (!isOpen) {
+      setSearch('');
+      setSearchResults(null);
+      return undefined;
+    }
     const onPointerDown = (e) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) onClose();
+      if (
+        wrapRef.current &&
+        !wrapRef.current.contains(e.target) &&
+        !(triggerRef?.current && triggerRef.current.contains(e.target))
+      ) {
+        onClose();
+      }
     };
     const onKey = (e) => {
       if (e.key === 'Escape') onClose();
@@ -43,7 +54,7 @@ export const SpotMarketDropdown = ({
       document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, triggerRef]);
 
   useEffect(() => {
     if (!isOpen) return undefined;

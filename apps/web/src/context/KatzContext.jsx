@@ -450,6 +450,7 @@ export function KatzProvider({ children }) {
   const [siwsSession, setSiwsSession] = useState({ active: false, expiresAt: 0 });
   const [spotBalances, setSpotBalances] = useState({ sol: 0, tokens: [], loading: false, fetchedAt: 0 });
   const [activeSpotMint, setActiveSpotMint] = useState('Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh');
+  const [customSpotTokens, setCustomSpotTokens] = useState({});
   const [referralStats, setReferralStats] = useState({
     referrerWallet: '',
     inviteeDiscountPct: 10,
@@ -597,10 +598,29 @@ export function KatzProvider({ children }) {
     [wallet, refreshAccountProfile, pushToast]
   );
 
-  const openSpotMarket = useCallback((mintOrSymbol) => {
-    if (mintOrSymbol) setActiveSpotMint(String(mintOrSymbol).trim());
-    setActiveView('spot');
+  const rememberSpotToken = useCallback((tok) => {
+    if (!tok?.mint) return;
+    const mint = String(tok.mint).trim();
+    setCustomSpotTokens((prev) => {
+      if (prev[mint] === tok) return prev;
+      return { ...prev, [mint]: tok };
+    });
   }, []);
+
+  const openSpotMarket = useCallback(
+    (mintOrToken) => {
+      if (mintOrToken && typeof mintOrToken === 'object') {
+        if (mintOrToken.mint) {
+          rememberSpotToken(mintOrToken);
+          setActiveSpotMint(String(mintOrToken.mint).trim());
+        }
+      } else if (mintOrToken) {
+        setActiveSpotMint(String(mintOrToken).trim());
+      }
+      setActiveView('spot');
+    },
+    [rememberSpotToken]
+  );
 
   const signAndSendRawBase64Tx = useCallback(
     async (serializedTxBase64) => {
@@ -3560,6 +3580,8 @@ export function KatzProvider({ children }) {
       refreshSpotBalances,
       activeSpotMint,
       setActiveSpotMint,
+      customSpotTokens,
+      rememberSpotToken,
       openSpotMarket,
       signAndSendRawBase64Tx,
       referralStats,
@@ -3675,6 +3697,8 @@ export function KatzProvider({ children }) {
       spotBalances,
       refreshSpotBalances,
       activeSpotMint,
+      customSpotTokens,
+      rememberSpotToken,
       openSpotMarket,
       signAndSendRawBase64Tx,
       referralStats,

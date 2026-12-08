@@ -1,4 +1,4 @@
-import React, { memo, useState } from 'react';
+import React, { memo, useRef, useState } from 'react';
 import { formatCompactUsd, formatPercent, formatPrice } from '../../lib/format';
 import { CoinIcon } from '../ui/KatzMark';
 import { SpotMarketDropdown } from './SpotMarketDropdown';
@@ -16,6 +16,7 @@ export const SpotStatsBar = memo(({
   compactLandscape = false
 }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const triggerRef = useRef(null);
 
   if (!selectedToken) return null;
 
@@ -29,6 +30,7 @@ export const SpotStatsBar = memo(({
       <div className="relative w-full bg-[#07090d] h-[38px] px-3 safe-px flex items-center justify-between gap-2 shrink-0 select-none z-30 text-xs">
         <div className="relative shrink-0">
           <button
+            ref={triggerRef}
             type="button"
             onClick={() => setDropdownOpen((v) => !v)}
             className="flex items-center gap-1.5 cursor-pointer py-0.5"
@@ -47,6 +49,7 @@ export const SpotStatsBar = memo(({
             activeMint={selectedToken.mint}
             onSelectToken={onSelectToken}
             spotBalances={spotBalances}
+            triggerRef={triggerRef}
           />
         </div>
         <div className="flex items-center gap-2 tabular-nums">
@@ -68,6 +71,7 @@ export const SpotStatsBar = memo(({
       <div className="flex items-center justify-between lg:justify-start lg:gap-5 xl:gap-7 min-w-0 w-full">
         <div className="relative shrink-0">
           <button
+            ref={triggerRef}
             type="button"
             onClick={() => setDropdownOpen((v) => !v)}
             className="flex items-center gap-2 cursor-pointer group py-1 px-1.5 -ml-1.5 rounded-xl hover:bg-white/[0.04] transition-colors"
@@ -97,6 +101,7 @@ export const SpotStatsBar = memo(({
             activeMint={selectedToken.mint}
             onSelectToken={onSelectToken}
             spotBalances={spotBalances}
+            triggerRef={triggerRef}
           />
         </div>
 
