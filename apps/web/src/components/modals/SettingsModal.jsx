@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { isLiveDeployedProgram } from '@katz/sdk';
+import { isDriftSupportedMarket, isLiveDeployedProgram } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
 import { X } from 'lucide-react';
 
@@ -10,6 +10,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
     setCluster,
     clusterConfig,
     activeEngine,
+    markets,
     mainnetVenue,
     setMainnetVenue,
     isMainnetDrift,
@@ -20,6 +21,12 @@ export const SettingsModal = ({ isOpen, onClose }) => {
     setPriorityTier,
     pushToast
   } = useKatz();
+
+  const crossCount = useMemo(
+    () => (markets || []).filter((m) => isDriftSupportedMarket(m)).length,
+    [markets]
+  );
+  const showDevnetSlabControls = cluster === 'devnet' || activeEngine === 'katz-slab';
 
   const [heliusKey, setHeliusKey] = useState(rpcOverrides.heliusApiKey || '');
   const [orbitRpc, setOrbitRpc] = useState(rpcOverrides.orbitflareRpcUrl || '');
@@ -66,8 +73,8 @@ export const SettingsModal = ({ isOpen, onClose }) => {
           <label className="text-zinc-400 font-semibold">Target Cluster</label>
           <div className="grid grid-cols-2 gap-2">
             {[
-              { id: 'devnet', label: 'Solana Devnet' },
-              { id: 'mainnet-beta', label: 'Solana Mainnet-Beta' }
+              { id: 'mainnet-beta', label: 'Solana Mainnet' },
+              { id: 'devnet', label: 'Solana Devnet' }
             ].map((c) => (
               <button
                 key={c.id}
@@ -88,7 +95,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
             <label className="text-zinc-400 font-semibold">Mainnet Execution Venue</label>
             <div className="grid grid-cols-2 gap-2">
               {[
-                { id: 'pacifica-perps', label: 'Cross-Margin (38)' },
+                { id: 'pacifica-perps', label: `Cross-Margin (${crossCount})` },
                 { id: 'jupiter-perps', label: '100x Pool (SOL/BTC/ETH)' }
               ].map((v) => (
                 <button
@@ -142,46 +149,50 @@ export const SettingsModal = ({ isOpen, onClose }) => {
           </div>
         </div>
 
-        {/* MagicBlock ER + Program IDs */}
+        {/* Active Execution Status (+ Devnet/Slab Config when on Devnet) */}
         <div className="space-y-2">
-          <div className="space-y-1">
-            <label className="text-zinc-400">MagicBlock ER RPC</label>
-            <input
-              type="text"
-              value={erRpc}
-              onChange={(e) => setErRpc(e.target.value)}
-              placeholder="https://devnet-as.magicblock.app"
-              className="w-full katz-input px-3 py-2 rounded-xl text-white"
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <label className="text-zinc-400">Katz Core Program ID</label>
-              <input
-                type="text"
-                value={programId}
-                onChange={(e) => setProgramId(e.target.value)}
-                placeholder="Custom Katz Core Program ID (optional)"
-                className="w-full katz-input px-3 py-2 rounded-xl text-white"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-zinc-400">Katz Matcher Program ID</label>
-              <input
-                type="text"
-                value={matcherProgramId}
-                onChange={(e) => setMatcherProgramId(e.target.value)}
-                placeholder="Custom Katz Matcher Program ID (optional)"
-                className="w-full katz-input px-3 py-2 rounded-xl text-white"
-              />
-            </div>
-          </div>
+          {showDevnetSlabControls && (
+            <>
+              <div className="space-y-1">
+                <label className="text-zinc-400">MagicBlock ER RPC</label>
+                <input
+                  type="text"
+                  value={erRpc}
+                  onChange={(e) => setErRpc(e.target.value)}
+                  placeholder="https://devnet-as.magicblock.app"
+                  className="w-full katz-input px-3 py-2 rounded-xl text-white"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-zinc-400">Katz Core Program ID</label>
+                  <input
+                    type="text"
+                    value={programId}
+                    onChange={(e) => setProgramId(e.target.value)}
+                    placeholder="Custom Katz Core Program ID (optional)"
+                    className="w-full katz-input px-3 py-2 rounded-xl text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-zinc-400">Katz Matcher Program ID</label>
+                  <input
+                    type="text"
+                    value={matcherProgramId}
+                    onChange={(e) => setMatcherProgramId(e.target.value)}
+                    placeholder="Custom Katz Matcher Program ID (optional)"
+                    className="w-full katz-input px-3 py-2 rounded-xl text-white"
+                  />
+                </div>
+              </div>
+            </>
+          )}
           <div className="text-[11px] text-zinc-400 space-y-1">
             <div>
               Active Execution Engine:{' '}
               <strong className="text-zinc-200">
                 {isMainnetDrift
-                  ? 'Cross-Margin Orderbook (38 Markets)'
+                  ? `Cross-Margin Orderbook (${crossCount} Markets)`
                   : isMainnetJupiter
                     ? '100x Instant Pool (SOL / BTC / ETH)'
                     : activeEngine === 'katz-slab' && cluster === 'mainnet-beta'
@@ -189,15 +200,19 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                       : 'Katz Pinocchio Slab (Devnet · Beta)'}
               </strong>
             </div>
-            <div>
-              Slab Program:{' '}
-              <strong className={isLive ? 'text-emerald-400' : 'text-zinc-200'}>
-                {isLive ? 'Live On-Chain Broadcast + Account Hydration' : 'Local Pinocchio Dry-Run (paste deployed IDs above for live txs)'}
-              </strong>
-            </div>
-            <div className="text-[10px] text-zinc-500">
-              Set <code className="text-zinc-300">VITE_MAINNET_ENGINE=katz-slab</code> in env to switch Mainnet to Katz&apos;s native Slab after LP funding.
-            </div>
+            {showDevnetSlabControls && (
+              <>
+                <div>
+                  Slab Program:{' '}
+                  <strong className={isLive ? 'text-emerald-400' : 'text-zinc-200'}>
+                    {isLive ? 'Live On-Chain Broadcast + Account Hydration' : 'Local Pinocchio Dry-Run (paste deployed IDs above for live txs)'}
+                  </strong>
+                </div>
+                <div className="text-[10px] text-zinc-500">
+                  Set <code className="text-zinc-300">VITE_MAINNET_ENGINE=katz-slab</code> in env to switch Mainnet to Katz&apos;s native Slab after LP funding.
+                </div>
+              </>
+            )}
           </div>
         </div>
 

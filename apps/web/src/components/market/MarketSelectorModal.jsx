@@ -2,15 +2,49 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { isDriftSupportedMarket } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
+import { fetchSpotCatalogData } from '../../lib/platformApi';
 import { formatPrice, formatPercent, formatCompactUsd, formatPairText } from '../../lib/format';
 import { CoinIcon } from '../ui/KatzMark';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
 import { Search, X } from 'lucide-react';
 
+const PERP_CATS = [
+  { id: 'ALL', label: 'All' },
+  { id: 'STOCKS', label: 'Stocks' },
+  { id: 'INDICES', label: 'Indices' },
+  { id: 'COMMODITIES', label: 'Commodities' },
+  { id: 'FOREX', label: 'Forex' },
+  { id: 'SOLANA', label: 'Solana' },
+  { id: 'MAJORS', label: 'Majors' },
+  { id: 'MEMES', label: 'Memes' },
+  { id: 'OUTCOME', label: 'Events' }
+];
+
+const SPOT_CATS = [
+  { id: 'ALL', label: 'All' },
+  { id: 'STOCKS', label: 'Stocks' },
+  { id: 'SOLANA', label: 'Solana' },
+  { id: 'CRYPTO', label: 'Crypto' },
+  { id: 'MEMES', label: 'Memes' },
+  { id: 'STABLES', label: 'Stables' }
+];
+
 export const MarketSelectorModal = ({ isOpen, onClose }) => {
-  const { markets, prices, setActiveMarketId, setActiveView, isMainnetDrift, isMainnetJupiter } = useKatz();
+  const {
+    markets,
+    prices,
+    setActiveMarketId,
+    setActiveView,
+    openSpotMarket,
+    isMainnetLive,
+    isMainnetDrift,
+    isMainnetJupiter
+  } = useKatz();
+  const [marketTab, setMarketTab] = useState('perps'); // 'perps' | 'spot'
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('ALL');
+  const [spotCatalog, setSpotCatalog] = useState([]);
+  const [spotSearchResults, setSpotSearchResults] = useState(null);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -21,9 +55,45 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (!isOpen || marketTab !== 'spot' || spotCatalog.length > 0) return undefined;
+    let active = true;
+    fetchSpotCatalogData('')
+      .then((res) => {
+        if (active && Array.isArray(res.tokens)) setSpotCatalog(res.tokens);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen, marketTab, spotCatalog.length]);
+
+  useEffect(() => {
+    if (!isOpen || marketTab !== 'spot') return undefined;
+    const q = query.trim();
+    if (!q) {
+      setSpotSearchResults(null);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      fetchSpotCatalogData(q)
+        .then((res) => {
+          if (Array.isArray(res.tokens)) setSpotSearchResults(res.tokens);
+        })
+        .catch(() => {});
+    }, 320);
+    return () => clearTimeout(timer);
+  }, [isOpen, marketTab, query]);
+
+  const perpCategories = useMemo(
+    () => (isMainnetLive ? PERP_CATS.filter((c) => c.id !== 'OUTCOME') : PERP_CATS),
+    [isMainnetLive]
+  );
+
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
     return markets.filter((m) => {
+      if (isMainnetLive && m.marketKind === 1) return false;
       if (category !== 'ALL' && m.category !== category) return false;
       return (
         !q ||
@@ -33,47 +103,79 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
         m.category.toLowerCase().includes(q)
       );
     });
-  }, [markets, query, category]);
+  }, [markets, query, category, isMainnetLive]);
+
+  const spotList = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const base = spotSearchResults !== null ? spotSearchResults : spotCatalog;
+    return base.filter((t) => {
+      if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) return false;
+      if (!q || spotSearchResults !== null) return true;
+      return (
+        t.symbol.toLowerCase().includes(q) ||
+        t.name.toLowerCase().includes(q) ||
+        t.mint.toLowerCase().includes(q)
+      );
+    });
+  }, [spotSearchResults, spotCatalog, category, query]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-start justify-center pt-16 px-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-start justify-center pt-14 px-3" onClick={onClose}>
       <div
-        className="w-full max-w-xl katz-panel rounded-2xl overflow-hidden shadow-2xl"
+        className="w-full max-w-md sm:max-w-[460px] katz-panel rounded-2xl overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2.5 px-4 py-3 bg-white/[0.02]">
+        <div className="flex items-center justify-between px-3.5 pt-3 pb-2 border-b border-white/[0.05]">
+          <div className="grid grid-cols-2 p-0.5 rounded-lg bg-[#0e1017] text-[11px] font-bold">
+            {[
+              { id: 'perps', label: 'Perpetuals' },
+              { id: 'spot', label: 'Spot & Stocks' }
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setMarketTab(t.id);
+                  setCategory('ALL');
+                }}
+                className={`px-3 py-1 rounded-md cursor-pointer transition-colors ${
+                  marketTab === t.id ? 'bg-white/[0.12] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={onClose} className="text-zinc-500 hover:text-white cursor-pointer p-1">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 px-3.5 py-2.5 bg-white/[0.02]">
           <Search className="w-4 h-4 text-zinc-400 shrink-0" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search Crypto, Stocks (NVDA), Indices, Gold, FX..."
+            placeholder={
+              marketTab === 'perps'
+                ? 'Search Crypto, Stocks (NVDA), Indices, FX...'
+                : 'Search NVDAx, TSLAx, SOL or mint...'
+            }
             autoFocus
-            className="bg-transparent text-sm text-white placeholder-zinc-500 w-full focus:outline-none"
+            className="bg-transparent text-xs sm:text-sm text-white placeholder-zinc-500 w-full focus:outline-none"
           />
-          <button type="button" onClick={onClose} className="text-zinc-500 hover:text-white cursor-pointer">
-            <X className="w-4 h-4" />
-          </button>
         </div>
-        <div className="flex items-center gap-1 px-3 py-2 border-y border-white/[0.05] overflow-x-auto thin-scrollbar">
-          {[
-            { id: 'ALL', label: 'All' },
-            { id: 'STOCKS', label: 'Stocks' },
-            { id: 'INDICES', label: 'Indices' },
-            { id: 'COMMODITIES', label: 'Commodities' },
-            { id: 'FOREX', label: 'Forex' },
-            { id: 'SOLANA', label: 'Solana' },
-            { id: 'MAJORS', label: 'Majors' },
-            { id: 'MEMES', label: 'Memes' },
-            { id: 'OUTCOME', label: 'Events' }
-          ].map((c) => (
+
+        <div className="flex items-center gap-1 px-3 py-1.5 border-y border-white/[0.05] overflow-x-auto thin-scrollbar">
+          {(marketTab === 'perps' ? perpCategories : SPOT_CATS).map((c) => (
             <button
               key={c.id}
               type="button"
               onClick={() => setCategory(c.id)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
                 category === c.id ? 'bg-white/[0.12] text-white' : 'text-zinc-500 hover:text-zinc-200'
               }`}
             >
@@ -81,49 +183,90 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
             </button>
           ))}
         </div>
-        <div className="max-h-96 overflow-y-auto thin-scrollbar p-2 space-y-0.5">
-          {list.map((m) => {
-            const p = prices[m.id] || {};
-            const hasChg = p.change24h !== null && p.change24h !== undefined;
-            const chg = hasChg ? Number(p.change24h) : null;
-            const maxLev = isMainnetDrift && isDriftSupportedMarket(m)
-              ? (m.driftMaxLeverage || m.maxLeverage)
-              : isMainnetJupiter && m.jupiterSupported
-                ? (m.jupiterMaxLeverage || 100)
-                : m.maxLeverage;
-            const devnetOnly = (isMainnetDrift && !isDriftSupportedMarket(m)) || (isMainnetJupiter && !m.jupiterSupported);
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  setActiveMarketId(m.id);
-                  setActiveView('trade');
-                  onClose();
-                }}
-                className="w-full px-3 py-2.5 rounded-xl flex items-center justify-between hover:bg-white/[0.05] cursor-pointer text-left transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <CoinIcon symbol={m.symbol} size="w-7 h-7" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-white flex items-center gap-2">
-                      <MarketPairLabel market={m} />
-                      <span className="text-[11px] font-medium text-zinc-500">{maxLev}x</span>
-                      {m.marketKind === 1 && <span className="text-[10px] text-zinc-400">Bounded [0-1]</span>}
-                      {devnetOnly && <span className="text-[10px] text-zinc-600">Devnet</span>}
+
+        <div className="max-h-80 overflow-y-auto thin-scrollbar p-2 space-y-0.5">
+          {marketTab === 'perps'
+            ? list.map((m) => {
+                const p = prices[m.id] || {};
+                const hasChg = p.change24h !== null && p.change24h !== undefined;
+                const chg = hasChg ? Number(p.change24h) : null;
+                const maxLev = isMainnetDrift && isDriftSupportedMarket(m)
+                  ? (m.driftMaxLeverage || m.maxLeverage)
+                  : isMainnetJupiter && m.jupiterSupported
+                    ? (m.jupiterMaxLeverage || 100)
+                    : m.maxLeverage;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveMarketId(m.id);
+                      setActiveView('trade');
+                      onClose();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between hover:bg-white/[0.05] cursor-pointer text-left transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <CoinIcon symbol={m.symbol} size="w-6 h-6" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <MarketPairLabel market={m} />
+                          <span className="text-[11px] font-medium text-zinc-500">{maxLev}x</span>
+                          {!isMainnetLive && m.marketKind === 1 && (
+                            <span className="text-[10px] text-zinc-400">Bounded [0-1]</span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-zinc-500 truncate">{m.name}</div>
+                      </div>
                     </div>
-                    <div className="text-[11px] text-zinc-500 truncate">{m.name}</div>
-                  </div>
-                </div>
-                <div className="text-right tabular-nums">
-                  <div className="text-xs font-bold text-zinc-100">{p.price ? `$${formatPrice(p.price)}` : '—'}</div>
-                  <div className={`text-[11px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
-                    {hasChg ? formatPercent(chg) : '—'} · {formatCompactUsd(p.openInterestUsd)} OI
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+                    <div className="text-right tabular-nums shrink-0">
+                      <div className="text-xs font-bold text-zinc-100">{p.price ? `$${formatPrice(p.price)}` : '—'}</div>
+                      <div className={`text-[10px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
+                        {hasChg ? formatPercent(chg) : '—'} · {formatCompactUsd(p.openInterestUsd)} OI
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            : spotList.map((tok) => {
+                const hasChg = tok.priceChange24h !== null && tok.priceChange24h !== undefined;
+                const chg = hasChg ? Number(tok.priceChange24h) : null;
+                return (
+                  <button
+                    key={tok.mint}
+                    type="button"
+                    onClick={() => {
+                      openSpotMarket(tok.mint);
+                      onClose();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between hover:bg-white/[0.05] cursor-pointer text-left transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <CoinIcon symbol={tok.symbol} size="w-6 h-6" logoUrl={tok.logoUrl} />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                          <span>{tok.symbol}/USDC</span>
+                          <span className="px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-300">
+                            SPOT
+                          </span>
+                          {tok.assetClass === 'stock' && (
+                            <span className="text-[10px] text-sky-400 font-semibold">Stock</span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-zinc-500 truncate">{tok.name}</div>
+                      </div>
+                    </div>
+                    <div className="text-right tabular-nums shrink-0">
+                      <div className="text-xs font-bold text-zinc-100">
+                        {tok.usdPrice ? `$${formatPrice(tok.usdPrice)}` : '—'}
+                      </div>
+                      <div className={`text-[10px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
+                        {hasChg ? formatPercent(chg) : tok.liquidity ? `Liq ${formatCompactUsd(tok.liquidity)}` : 'Mainnet'}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
         </div>
       </div>
     </div>,

@@ -13,6 +13,7 @@ import { SlidersHorizontal, Zap } from 'lucide-react';
 
 export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = true, onClose = null }) => {
   const {
+    markets,
     activeMarket,
     setActiveMarketId,
     prices,
@@ -68,6 +69,10 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
   const isDriftMarket = isDriftSupportedMarket(activeMarket);
   const isMainnetEngine = isMainnetDrift || isMainnetJupiter;
   const isMainnetSupported = isMainnetDrift ? isDriftMarket : isJupMarket;
+  const mainnetCrossCount = useMemo(
+    () => (markets || []).filter((m) => isDriftSupportedMarket(m)).length,
+    [markets]
+  );
   const maxLev = isMainnetDrift && isDriftMarket
     ? (activeMarket?.driftMaxLeverage || activeMarket?.maxLeverage || 20)
     : isMainnetJupiter && isJupMarket
@@ -239,7 +244,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                     mainnetVenue !== 'jupiter-perps' ? 'bg-white/[0.1] text-white' : 'text-zinc-500 hover:text-zinc-200'
                   }`}
                 >
-                  Cross-Margin · 38
+                  Cross-Margin · {mainnetCrossCount}
                 </button>
                 <button
                   type="button"
@@ -400,10 +405,10 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
             </div>
             <p className="text-[11px] leading-relaxed text-zinc-400">
               {isMainnetJupiter && isDriftMarket
-                ? `${formatPairText(activeMarket)} is available live on the 38-market Cross-Margin Book. The 100x Instant Pool supports SOL/USDC, BTC/USDC, and ETH/USDC PERP.`
+                ? `${formatPairText(activeMarket)} is available live on the ${mainnetCrossCount}-market Cross-Margin Book. The 100x Instant Pool supports SOL/USDC, BTC/USDC, and ETH/USDC PERP.`
                 : isMainnetDrift
-                  ? 'Mainnet Live supports 38 continuous perpetual markets. Switch to Devnet · Beta to trade [0, $1.00] bounded outcome contracts.'
-                  : '100x Instant Pool supports SOL/USDC, BTC/USDC, and ETH/USDC PERP. Switch to Cross-Margin for 38 markets or Devnet for bounded outcomes.'}
+                  ? `Mainnet Live supports ${mainnetCrossCount} continuous perpetual markets. Switch to Devnet · Beta to trade [0, $1.00] bounded outcome contracts.`
+                  : `100x Instant Pool supports SOL/USDC, BTC/USDC, and ETH/USDC PERP. Switch to Cross-Margin for ${mainnetCrossCount} markets or Devnet for bounded outcomes.`}
             </p>
             <div className="grid grid-cols-1 gap-2 pt-1">
               {isMainnetJupiter && isDriftMarket && (
@@ -415,19 +420,21 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                   Trade {formatPairText(activeMarket)} on Cross-Margin
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => switchClusterMode('devnet')}
-                className="w-full py-2.5 rounded-xl katz-surface hover:bg-white/[0.08] text-zinc-100 font-bold text-xs cursor-pointer transition-colors"
-              >
-                Switch to Devnet · Beta
-              </button>
+              {!isDriftMarket && (
+                <button
+                  type="button"
+                  onClick={() => switchClusterMode('devnet')}
+                  className="w-full py-2.5 rounded-xl katz-surface hover:bg-white/[0.08] text-zinc-100 font-bold text-xs cursor-pointer transition-colors"
+                >
+                  Switch to Devnet · Beta
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setActiveMarketId('SOL-PERP')}
                 className="w-full py-2 rounded-xl katz-surface text-zinc-200 hover:text-white font-semibold text-xs cursor-pointer transition-colors"
               >
-                Trade SOL-PERP on Mainnet
+                Trade SOL/USDC on Mainnet
               </button>
             </div>
           </div>

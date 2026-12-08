@@ -52,7 +52,9 @@ export const McpModal = ({ isOpen, onClose }) => {
           <div>
             <h2 className="text-sm font-extrabold text-white">Katz AI Agent MCP &amp; Solana Blinks</h2>
             <p className="text-[11px] text-zinc-500 mt-0.5">
-              Zero withdrawal paths · Enforced by on-chain SessionKey PDA
+              {cluster === 'mainnet-beta'
+                ? 'Zero withdrawal paths · Trade-only agent guardrails'
+                : 'Zero withdrawal paths · Enforced by on-chain SessionKey PDA'}
             </p>
           </div>
           <button type="button" onClick={onClose} className="text-zinc-400 hover:text-white cursor-pointer">

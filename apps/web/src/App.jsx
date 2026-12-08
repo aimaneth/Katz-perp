@@ -33,6 +33,7 @@ function MainShell() {
   const {
     activeView,
     setActiveView,
+    isMainnetLive,
     isConnectModalOpen,
     setIsConnectModalOpen,
     isDepositModalOpen,
@@ -48,6 +49,12 @@ function MainShell() {
   const [isMcpOpen, setIsMcpOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState('');
+
+  useEffect(() => {
+    if (isMainnetLive && activeView === 'slab') {
+      setActiveView('trade');
+    }
+  }, [isMainnetLive, activeView, setActiveView]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -100,7 +107,7 @@ function MainShell() {
             {activeView === 'leaderboard' && <LeaderboardView />}
             {activeView === 'feed' && <FeedView />}
             {activeView === 'admin' && <AdminView />}
-            {activeView === 'slab' && <SlabRiskView />}
+            {activeView === 'slab' && !isMainnetLive && <SlabRiskView />}
             {activeView === 'portfolio' && <PortfolioView />}
           </Suspense>
         </ErrorBoundary>

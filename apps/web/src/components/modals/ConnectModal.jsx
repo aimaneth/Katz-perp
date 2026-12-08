@@ -48,20 +48,10 @@ export const ConnectModal = ({ isOpen, onClose }) => {
           ))}
 
           {isMainnetLive ? (
-            <div className="katz-surface rounded-xl p-3 space-y-2 text-[11px] text-zinc-400 mt-1">
+            <div className="katz-surface rounded-xl p-3 text-[11px] text-zinc-400 mt-1">
               <p className="leading-relaxed">
-                Mainnet · Live requires Solflare, Phantom, or Backpack to sign real transactions.
+                Connect Solflare, Phantom, Backpack, or any Solana Wallet Standard wallet to trade on Mainnet.
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  switchClusterMode('devnet');
-                  onClose();
-                }}
-                className="w-full py-2 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-zinc-100 font-semibold cursor-pointer transition-colors"
-              >
-                Switch to Devnet · Beta
-              </button>
             </div>
           ) : (
             <div className="pt-1">

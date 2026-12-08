@@ -620,6 +620,14 @@ export function KatzProvider({ children }) {
 
   const copyTradeSetup = useCallback(
     ({ marketId }) => {
+      const upper = String(marketId || '').toUpperCase();
+      if (upper.endsWith('-SPOT')) {
+        const sym = String(marketId).slice(0, -5);
+        setActiveSpotMint(sym);
+        setActiveView('spot');
+        pushToast('Spot Asset Loaded', `${formatPairText(marketId)} opened in Spot terminal.`, 'info');
+        return;
+      }
       if (marketId) setActiveMarketId(marketId);
       setActiveView('trade');
       pushToast('Setup Loaded', `${formatPairText(marketId)} loaded in execution panel.`, 'info');
@@ -1212,8 +1220,15 @@ export function KatzProvider({ children }) {
       if (next === cluster) return;
       setCluster(next);
       setSelectedLimitPrice(null);
+      if (next === 'mainnet-beta' && activeView === 'slab') {
+        setActiveView('trade');
+      }
       const targetEngine = resolveActiveEngine(next, import.meta.env);
-      if (next === 'mainnet-beta' && targetEngine === ENGINE_MODES.DRIFT_PERPS && !isDriftSupportedMarket(activeMarket)) {
+      if (
+        next === 'mainnet-beta' &&
+        (targetEngine === ENGINE_MODES.PACIFICA_PERPS || targetEngine === ENGINE_MODES.DRIFT_PERPS) &&
+        (activeMarket?.marketKind === 1 || !isDriftSupportedMarket(activeMarket))
+      ) {
         setActiveMarketId('SOL-PERP');
       } else if (next === 'mainnet-beta' && targetEngine === ENGINE_MODES.JUPITER_PERPS && !isJupiterSupportedMarket(activeMarket)) {
         setActiveMarketId('SOL-PERP');
@@ -1232,12 +1247,12 @@ export function KatzProvider({ children }) {
       pushToast(
         next === 'mainnet-beta' ? 'Mainnet · Live' : 'Devnet · Beta (Katz Slab)',
         next === 'mainnet-beta'
-          ? 'Connected to Solana Mainnet-Beta perpetual liquidity.'
+          ? 'Connected to Solana Mainnet-Beta liquidity.'
           : 'Switched to Katz native Pinocchio Slab & MagicBlock ER sandbox.',
         'success'
       );
     },
-    [cluster, activeMarket, wallet.isConnected, wallet.type, pushToast]
+    [cluster, activeView, activeMarket, wallet.isConnected, wallet.type, pushToast]
   );
 
   // Live OrderBook (OKX SWAP / HL L2 for continuous perps; Prop-AMM for bounded outcome markets)

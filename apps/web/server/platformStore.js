@@ -3,6 +3,7 @@ import {
   fetchPacificaAccountSnapshot,
   fetchPacificaUserHistory,
   findMarket,
+  findSpotToken,
   sortJsonKeysRecursive
 } from '@katz/sdk';
 
@@ -1064,7 +1065,8 @@ export async function createFeedPost(
   memoryStore.postRates.set(cleanWallet, rateArr);
 
   const m = findMarket(marketId);
-  const cleanMarketId = m?.id || 'SOL-PERP';
+  const spotTok = !m ? findSpotToken(String(marketId || '').replace(/-SPOT$/i, '')) : null;
+  const cleanMarketId = m?.id || (spotTok ? `${spotTok.symbol.toUpperCase()}-SPOT` : 'SOL-PERP');
   const cleanSide = side === 'LONG' || side === 'SHORT' ? side : 'NEUTRAL';
   const cleanLev = Number(clampNum(leverage, 1, 100, 1).toFixed(1));
   const cleanHandle = String(handle || '').trim().slice(0, 28);

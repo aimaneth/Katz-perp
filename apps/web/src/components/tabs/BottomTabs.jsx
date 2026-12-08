@@ -555,7 +555,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
           executionLog.length === 0 ? (
             <div className="h-full flex items-center justify-center text-zinc-500 text-xs">
               {isMainnetJupiter || isMainnetDrift
-                ? 'Place a Mainnet trade to inspect confirmed Solana transactions and Solscan proofs.'
+                ? 'Execute a trade, deposit, or withdrawal to inspect execution history.'
                 : 'Execute an order, deposit, or SessionKey authorization to inspect Pinocchio instruction logs.'}
             </div>
           ) : (
@@ -578,8 +578,8 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                     <td className="py-1.5 px-2 font-bold text-zinc-100">{log.instruction}</td>
                     <td className="py-1.5 px-2 text-zinc-300">{log.market} · {log.side}</td>
                     <td className="py-1.5 px-2 text-zinc-400">{log.lane}</td>
-                    <td className={`py-1.5 px-2 font-medium ${log.mode?.startsWith('Confirmed') || log.mode?.startsWith('Gasless') ? 'text-emerald-400' : 'text-zinc-400'}`}>
-                      {log.mode || 'Local Pinocchio Dry-Run'}
+                    <td className={`py-1.5 px-2 font-medium ${log.mode?.startsWith('Confirmed') || log.mode?.startsWith('Gasless') || log.mode?.startsWith('0-Gas') ? 'text-emerald-400' : 'text-zinc-400'}`}>
+                      {log.mode || (isMainnetJupiter || isMainnetDrift ? 'Mainnet Execution' : 'Local Pinocchio Dry-Run')}
                     </td>
                     <td className="py-1.5 px-2 text-zinc-200">
                       {log.cu > 0 ? `${log.cu.toLocaleString()} CU (${log.bytes}B)` : `${log.bytes}B v0 tx`}

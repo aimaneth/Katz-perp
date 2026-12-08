@@ -47,6 +47,7 @@ export const PortfolioView = () => {
     syncTraderLeaderboardStats,
     setActiveView,
     approveMainnetBuilder,
+    isMainnetLive,
     isMainnetDrift,
     isMainnetJupiter,
     clusterConfig,
@@ -178,7 +179,7 @@ export const PortfolioView = () => {
               {isMainnetJupiter
                 ? 'Solana Mainnet Wallet'
                 : isMainnetDrift
-                  ? 'Solana Cross-Margin Account (Mainnet · Live)'
+                  ? 'Solana Cross-Margin Account (Mainnet)'
                   : `Solana Cross-Margin Account (${clusterConfig.shortLabel})`}
             </div>
             <div className="text-lg font-extrabold text-white tabular-nums">
@@ -302,15 +303,35 @@ export const PortfolioView = () => {
           </div>
 
           <div className="space-y-4">
-            {/* SessionKey PDA Inspector */}
+            {/* 1-Click Trading Agent (Mainnet) or SessionKey PDA Inspector (Devnet) */}
             <div className="katz-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-white flex items-center gap-2">
                   <Shield className="w-4 h-4 text-zinc-400" />
-                  <span>On-Chain Trade-Only SessionKey PDA</span>
+                  <span>
+                    {isMainnetDrift
+                      ? '1-Click Trading Agent'
+                      : isMainnetJupiter
+                        ? 'Wallet Settlement'
+                        : 'On-Chain Trade-Only SessionKey PDA'}
+                  </span>
                 </span>
-                <span className={`font-semibold ${sessionKey.active ? 'text-emerald-400' : 'text-zinc-500'}`}>
-                  {sessionKey.active ? 'Authorized' : 'Inactive'}
+                <span
+                  className={`font-semibold ${
+                    (isMainnetDrift ? mainnetDelegate.active : !isMainnetJupiter && sessionKey.active)
+                      ? 'text-emerald-400'
+                      : 'text-zinc-500'
+                  }`}
+                >
+                  {isMainnetDrift
+                    ? mainnetDelegate.active
+                      ? 'Active'
+                      : 'Inactive'
+                    : isMainnetJupiter
+                      ? 'Direct Wallet'
+                      : sessionKey.active
+                        ? 'Authorized'
+                        : 'Inactive'}
                 </span>
               </div>
               {isMainnetJupiter || isMainnetDrift ? (
@@ -318,7 +339,7 @@ export const PortfolioView = () => {
                   <p className="text-zinc-400">
                     {isMainnetDrift
                       ? 'Cross-Margin orders settle via zero-gas signed messages or atomic on-chain settlement. Enable 1-Click Trading for zero wallet popups without granting withdrawal rights.'
-                      : <>Trade-only SessionKey PDAs run on <strong className="text-zinc-200">Devnet · Beta</strong> (Katz Slab). Mainnet orders are signed individually by your connected browser wallet.</>}
+                      : 'Orders settle atomically from your connected Solana wallet with zero intermediary custody.'}
                   </p>
                   {isMainnetDrift && mainnetDelegate.active && (
                     <div className="katz-surface rounded-xl p-3 space-y-1 text-[11px]">
@@ -558,7 +579,8 @@ export const PortfolioView = () => {
               )}
             </div>
 
-            {/* MagicBlock Ephemeral Rollup Delegation */}
+            {/* MagicBlock Ephemeral Rollup Delegation (Devnet · Beta only) */}
+            {!isMainnetLive && (
             <div className="katz-card rounded-2xl p-5 space-y-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-white flex items-center gap-2">
@@ -570,20 +592,17 @@ export const PortfolioView = () => {
                 </span>
               </div>
               <p className="text-zinc-400">
-                {isMainnetJupiter || isMainnetDrift
-                  ? 'MagicBlock Ephemeral Rollup delegation runs on Devnet · Beta (Katz Slab) and unlocks on Mainnet once native Slab mode is enabled.'
-                  : <>Delegate MarginAccount PDA to MagicBlock ER (<code className="text-zinc-300">DELeGGv...SaeSh</code>) for gasless sub-50ms matching, then commit atomically back to Solana L1.</>}
+                Delegate MarginAccount PDA to MagicBlock ER (<code className="text-zinc-300">DELeGGv...SaeSh</code>) for gasless sub-50ms matching, then commit atomically back to Solana L1.
               </p>
-              {!isMainnetJupiter && !isMainnetDrift && (
-                <button
-                  type="button"
-                  onClick={toggleEphemeralDelegation}
-                  className="w-full py-2 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
-                >
-                  {isDelegatedEr ? 'Commit & Undelegate to L1' : 'Delegate Account to MagicBlock ER'}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={toggleEphemeralDelegation}
+                className="w-full py-2 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
+              >
+                {isDelegatedEr ? 'Commit & Undelegate to L1' : 'Delegate Account to MagicBlock ER'}
+              </button>
             </div>
+            )}
           </div>
         </div>
 

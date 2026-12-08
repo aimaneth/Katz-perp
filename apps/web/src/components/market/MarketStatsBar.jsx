@@ -15,7 +15,7 @@ function getHourlyFundingCountdown() {
 }
 
 export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = false }) => {
-  const { activeMarket, prices, isMainnetDrift, isMainnetJupiter, jupiterPoolInfo } = useKatz();
+  const { activeMarket, prices, isMainnetLive, isMainnetDrift, isMainnetJupiter, jupiterPoolInfo } = useKatz();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [countdown, setCountdown] = useState(getHourlyFundingCountdown);
 
@@ -84,7 +84,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
             <CoinIcon symbol={activeMarket.symbol} size="w-6 h-6" />
             <MarketPairLabel market={activeMarket} className="font-extrabold text-white text-[15px] tracking-tight" />
             <span className="text-xs font-medium text-zinc-500">{displayMaxLev}x</span>
-            {activeMarket.marketKind === 1 && (
+            {!isMainnetLive && activeMarket.marketKind === 1 && (
               <span className="text-[11px] font-medium text-zinc-500">[0-1]</span>
             )}
             <ChevronDown

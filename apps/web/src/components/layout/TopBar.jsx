@@ -27,13 +27,13 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const navItems = [
-    { id: 'trade', label: 'Trade' },
+    { id: 'trade', label: 'Perps' },
     { id: 'spot', label: 'Spot' },
     { id: 'markets', label: 'Markets' },
     { id: 'leaderboard', label: 'Ranks' },
     { id: 'feed', label: 'Feed' },
     { id: 'portfolio', label: 'Portfolio' },
-    { id: 'slab', label: 'Slab' },
+    ...(!isMainnetLive ? [{ id: 'slab', label: 'Slab' }] : []),
     ...(platformConfig?.isAdmin ? [{ id: 'admin', label: 'Admin' }] : [])
   ];
 
@@ -73,8 +73,8 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
               aria-label="Execution network mode"
             >
               {[
-                { id: 'devnet', label: 'Devnet · Beta' },
-                { id: 'mainnet-beta', label: 'Mainnet · Live' }
+                { id: 'mainnet-beta', label: 'Mainnet' },
+                { id: 'devnet', label: 'Devnet' }
               ].map((m) => (
                 <button
                   key={m.id}
@@ -224,8 +224,8 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
             <div className="space-y-2 text-xs text-zinc-400">
               <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0e1017] text-[11px]">
                 {[
-                  { id: 'devnet', label: 'Devnet · Beta' },
-                  { id: 'mainnet-beta', label: 'Mainnet · Live' }
+                  { id: 'mainnet-beta', label: 'Mainnet' },
+                  { id: 'devnet', label: 'Devnet' }
                 ].map((m) => (
                   <button
                     key={m.id}
@@ -257,7 +257,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
                 }}
                 className="w-full py-2 px-3 rounded-lg katz-surface text-left text-zinc-200"
               >
-                Manage Multi-Collateral
+                {isMainnetLive ? 'Deposit / Withdraw / Swap' : 'Manage Multi-Collateral'}
               </button>
               {canInstallPwa && (
                 <button

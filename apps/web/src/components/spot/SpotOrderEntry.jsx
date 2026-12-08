@@ -1,0 +1,669 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useKatz } from '../../context/KatzContext';
+import { formatUserError } from '../../lib/errors';
+import { formatPrice } from '../../lib/format';
+import { createSpotDcaTx, createSpotLimitOrderTx } from '../../lib/platformApi';
+import { CoinIcon } from '../ui/KatzMark';
+import { Clock, ShieldAlert, Wallet } from 'lucide-react';
+
+const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const SOL_MINT = 'So11111111111111111111111111111111111111112';
+
+const DCA_INTERVALS = [
+  { label: 'Hourly', sec: 3600 },
+  { label: 'Every 4h', sec: 14_400 },
+  { label: 'Daily', sec: 86_400 },
+  { label: 'Weekly', sec: 604_800 }
+];
+
+const LIMIT_EXPIRIES = [
+  { label: '24 Hours', sec: 86_400 },
+  { label: '7 Days', sec: 7 * 86_400 },
+  { label: '30 Days', sec: 30 * 86_400 },
+  { label: 'No Expiry', sec: 0 }
+];
+
+function toBaseUnitsStr(uiAmount, decimals = 6) {
+  const raw = String(uiAmount ?? '').trim();
+  if (!raw || !/^\d+(\.\d+)?$/.test(raw)) return '0';
+  const [whole, frac = ''] = raw.split('.');
+  const dec = Math.max(0, Math.min(18, Number(decimals || 0)));
+  const padded = (frac + '0'.repeat(dec)).slice(0, dec);
+  try {
+    const val = BigInt(whole || '0') * (10n ** BigInt(dec)) + BigInt(padded || '0');
+    return val.toString();
+  } catch {
+    return '0';
+  }
+}
+
+function fromBaseUnits(rawStr, decimals = 6) {
+  try {
+    const n = Number(rawStr || 0);
+    if (!Number.isFinite(n)) return 0;
+    return n / Math.pow(10, decimals);
+  } catch {
+    return 0;
+  }
+}
+
+export const SpotOrderEntry = ({
+  selectedToken,
+  quoteToken,
+  quoteSym,
+  setQuoteSym,
+  solToken,
+  getBalanceUi,
+  selectedBalanceUi,
+  initialSide = 'BUY',
+  isSheet = false,
+  embedded = false,
+  onClose = null,
+  onOrderSuccess = null,
+  onSwitchBottomTab = null
+}) => {
+  const {
+    wallet,
+    setIsConnectModalOpen,
+    cluster,
+    switchClusterMode,
+    platformConfig,
+    accountProfile,
+    setActiveView,
+    refreshSpotBalances,
+    signAndSendRawBase64Tx,
+    pushToast
+  } = useKatz();
+
+  const [orderTab, setOrderTab] = useState('market'); // 'market' | 'limit' | 'dca'
+  const [side, setSide] = useState(initialSide === 'SELL' ? 'SELL' : 'BUY');
+  const [amountInput, setAmountInput] = useState('50');
+  const [slippageBps, setSlippageBps] = useState(50);
+  const [quoteData, setQuoteData] = useState(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  // Limit & DCA params
+  const [limitPriceInput, setLimitPriceInput] = useState('');
+  const [limitExpirySec, setLimitExpirySec] = useState(7 * 86_400);
+  const [dcaCount, setDcaCount] = useState('5');
+  const [dcaIntervalSec, setDcaIntervalSec] = useState(86_400);
+  const [dcaMinPrice, setDcaMinPrice] = useState('');
+  const [dcaMaxPrice, setDcaMaxPrice] = useState('');
+
+  const isMainnet = cluster === 'mainnet-beta';
+  const inputToken = side === 'BUY' ? quoteToken : selectedToken;
+  const outputToken = side === 'BUY' ? selectedToken : quoteToken;
+  const inputBalanceUi = getBalanceUi(inputToken.mint);
+
+  useEffect(() => {
+    if (isSheet) {
+      setSide(initialSide === 'SELL' ? 'SELL' : 'BUY');
+    }
+  }, [isSheet, initialSide]);
+
+  useEffect(() => {
+    const px = Number(selectedToken?.usdPrice || 0);
+    if (px > 0) {
+      setLimitPriceInput(px < 1 ? px.toFixed(6) : px < 10 ? px.toFixed(4) : px.toFixed(2));
+    }
+  }, [selectedToken?.mint]);
+
+  // Compliance gating check
+  const complianceBlockReason = useMemo(() => {
+    const policy = platformConfig?.compliancePolicy;
+    if (!policy) return '';
+    const productKey = selectedToken?.assetClass === 'stock' ? 'stock_spot' : 'crypto_spot';
+    const requiredTier = Number(policy.products?.[productKey]?.minKycTier || 0);
+    const currentTier =
+      accountProfile?.account?.kycStatus === 'approved' ? Number(accountProfile.account.kycTier || 0) : 0;
+    if (requiredTier > 0 && currentTier < requiredTier) {
+      return `${selectedToken.symbol} requires Verification Tier ${requiredTier}. Complete onboarding in Portfolio before trading.`;
+    }
+    return '';
+  }, [platformConfig?.compliancePolicy, accountProfile, selectedToken?.assetClass, selectedToken?.symbol]);
+
+  // Debounced live quote for Market swaps (synchronously clears stale quote on param change)
+  useEffect(() => {
+    setQuoteData(null);
+    setQuoteError('');
+    if (orderTab !== 'market') return undefined;
+    const rawAmt = toBaseUnitsStr(amountInput, inputToken.decimals);
+    if (rawAmt === '0' || BigInt(rawAmt) <= 0n || inputToken.mint === outputToken.mint) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setQuoteLoading(true);
+      setQuoteError('');
+      try {
+        const qs = new URLSearchParams({
+          inputMint: inputToken.mint,
+          outputMint: outputToken.mint,
+          amount: rawAmt,
+          slippageBps: String(slippageBps)
+        });
+        if (wallet.address) qs.set('taker', wallet.address);
+        const res = await fetch(`/api/mainnet/swap-quote?${qs.toString()}`);
+        const json = await res.json();
+        if (cancelled) return;
+        if (!res.ok || json?.ok === false) {
+          throw new Error(json?.error || 'No liquid Mainnet route found');
+        }
+        setQuoteData(json);
+      } catch (err) {
+        if (!cancelled) {
+          setQuoteData(null);
+          setQuoteError(formatUserError(err));
+        }
+      } finally {
+        if (!cancelled) setQuoteLoading(false);
+      }
+    }, 320);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [orderTab, amountInput, inputToken.mint, inputToken.decimals, outputToken.mint, slippageBps, wallet.address]);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!wallet.isConnected || !wallet.address) {
+      setIsConnectModalOpen(true);
+      return;
+    }
+    if (!isMainnet) {
+      switchClusterMode('mainnet-beta');
+      pushToast('Switched to Mainnet', 'Spot swaps, tokenized stocks & limit orders execute on Mainnet.', 'info');
+      return;
+    }
+    if (complianceBlockReason) {
+      pushToast('Verification Required', complianceBlockReason, 'error');
+      setActiveView('portfolio');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (orderTab === 'market') {
+        const rawAmt = toBaseUnitsStr(amountInput, inputToken.decimals);
+        if (rawAmt === '0' || BigInt(rawAmt) <= 0n) {
+          throw new Error('Enter a valid amount greater than 0.');
+        }
+        const matchingQuote =
+          quoteData?.rawQuote &&
+          quoteData.rawQuote.inputMint === inputToken.mint &&
+          quoteData.rawQuote.outputMint === outputToken.mint &&
+          String(quoteData.rawQuote.inAmount || '') === rawAmt
+            ? quoteData.rawQuote
+            : null;
+        const txRes = await fetch('/api/mainnet/swap-tx', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            quoteResponse: matchingQuote,
+            userPublicKey: wallet.address,
+            inputMint: inputToken.mint,
+            outputMint: outputToken.mint,
+            amountRaw: rawAmt,
+            slippageBps
+          })
+        });
+        const txJson = await txRes.json();
+        if (!txRes.ok || txJson?.ok === false || !txJson?.swapTransaction) {
+          throw new Error(txJson?.error || 'Failed to construct swap transaction');
+        }
+        const sent = await signAndSendRawBase64Tx(txJson.swapTransaction);
+        pushToast(
+          `Spot ${side === 'BUY' ? 'Buy' : 'Sell'} Filled`,
+          `${side === 'BUY' ? outputToken.symbol : inputToken.symbol} · Tx ${sent.signature?.slice(0, 8)}...`,
+          'success'
+        );
+        await refreshSpotBalances();
+        onOrderSuccess?.();
+        if (isSheet && onClose) onClose();
+      } else if (orderTab === 'limit') {
+        const tgtPx = Number(limitPriceInput || 0);
+        const uiAmt = Number(amountInput || 0);
+        if (!Number.isFinite(uiAmt) || uiAmt <= 0 || !Number.isFinite(tgtPx) || tgtPx <= 0) {
+          throw new Error('Enter a valid limit price and amount.');
+        }
+        const quoteUsd = quoteToken.symbol === 'USDC' ? 1 : Number(solToken?.usdPrice || 60);
+        const makingAmount = toBaseUnitsStr(amountInput, inputToken.decimals);
+        const expectedOutUi =
+          side === 'BUY' ? (uiAmt * quoteUsd) / tgtPx : (uiAmt * tgtPx) / Math.max(0.0001, quoteUsd);
+        const takingAmount = toBaseUnitsStr(expectedOutUi.toFixed(outputToken.decimals), outputToken.decimals);
+        if (makingAmount === '0' || takingAmount === '0') {
+          throw new Error('Order size too small for token precision.');
+        }
+        const expiredAt = limitExpirySec > 0 ? Math.floor(Date.now() / 1000) + limitExpirySec : null;
+        const created = await createSpotLimitOrderTx({
+          maker: wallet.address,
+          inputMint: inputToken.mint,
+          outputMint: outputToken.mint,
+          makingAmount,
+          takingAmount,
+          expiredAt
+        });
+        const sent = await signAndSendRawBase64Tx(created.transaction);
+        pushToast(
+          'Spot Limit Order Placed',
+          `${side} ${selectedToken.symbol} @ $${formatPrice(tgtPx)} · Tx ${sent.signature?.slice(0, 8)}...`,
+          'success'
+        );
+        await refreshSpotBalances();
+        onOrderSuccess?.();
+        onSwitchBottomTab?.('limit');
+        if (isSheet && onClose) onClose();
+      } else {
+        const uiAmt = Number(amountInput || 0);
+        const ordersNum = Math.round(Number(dcaCount || 0));
+        if (!Number.isFinite(uiAmt) || uiAmt <= 0 || ordersNum < 2) {
+          throw new Error('Recurring DCA requires a positive total amount and >= 2 orders.');
+        }
+        const inAmount = Number(toBaseUnitsStr(amountInput, inputToken.decimals));
+        const created = await createSpotDcaTx({
+          user: wallet.address,
+          inputMint: inputToken.mint,
+          outputMint: outputToken.mint,
+          inAmount,
+          numberOfOrders: ordersNum,
+          intervalSec: dcaIntervalSec,
+          minPrice: dcaMinPrice ? Number(dcaMinPrice) : null,
+          maxPrice: dcaMaxPrice ? Number(dcaMaxPrice) : null
+        });
+        const sent = await signAndSendRawBase64Tx(created.transaction);
+        pushToast(
+          'Recurring DCA Started',
+          `${ordersNum} orders into ${outputToken.symbol} · Tx ${sent.signature?.slice(0, 8)}...`,
+          'success'
+        );
+        await refreshSpotBalances();
+        onOrderSuccess?.();
+        onSwitchBottomTab?.('dca');
+        if (isSheet && onClose) onClose();
+      }
+    } catch (err) {
+      pushToast('Spot Execution Failed', formatUserError(err), 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const estMarketOutUi = quoteData ? fromBaseUnits(quoteData.outAmount, outputToken.decimals) : 0;
+  const estLimitOutUi = useMemo(() => {
+    const uiAmt = Number(amountInput || 0);
+    const tgtPx = Number(limitPriceInput || 0);
+    if (!uiAmt || !tgtPx) return 0;
+    const quoteUsd = quoteToken.symbol === 'USDC' ? 1 : Number(solToken?.usdPrice || 60);
+    return side === 'BUY' ? (uiAmt * quoteUsd) / tgtPx : (uiAmt * tgtPx) / Math.max(0.0001, quoteUsd);
+  }, [amountInput, limitPriceInput, side, quoteToken.symbol, solToken?.usdPrice]);
+
+  return (
+    <aside
+      className={`${
+        embedded || isSheet ? 'w-full' : 'w-[310px] xl:w-[324px] shrink-0 h-full katz-card rounded-xl'
+      } flex flex-col select-none overflow-hidden text-xs`}
+    >
+      <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto thin-scrollbar p-3 space-y-3">
+        {!isMainnet && (
+          <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-200 flex items-center justify-between gap-2 text-[11px]">
+            <span>Switch to Mainnet for Spot &amp; Stocks.</span>
+            <button
+              type="button"
+              onClick={() => switchClusterMode('mainnet-beta')}
+              className="px-2 py-1 rounded-lg bg-amber-400 text-zinc-950 font-bold shrink-0 cursor-pointer"
+            >
+              Go Mainnet
+            </button>
+          </div>
+        )}
+
+        {complianceBlockReason && (
+          <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-200 space-y-1.5 text-[11px]">
+            <div className="flex items-center gap-1.5 font-bold">
+              <ShieldAlert className="w-3.5 h-3.5" />
+              <span>Verification Gate Active</span>
+            </div>
+            <p>{complianceBlockReason}</p>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('portfolio');
+                onClose?.();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-rose-400 text-zinc-950 font-bold cursor-pointer"
+            >
+              Open Account Verification →
+            </button>
+          </div>
+        )}
+
+        {/* Mode Switcher */}
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0e1017]">
+          {[
+            { id: 'market', label: 'Market' },
+            { id: 'limit', label: 'Limit' },
+            { id: 'dca', label: 'DCA' }
+          ].map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setOrderTab(m.id)}
+              className={`py-1.5 rounded-lg font-bold cursor-pointer transition-colors ${
+                orderTab === m.id ? 'bg-white/[0.1] text-white' : 'text-zinc-500 hover:text-zinc-200'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Buy / Sell Toggle matching OrderEntry */}
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSide('BUY')}
+            className={`py-2.5 rounded-xl font-extrabold uppercase tracking-wider cursor-pointer transition-colors ${
+              side === 'BUY' ? 'bg-emerald-500 text-zinc-950' : 'katz-surface text-zinc-400 hover:text-white'
+            }`}
+          >
+            Buy {selectedToken.symbol}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSide('SELL')}
+            className={`py-2.5 rounded-xl font-extrabold uppercase tracking-wider cursor-pointer transition-colors ${
+              side === 'SELL' ? 'bg-rose-500 text-white' : 'katz-surface text-zinc-400 hover:text-white'
+            }`}
+          >
+            Sell {selectedToken.symbol}
+          </button>
+        </div>
+
+        {/* Quote Currency */}
+        {selectedToken.mint !== USDC_MINT && selectedToken.mint !== SOL_MINT && (
+          <div className="flex items-center justify-between text-[11px] text-zinc-400">
+            <span>{side === 'BUY' ? 'Pay With' : 'Receive In'}</span>
+            <div className="flex items-center gap-1">
+              {['USDC', 'SOL'].map((sym) => (
+                <button
+                  key={sym}
+                  type="button"
+                  onClick={() => setQuoteSym(sym)}
+                  className={`px-2 py-0.5 rounded-md font-bold cursor-pointer ${
+                    quoteSym === sym ? 'bg-white/[0.12] text-white' : 'katz-surface text-zinc-500'
+                  }`}
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Amount Input */}
+        <div className="katz-surface rounded-2xl p-3 space-y-2">
+          <div className="flex items-center justify-between text-[11px] text-zinc-400">
+            <span>{orderTab === 'dca' ? `Total Deposit (${inputToken.symbol})` : `You Pay (${inputToken.symbol})`}</span>
+            <span className="tabular-nums">
+              Bal: {inputBalanceUi.toFixed(inputToken.decimals >= 8 ? 4 : 2)}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              step="any"
+              min="0"
+              value={amountInput}
+              onChange={(e) => setAmountInput(e.target.value)}
+              className="flex-1 bg-transparent text-lg font-extrabold text-white focus:outline-none tabular-nums min-w-0"
+              placeholder="0.00"
+            />
+            <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-white/[0.06] shrink-0">
+              <CoinIcon symbol={inputToken.symbol} size="w-4 h-4" />
+              <span className="font-bold text-white">{inputToken.symbol}</span>
+            </div>
+          </div>
+          <div className="grid grid-cols-4 gap-1">
+            {[0.25, 0.5, 0.75, 1].map((pct) => (
+              <button
+                key={pct}
+                type="button"
+                onClick={() => {
+                  if (inputBalanceUi > 0) {
+                    const raw = inputBalanceUi * pct;
+                    const safe = inputToken.mint === SOL_MINT && pct === 1 ? Math.max(0, raw - 0.01) : raw;
+                    setAmountInput(safe > 0 ? safe.toFixed(inputToken.decimals >= 8 ? 4 : 2) : '0');
+                  } else if (inputToken.symbol === 'USDC') {
+                    setAmountInput(String(Math.round(pct * 100)));
+                  }
+                }}
+                className="py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] text-[10px] font-bold text-zinc-300 cursor-pointer"
+              >
+                {pct === 1 ? 'MAX' : `${pct * 100}%`}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Limit Controls */}
+        {orderTab === 'limit' && (
+          <div className="katz-surface rounded-2xl p-3 space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-zinc-400">
+              <span>Target Price (USD per {selectedToken.symbol})</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const px = Number(selectedToken.usdPrice || 0);
+                  if (px > 0) setLimitPriceInput(px.toFixed(px < 1 ? 6 : 2));
+                }}
+                className="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer"
+              >
+                Use Market
+              </button>
+            </div>
+            <input
+              type="number"
+              step="any"
+              min="0"
+              value={limitPriceInput}
+              onChange={(e) => setLimitPriceInput(e.target.value)}
+              className="w-full katz-input px-3 py-2 rounded-xl text-white font-bold tabular-nums"
+            />
+            <div className="grid grid-cols-5 gap-1">
+              {[-5, -2, 2, 5, 10].map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  onClick={() => {
+                    const base = Number(selectedToken.usdPrice || limitPriceInput || 1);
+                    const next = base * (1 + pct / 100);
+                    setLimitPriceInput(next < 1 ? next.toFixed(6) : next.toFixed(2));
+                  }}
+                  className="py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-[10px] font-semibold text-zinc-300 cursor-pointer"
+                >
+                  {pct > 0 ? `+${pct}%` : `${pct}%`}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[11px] text-zinc-400">Order Expiry</span>
+              <select
+                value={limitExpirySec}
+                onChange={(e) => setLimitExpirySec(Number(e.target.value))}
+                className="katz-input px-2.5 py-1 rounded-lg text-[11px] text-white"
+              >
+                {LIMIT_EXPIRIES.map((ex) => (
+                  <option key={ex.label} value={ex.sec} className="bg-[#0b0d12]">
+                    {ex.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+
+        {/* DCA Controls */}
+        {orderTab === 'dca' && (
+          <div className="katz-surface rounded-2xl p-3 space-y-2.5">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="text-[11px] text-zinc-400">Total Orders (≥ 2)</label>
+                <input
+                  type="number"
+                  min="2"
+                  max="100"
+                  value={dcaCount}
+                  onChange={(e) => setDcaCount(e.target.value)}
+                  className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white font-bold tabular-nums"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] text-zinc-400 flex items-center gap-1">
+                  <Clock className="w-3 h-3" />
+                  <span>Frequency</span>
+                </label>
+                <select
+                  value={dcaIntervalSec}
+                  onChange={(e) => setDcaIntervalSec(Number(e.target.value))}
+                  className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white text-xs"
+                >
+                  {DCA_INTERVALS.map((iv) => (
+                    <option key={iv.sec} value={iv.sec} className="bg-[#0b0d12]">
+                      {iv.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="text-[11px] text-zinc-500">Min Price (opt)</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={dcaMinPrice}
+                  onChange={(e) => setDcaMinPrice(e.target.value)}
+                  placeholder="Any"
+                  className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white tabular-nums"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] text-zinc-500">Max Price (opt)</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={dcaMaxPrice}
+                  onChange={(e) => setDcaMaxPrice(e.target.value)}
+                  placeholder="Any"
+                  className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white tabular-nums"
+                />
+              </div>
+            </div>
+
+            <div className="text-[10px] text-zinc-500">
+              Each cycle executes ~{(Number(amountInput || 0) / Math.max(2, Number(dcaCount || 2))).toFixed(4)} {inputToken.symbol} automatically (~$50 total minimum).
+            </div>
+          </div>
+        )}
+
+        {/* Quote & Fee Summary */}
+        <div className="katz-surface rounded-2xl p-3 space-y-2 tabular-nums">
+          <div className="flex items-center justify-between text-[11px] text-zinc-400">
+            <span>Estimated Receive ({outputToken.symbol})</span>
+            <span className="font-bold text-white">
+              {orderTab === 'market'
+                ? quoteLoading
+                  ? 'Quoting...'
+                  : estMarketOutUi > 0
+                    ? `${estMarketOutUi.toFixed(outputToken.decimals >= 8 ? 5 : 4)} ${outputToken.symbol}`
+                    : '—'
+                : orderTab === 'limit'
+                  ? `${estLimitOutUi > 0 ? estLimitOutUi.toFixed(outputToken.decimals >= 8 ? 5 : 4) : '—'} ${outputToken.symbol}`
+                  : `Avg over ${dcaCount} fills`}
+            </span>
+          </div>
+
+          {orderTab === 'market' && (
+            <>
+              <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                <span>Slippage</span>
+                <div className="flex items-center gap-1">
+                  {[30, 50, 100].map((bps) => (
+                    <button
+                      key={bps}
+                      type="button"
+                      onClick={() => setSlippageBps(bps)}
+                      className={`px-1.5 py-0.5 rounded font-semibold cursor-pointer ${
+                        slippageBps === bps ? 'bg-white/[0.1] text-white' : 'text-zinc-500'
+                      }`}
+                    >
+                      {(bps / 100).toFixed(1)}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                <span>Platform Fee ({platformConfig?.userFeeProfile?.tier || 'Bronze'})</span>
+                <span className="text-zinc-300 font-semibold">
+                  {quoteData?.feeBps ?? platformConfig?.userFeeProfile?.effectiveSwapFeeBps ?? platformConfig?.swapFeeBps ?? 0} bps
+                </span>
+              </div>
+              {quoteData?.priceImpactPct !== undefined && (
+                <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                  <span>Price Impact</span>
+                  <span className={Number(quoteData.priceImpactPct) > 0.01 ? 'text-amber-300' : 'text-emerald-400'}>
+                    {(Number(quoteData.priceImpactPct) * 100).toFixed(2)}%
+                  </span>
+                </div>
+              )}
+            </>
+          )}
+
+          {quoteError && orderTab === 'market' && (
+            <div className="text-[11px] text-rose-400">{quoteError}</div>
+          )}
+        </div>
+
+        {/* Submit Button */}
+        <button
+          type="submit"
+          disabled={submitting || (orderTab === 'market' && (!quoteData || quoteLoading) && isMainnet && wallet.isConnected)}
+          className={`w-full py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-50 flex items-center justify-center gap-2 ${
+            !wallet.isConnected
+              ? 'bg-zinc-100 hover:bg-white text-zinc-950'
+              : side === 'BUY'
+                ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
+                : 'bg-rose-500 hover:bg-rose-400 text-white'
+          }`}
+        >
+          {!wallet.isConnected ? (
+            <>
+              <Wallet className="w-3.5 h-3.5" />
+              <span>Connect Wallet to Trade Spot</span>
+            </>
+          ) : submitting ? (
+            <span>Confirm in Wallet...</span>
+          ) : (
+            <span>
+              {orderTab === 'market'
+                ? `${side === 'BUY' ? 'Buy' : 'Sell'} ${selectedToken.symbol}`
+                : orderTab === 'limit'
+                  ? `Place ${side === 'BUY' ? 'Buy' : 'Sell'} Limit Order`
+                  : `Start ${dcaCount}x Recurring DCA`}
+            </span>
+          )}
+        </button>
+
+        <div className="text-[10px] text-zinc-500 text-center tabular-nums">
+          Wallet holds <strong className="text-zinc-300">{selectedBalanceUi.toFixed(selectedToken.decimals >= 8 ? 4 : 2)} {selectedToken.symbol}</strong> · Non-custodial Solana settlement.
+        </div>
+      </form>
+    </aside>
+  );
+};

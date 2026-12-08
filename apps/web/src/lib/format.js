@@ -64,11 +64,15 @@ export function formatMarketDisplayPair(marketOrPair) {
     typeof marketOrPair === 'object' && marketOrPair
       ? String(marketOrPair.pair || marketOrPair.id || '').trim()
       : String(marketOrPair || '').trim();
+  if (!raw) return { basePair: '—', badge: 'PERP' };
+  if (raw.toUpperCase().endsWith('-SPOT')) {
+    const base = raw.slice(0, -5);
+    return { basePair: `${base}/USDC`, badge: 'SPOT' };
+  }
   const isOutcome =
     (typeof marketOrPair === 'object' && marketOrPair?.marketKind === 1) ||
     (!raw.toUpperCase().endsWith('-PERP') && raw.includes('-'));
 
-  if (!raw) return { basePair: '—', badge: 'PERP' };
   if (isOutcome) {
     return { basePair: raw, badge: 'OUTCOME' };
   }

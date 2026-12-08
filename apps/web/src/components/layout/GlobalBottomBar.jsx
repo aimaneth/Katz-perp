@@ -5,7 +5,7 @@ import { useViewportLayout } from '../../hooks/useMediaQuery';
 import { truncatePubkey } from '../../lib/format';
 
 export const GlobalBottomBar = () => {
-  const { cluster, setCluster, clusterConfig, networkStats, markets, isMainnetDrift, isMainnetJupiter } = useKatz();
+  const { cluster, setCluster, clusterConfig, networkStats, markets, isMainnetLive, isMainnetDrift, isMainnetJupiter } = useKatz();
   const isMainnetEngine = isMainnetDrift || isMainnetJupiter;
   const { isTabletOrUp } = useViewportLayout();
 
@@ -44,7 +44,7 @@ export const GlobalBottomBar = () => {
         <span className="text-zinc-700 hidden xl:inline">·</span>
 
         <span className="hidden xl:inline shrink-0">
-          {isMainnetEngine ? (
+          {isMainnetLive || isMainnetEngine ? (
             <>Engine <strong className="text-zinc-300 font-semibold">{isMainnetDrift ? 'Katz Cross-Margin' : 'Katz Mainnet'}</strong></>
           ) : (
             <>Slabs <strong className="text-zinc-300 font-semibold">{markets.length}</strong></>
@@ -53,7 +53,7 @@ export const GlobalBottomBar = () => {
       </div>
 
       <div className="flex items-center gap-3 shrink-0">
-        {!isMainnetEngine && isLiveDeployedProgram(clusterConfig.katzCoreProgramId) ? (
+        {!isMainnetLive && !isMainnetEngine && isLiveDeployedProgram(clusterConfig.katzCoreProgramId) ? (
           <a
             href={getSolscanAccountUrl(clusterConfig.katzCoreProgramId, cluster)}
             target="_blank"
@@ -65,7 +65,7 @@ export const GlobalBottomBar = () => {
           </a>
         ) : (
           <span className="hidden sm:inline text-zinc-500">
-            {isMainnetEngine ? 'Mainnet Settlement' : 'Devnet Sandbox'}
+            {isMainnetLive || isMainnetEngine ? 'Mainnet Settlement' : 'Devnet Sandbox'}
           </span>
         )}
 
@@ -75,10 +75,10 @@ export const GlobalBottomBar = () => {
           type="button"
           onClick={() => setCluster(cluster === 'devnet' ? 'mainnet-beta' : 'devnet')}
           className="flex items-center gap-1.5 font-semibold text-zinc-300 hover:text-white cursor-pointer transition-colors"
-          title="Switch between Devnet · Beta and Mainnet · Live"
+          title="Switch between Mainnet and Devnet"
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-zinc-200" />
-          <span>{cluster === 'mainnet-beta' ? 'Mainnet · Live' : 'Devnet · Beta'}</span>
+          <span className={`w-1.5 h-1.5 rounded-full ${isMainnetLive ? 'bg-emerald-400' : 'bg-zinc-200'}`} />
+          <span>{cluster === 'mainnet-beta' ? 'Mainnet' : 'Devnet · Beta'}</span>
         </button>
       </div>
     </footer>

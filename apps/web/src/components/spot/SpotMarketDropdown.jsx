@@ -1,0 +1,195 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { fetchSpotCatalogData } from '../../lib/platformApi';
+import { formatCompactUsd, formatPercent, formatPrice } from '../../lib/format';
+import { CoinIcon } from '../ui/KatzMark';
+import { Search } from 'lucide-react';
+
+const SPOT_CATS = [
+  { id: 'ALL', label: 'All' },
+  { id: 'STOCKS', label: 'Stocks' },
+  { id: 'SOLANA', label: 'Solana' },
+  { id: 'CRYPTO', label: 'Crypto' },
+  { id: 'MEMES', label: 'Memes' },
+  { id: 'STABLES', label: 'Stables' }
+];
+
+const SOL_MINT = 'So11111111111111111111111111111111111111112';
+
+export const SpotMarketDropdown = ({
+  isOpen,
+  onClose,
+  catalog = [],
+  activeMint,
+  onSelectToken,
+  spotBalances
+}) => {
+  const [search, setSearch] = useState('');
+  const [tab, setTab] = useState('ALL');
+  const [searchResults, setSearchResults] = useState(null);
+  const [searching, setSearching] = useState(false);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onPointerDown = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) onClose();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [isOpen, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const q = search.trim();
+    if (!q) {
+      setSearchResults(null);
+      return undefined;
+    }
+    const localHits = catalog.filter(
+      (t) =>
+        t.symbol.toLowerCase().includes(q.toLowerCase()) ||
+        t.name.toLowerCase().includes(q.toLowerCase()) ||
+        t.mint.toLowerCase() === q.toLowerCase()
+    );
+    setSearchResults(localHits);
+
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await fetchSpotCatalogData(q);
+        if (Array.isArray(res.tokens)) {
+          const seen = new Set(localHits.map((x) => x.mint));
+          const merged = [...localHits];
+          for (const row of res.tokens) {
+            if (!seen.has(row.mint)) {
+              seen.add(row.mint);
+              merged.push(row);
+            }
+          }
+          setSearchResults(merged);
+        }
+      } catch {
+        // retain local hits
+      } finally {
+        setSearching(false);
+      }
+    }, 320);
+
+    return () => clearTimeout(timer);
+  }, [isOpen, search, catalog]);
+
+  const filtered = useMemo(() => {
+    const base = searchResults !== null ? searchResults : catalog;
+    return base.filter((t) => {
+      if (tab !== 'ALL' && String(t.category || '').toUpperCase() !== tab) return false;
+      return true;
+    });
+  }, [searchResults, catalog, tab]);
+
+  const getBal = (mint) => {
+    if (mint === SOL_MINT) return Number(spotBalances?.sol || 0);
+    const hit = (spotBalances?.tokens || []).find((t) => t.mint === mint);
+    return Number(hit?.amountUi || 0);
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      ref={wrapRef}
+      className="absolute top-12 left-0 w-[300px] sm:w-[356px] max-w-[calc(100vw-24px)] katz-panel rounded-xl p-2.5 z-[85] shadow-2xl space-y-2"
+    >
+      <div className="flex items-center gap-2 katz-input px-2.5 py-1.5 rounded-lg">
+        <Search className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search NVDAx, TSLAx, SOL or mint..."
+          autoFocus
+          className="bg-transparent text-xs text-white placeholder-zinc-500 w-full focus:outline-none"
+        />
+        {searching && <span className="text-[10px] text-zinc-500">...</span>}
+      </div>
+
+      <div className="flex items-center gap-1 text-[11px] overflow-x-auto no-scrollbar pb-0.5">
+        {SPOT_CATS.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            onClick={() => setTab(c.id)}
+            className={`px-2 py-1 rounded-md font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+              tab === c.id ? 'bg-white/[0.1] text-white' : 'text-zinc-500 hover:text-zinc-200'
+            }`}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="max-h-72 overflow-y-auto thin-scrollbar divide-y divide-white/[0.04]">
+        {filtered.map((tok) => {
+          const hasChg = tok.priceChange24h !== null && tok.priceChange24h !== undefined;
+          const chg = hasChg ? Number(tok.priceChange24h) : null;
+          const active = tok.mint === activeMint;
+          const bal = getBal(tok.mint);
+          return (
+            <button
+              key={tok.mint}
+              type="button"
+              onClick={() => {
+                onSelectToken(tok);
+                onClose();
+              }}
+              className={`w-full px-2 py-2 flex items-center justify-between text-left hover:bg-white/[0.04] rounded-lg cursor-pointer transition-colors ${
+                active ? 'bg-white/[0.06]' : ''
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <CoinIcon symbol={tok.symbol} size="w-5 h-5" logoUrl={tok.logoUrl} />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>{tok.symbol}/USDC</span>
+                    {tok.assetClass === 'stock' && (
+                      <span className="px-1 py-0.5 rounded bg-sky-500/15 text-[9px] font-bold text-sky-300 leading-none">
+                        Stock
+                      </span>
+                    )}
+                    {bal > 0 && (
+                      <span className="text-[10px] font-semibold text-emerald-400">
+                        · {bal.toFixed(tok.decimals >= 8 ? 3 : 2)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-zinc-500 truncate">{tok.name}</div>
+                </div>
+              </div>
+              <div className="text-right tabular-nums shrink-0">
+                <div className="text-xs font-semibold text-zinc-100">
+                  {tok.usdPrice ? `$${formatPrice(tok.usdPrice)}` : '—'}
+                </div>
+                <div
+                  className={`text-[10px] font-semibold ${
+                    hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'
+                  }`}
+                >
+                  {hasChg ? formatPercent(chg) : tok.liquidity ? formatCompactUsd(tok.liquidity) : 'Spot'}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+        {filtered.length === 0 && (
+          <div className="py-6 text-center text-[11px] text-zinc-500">No matching tokens found.</div>
+        )}
+      </div>
+    </div>
+  );
+};

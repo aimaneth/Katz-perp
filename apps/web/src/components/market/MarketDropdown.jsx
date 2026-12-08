@@ -6,8 +6,20 @@ import { CoinIcon } from '../ui/KatzMark';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
 import { Search } from 'lucide-react';
 
+const MAINNET_CATS = ['ALL', 'STOCKS', 'INDICES', 'COMMODITIES', 'FOREX', 'SOLANA', 'MAJORS', 'MEMES', 'ALTS'];
+const DEVNET_CATS = [...MAINNET_CATS, 'OUTCOME'];
+
 export const MarketDropdown = ({ isOpen, onClose }) => {
-  const { markets, prices, activeMarketId, setActiveMarketId, setActiveView, isMainnetDrift, isMainnetJupiter } = useKatz();
+  const {
+    markets,
+    prices,
+    activeMarketId,
+    setActiveMarketId,
+    setActiveView,
+    isMainnetLive,
+    isMainnetDrift,
+    isMainnetJupiter
+  } = useKatz();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState('ALL');
   const wrapRef = useRef(null);
@@ -28,9 +40,16 @@ export const MarketDropdown = ({ isOpen, onClose }) => {
     };
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (isMainnetLive && tab === 'OUTCOME') setTab('ALL');
+  }, [isMainnetLive, tab]);
+
+  const categories = isMainnetLive ? MAINNET_CATS : DEVNET_CATS;
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return markets.filter((m) => {
+      if (isMainnetLive && m.marketKind === 1) return false;
       if (tab !== 'ALL' && m.category !== tab) return false;
       if (!q) return true;
       return (
@@ -39,29 +58,29 @@ export const MarketDropdown = ({ isOpen, onClose }) => {
         m.name.toLowerCase().includes(q)
       );
     });
-  }, [markets, search, tab]);
+  }, [markets, search, tab, isMainnetLive]);
 
   if (!isOpen) return null;
 
   return (
     <div
       ref={wrapRef}
-      className="absolute top-12 left-0 w-[340px] sm:w-[440px] katz-panel rounded-xl p-3 z-[85] shadow-2xl space-y-2.5"
+      className="absolute top-12 left-0 w-[300px] sm:w-[356px] max-w-[calc(100vw-24px)] katz-panel rounded-xl p-2.5 z-[85] shadow-2xl space-y-2"
     >
-      <div className="flex items-center gap-2 katz-input px-3 py-2 rounded-lg">
+      <div className="flex items-center gap-2 katz-input px-2.5 py-1.5 rounded-lg">
         <Search className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
         <input
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Filter Slab markets..."
+          placeholder={isMainnetLive ? 'Search perpetual markets...' : 'Filter Slab markets...'}
           autoFocus
           className="bg-transparent text-xs text-white placeholder-zinc-500 w-full focus:outline-none"
         />
       </div>
 
-      <div className="flex items-center gap-1 text-[11px] overflow-x-auto no-scrollbar">
-        {['ALL', 'SOLANA', 'MAJORS', 'MEMES', 'ALTS', 'OUTCOME'].map((k) => (
+      <div className="flex items-center gap-1 text-[11px] overflow-x-auto no-scrollbar pb-0.5">
+        {categories.map((k) => (
           <button
             key={k}
             type="button"
@@ -87,7 +106,6 @@ export const MarketDropdown = ({ isOpen, onClose }) => {
             : isMainnetJupiter && m.jupiterSupported
               ? (m.jupiterMaxLeverage || 100)
               : m.maxLeverage;
-          const devnetOnly = (isMainnetDrift && !isDriftSupportedMarket(m)) || (isMainnetJupiter && !m.jupiterSupported);
           return (
             <button
               key={m.id}
@@ -101,13 +119,12 @@ export const MarketDropdown = ({ isOpen, onClose }) => {
                 active ? 'bg-white/[0.06]' : ''
               }`}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <CoinIcon symbol={m.symbol} size="w-6 h-6" />
+              <div className="flex items-center gap-2 min-w-0">
+                <CoinIcon symbol={m.symbol} size="w-5 h-5" />
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-white flex items-center gap-2">
+                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
                     <MarketPairLabel market={m} />
                     <span className="text-[10px] font-medium text-zinc-500">{maxLev}x</span>
-                    {devnetOnly && <span className="text-[10px] font-medium text-zinc-600">Devnet</span>}
                   </div>
                   <div className="text-[10px] text-zinc-500 truncate">{m.name}</div>
                 </div>
@@ -121,6 +138,9 @@ export const MarketDropdown = ({ isOpen, onClose }) => {
             </button>
           );
         })}
+        {filtered.length === 0 && (
+          <div className="py-6 text-center text-[11px] text-zinc-500">No matching markets found.</div>
+        )}
       </div>
     </div>
   );

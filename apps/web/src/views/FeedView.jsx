@@ -36,9 +36,12 @@ export const FeedView = () => {
     activeMarket,
     livePositions,
     platformConfig,
+    isMainnetLive,
     copyTradeSetup,
     pushToast
   } = useKatz();
+
+  const composerMarkets = isMainnetLive ? markets.filter((m) => m.marketKind !== 1) : markets;
 
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -242,7 +245,7 @@ export const FeedView = () => {
               onChange={(e) => setPostMarketId(e.target.value)}
               className="katz-input px-2.5 py-2 rounded-lg text-white font-semibold cursor-pointer"
             >
-              {markets.map((m) => (
+              {composerMarkets.map((m) => (
                 <option key={m.id} value={m.id} className="bg-[#0e1017] text-white">
                   {formatPairText(m)}
                 </option>
@@ -383,6 +386,7 @@ export const FeedView = () => {
           <div className="space-y-3">
             {posts.map((post) => {
               const m = markets.find((mk) => mk.id === post.marketId);
+              const iconSym = m?.symbol || (String(post.marketId || '').toUpperCase().endsWith('-SPOT') ? post.marketId.slice(0, -5) : 'SOL');
               const canDelete =
                 wallet.isConnected &&
                 (post.authorWallet === wallet.address || platformConfig.isAdmin);
@@ -393,7 +397,7 @@ export const FeedView = () => {
                 <article key={post.id} className="katz-card rounded-2xl p-4 space-y-3 text-xs">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <CoinIcon symbol={m?.symbol || 'SOL'} size="w-7 h-7" />
+                      <CoinIcon symbol={iconSym} size="w-7 h-7" />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-bold text-white">
