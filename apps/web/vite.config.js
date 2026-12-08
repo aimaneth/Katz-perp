@@ -63,6 +63,12 @@ export default defineConfig({
           ) {
             return 'solana-vendor';
           }
+          if (id.includes('lightweight-charts')) {
+            return 'charts-vendor';
+          }
+          if (id.includes('lucide-react')) {
+            return 'icons-vendor';
+          }
         },
       },
     },

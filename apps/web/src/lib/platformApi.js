@@ -236,11 +236,61 @@ export async function adminUpdateAccountKycSigned({ wallet, payload }) {
   return parseJsonResponse(res, 'Failed to update account verification');
 }
 
-// Spot Trading APIs
-export async function fetchSpotCatalogData(query = '') {
-  const qs = query ? `?q=${encodeURIComponent(query)}` : '';
-  const res = await fetch(`/api/spot/tokens${qs}`);
-  return parseJsonResponse(res, 'Failed to load spot tokens');
+// Spot Trading APIs (with client SWR cache & in-flight deduplication)
+const SPOT_CATALOG_CACHE_KEY = 'katz_spot_catalog_swr_v1';
+let spotCatalogMem = { ts: 0, payload: null };
+let spotCatalogInFlight = null;
+
+export function getCachedSpotCatalog() {
+  if (Array.isArray(spotCatalogMem.payload?.tokens) && spotCatalogMem.payload.tokens.length > 0) {
+    return spotCatalogMem.payload.tokens;
+  }
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(SPOT_CATALOG_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.tokens) && Date.now() - Number(parsed.ts || 0) < 300_000) {
+      return parsed.tokens;
+    }
+  } catch {}
+  return [];
+}
+
+export async function fetchSpotCatalogData(query = '', { force = false } = {}) {
+  const cleanQ = String(query || '').trim();
+  if (cleanQ) {
+    const res = await fetch(`/api/spot/tokens?q=${encodeURIComponent(cleanQ)}`);
+    return parseJsonResponse(res, 'Failed to load spot tokens');
+  }
+  const now = Date.now();
+  if (!force && spotCatalogMem.payload && now - spotCatalogMem.ts <= 10_000) {
+    return spotCatalogMem.payload;
+  }
+  if (!force && spotCatalogInFlight) {
+    return spotCatalogInFlight;
+  }
+  const req = fetch('/api/spot/tokens')
+    .then((res) => parseJsonResponse(res, 'Failed to load spot tokens'))
+    .then((json) => {
+      if (Array.isArray(json?.tokens) && json.tokens.length > 0) {
+        spotCatalogMem = { ts: Date.now(), payload: json };
+        if (typeof localStorage !== 'undefined') {
+          try {
+            localStorage.setItem(
+              SPOT_CATALOG_CACHE_KEY,
+              JSON.stringify({ ts: Date.now(), tokens: json.tokens })
+            );
+          } catch {}
+        }
+      }
+      return json;
+    })
+    .finally(() => {
+      if (spotCatalogInFlight === req) spotCatalogInFlight = null;
+    });
+  spotCatalogInFlight = req;
+  return req;
 }
 
 export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120) {

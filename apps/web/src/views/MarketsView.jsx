@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { MARKET_SLAB_SIZE, isDriftSupportedMarket } from '@katz/sdk';
 import { useKatz } from '../context/KatzContext';
-import { fetchSpotCatalogData } from '../lib/platformApi';
+import { fetchSpotCatalogData, getCachedSpotCatalog } from '../lib/platformApi';
 import { formatCompactUsd, formatPairText, formatPercent, formatPrice, formatUsd } from '../lib/format';
 import { CoinIcon } from '../components/ui/KatzMark';
 import { MarketPairLabel } from '../components/ui/MarketPairLabel';
@@ -55,7 +55,7 @@ export const MarketsView = () => {
   const [marketTab, setMarketTab] = useState('perps'); // 'perps' | 'spot'
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('ALL');
-  const [spotCatalog, setSpotCatalog] = useState([]);
+  const [spotCatalog, setSpotCatalog] = useState(() => getCachedSpotCatalog());
   const [spotSearchResults, setSpotSearchResults] = useState(null);
   const [showDeployModal, setShowDeployModal] = useState(false);
 

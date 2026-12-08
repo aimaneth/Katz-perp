@@ -1284,6 +1284,35 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     );
     assert.equal(dcaRes.status, 200);
     assert.equal((await dcaRes.json()).transaction, 'DCA_TX_B64');
+
+    // Edge Cache-Control headers on public vs wallet-scoped GET routes
+    const pubSpotRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/spot/tokens'),
+      env
+    );
+    assert.equal(pubSpotRes.status, 200);
+    assert.match(pubSpotRes.headers.get('cache-control') || '', /public.*s-maxage=10/);
+
+    const pubCfgRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/config/public'),
+      env
+    );
+    assert.equal(pubCfgRes.status, 200);
+    assert.match(pubCfgRes.headers.get('cache-control') || '', /public.*s-maxage=10/);
+
+    const privCfgRes = await workerMod.default.fetch(
+      new Request(`https://katz-perp.example/api/config/public?wallet=${primary.pubB58}`),
+      env
+    );
+    assert.equal(privCfgRes.status, 200);
+    assert.equal(privCfgRes.headers.get('cache-control'), 'private, no-store');
+
+    const privAcctRes = await workerMod.default.fetch(
+      new Request(`https://katz-perp.example/api/account/me?wallet=${primary.pubB58}`),
+      env
+    );
+    assert.equal(privAcctRes.status, 200);
+    assert.equal(privAcctRes.headers.get('cache-control'), 'private, no-store');
   } finally {
     globalThis.fetch = origFetch;
   }

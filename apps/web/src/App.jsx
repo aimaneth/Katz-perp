@@ -7,13 +7,24 @@ import { TradeView } from './views/TradeView';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ToastContainer } from './components/ui/ToastContainer';
 
-const MarketsView = lazy(() => import('./views/MarketsView').then((m) => ({ default: m.MarketsView })));
-const SpotView = lazy(() => import('./views/SpotView').then((m) => ({ default: m.SpotView })));
-const LeaderboardView = lazy(() => import('./views/LeaderboardView').then((m) => ({ default: m.LeaderboardView })));
-const FeedView = lazy(() => import('./views/FeedView').then((m) => ({ default: m.FeedView })));
-const AdminView = lazy(() => import('./views/AdminView').then((m) => ({ default: m.AdminView })));
-const SlabRiskView = lazy(() => import('./views/SlabRiskView').then((m) => ({ default: m.SlabRiskView })));
-const PortfolioView = lazy(() => import('./views/PortfolioView').then((m) => ({ default: m.PortfolioView })));
+import {
+  loadAdminView,
+  loadFeedView,
+  loadLeaderboardView,
+  loadMarketsView,
+  loadPortfolioView,
+  loadSlabRiskView,
+  loadSpotView,
+  prefetchView
+} from './lib/viewLoaders';
+
+const MarketsView = lazy(loadMarketsView);
+const SpotView = lazy(loadSpotView);
+const LeaderboardView = lazy(loadLeaderboardView);
+const FeedView = lazy(loadFeedView);
+const AdminView = lazy(loadAdminView);
+const SlabRiskView = lazy(loadSlabRiskView);
+const PortfolioView = lazy(loadPortfolioView);
 const MarketSelectorModal = lazy(() =>
   import('./components/market/MarketSelectorModal').then((m) => ({ default: m.MarketSelectorModal }))
 );
@@ -55,6 +66,20 @@ function MainShell() {
       setActiveView('trade');
     }
   }, [isMainnetLive, activeView, setActiveView]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const warmChunks = () => {
+      prefetchView('spot');
+      prefetchView('markets');
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(warmChunks, { timeout: 2000 });
+      return () => window.cancelIdleCallback?.(id);
+    }
+    const timer = setTimeout(warmChunks, 1500);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e) => {

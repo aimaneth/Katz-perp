@@ -9,7 +9,8 @@ import {
   cancelSpotLimitOrderTx,
   fetchSpotCatalogData,
   fetchSpotDcaOrdersData,
-  fetchSpotLimitOrdersData
+  fetchSpotLimitOrdersData,
+  getCachedSpotCatalog
 } from '../lib/platformApi';
 import { SpotStatsBar } from '../components/spot/SpotStatsBar';
 import { SpotChart } from '../components/spot/SpotChart';
@@ -34,7 +35,7 @@ export const SpotView = () => {
   } = useKatz();
   const { isCompactLandscape, isTabletPortrait, isDesktopWorkstation, isWideWorkstation } = useViewportLayout();
 
-  const [catalog, setCatalog] = useState([]);
+  const [catalog, setCatalog] = useState(() => getCachedSpotCatalog());
   const [quoteSym, setQuoteSym] = useState('USDC');
   const [bottomTab, setBottomTab] = useState('holdings'); // 'holdings' | 'limit' | 'dca'
 
@@ -67,7 +68,10 @@ export const SpotView = () => {
 
   useEffect(() => {
     loadCatalog();
-    const timer = setInterval(loadCatalog, 15_000);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      loadCatalog();
+    }, 15_000);
     return () => clearInterval(timer);
   }, [loadCatalog]);
 

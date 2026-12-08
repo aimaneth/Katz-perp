@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useKatz } from '../../context/KatzContext';
 import { useViewportLayout } from '../../hooks/useMediaQuery';
 import { formatUsd, truncatePubkey } from '../../lib/format';
+import { prefetchView } from '../../lib/viewLoaders';
 import { KatzMark } from '../ui/KatzMark';
 import { Search, Settings, Sun, Moon, Menu, X, Bot, Wallet } from 'lucide-react';
 
@@ -99,6 +100,8 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
                     <button
                       key={item.id}
                       type="button"
+                      onMouseEnter={() => prefetchView(item.id)}
+                      onTouchStart={() => prefetchView(item.id)}
                       onClick={() => setActiveView(item.id)}
                       className={`relative px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
                         active ? 'text-white bg-white/[0.06]' : 'text-zinc-400 hover:text-zinc-200'
@@ -208,6 +211,8 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
                   <button
                     key={item.id}
                     type="button"
+                    onMouseEnter={() => prefetchView(item.id)}
+                    onTouchStart={() => prefetchView(item.id)}
                     onClick={() => {
                       setActiveView(item.id);
                       setDrawerOpen(false);
@@ -239,6 +244,17 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
                   </button>
                 ))}
               </div>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                className="w-full py-2 px-3 rounded-lg katz-surface text-left text-zinc-200 flex items-center justify-between cursor-pointer"
+              >
+                <span>Appearance</span>
+                <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-400">
+                  {theme === 'dark' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+                  <span>{theme === 'dark' ? 'Dark' : 'Light'}</span>
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={() => {

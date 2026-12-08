@@ -106,7 +106,16 @@ export function KatzProvider({ children }) {
   const [cluster, setCluster] = useState(() => import.meta.env.VITE_SOLANA_CLUSTER || 'devnet');
   const [rpcOverrides, setRpcOverrides] = useState(() => ({ ...ENV_OVERRIDES, ...loadSavedRpcSettings() }));
   const [activeView, setActiveView] = useState('trade'); // 'trade' | 'markets' | 'slab' | 'portfolio'
-  const [theme, setTheme] = useState('dark');
+  const activeViewRef = useRef(activeView);
+  activeViewRef.current = activeView;
+  const [theme, setTheme] = useState(() => {
+    if (typeof localStorage === 'undefined') return 'dark';
+    try {
+      return localStorage.getItem('katz_theme_v1') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
 
   const [mainnetVenue, setMainnetVenueState] = useState(() => {
     if (typeof localStorage === 'undefined') return 'pacifica-perps';
@@ -190,8 +199,14 @@ export function KatzProvider({ children }) {
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    document.documentElement.classList.toggle('light', theme === 'light');
-    document.documentElement.classList.toggle('dark', theme !== 'light');
+    const isLight = theme === 'light';
+    document.documentElement.classList.toggle('light', isLight);
+    document.documentElement.classList.toggle('dark', !isLight);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', isLight ? '#ffffff' : '#07080b');
+    try {
+      localStorage.setItem('katz_theme_v1', theme);
+    } catch {}
   }, [theme]);
 
   // Markets (initial 10 + permissionlessly deployed Slab markets)
@@ -202,28 +217,66 @@ export function KatzProvider({ children }) {
     [markets, activeMarketId]
   );
 
-  // Prices & Live Pyth Oracle State (continuous markets start null until real feed loads — zero fake $185 flash)
+  // Prices & Live Pyth Oracle State (hydrated via 5m SWR cache for instant cold paint)
   const [prices, setPrices] = useState(() => {
     const init = {};
+    let cached = null;
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const parsed = JSON.parse(localStorage.getItem('katz_prices_swr_v1') || 'null');
+        if (parsed?.prices && Date.now() - Number(parsed.ts || 0) < 300_000) {
+          cached = parsed.prices;
+        }
+      } catch {}
+    }
     for (const m of KATZ_MARKETS) {
       const isOutcome = m.marketKind === 1;
+      const c = cached?.[m.id];
       init[m.id] = {
-        price: isOutcome ? m.initialPrice : null,
-        oraclePrice: isOutcome ? m.initialPrice : null,
-        oracleConf: isOutcome ? m.initialPrice * 0.00025 : 0,
-        confBps: isOutcome ? 2.5 : 0,
-        change24h: isOutcome ? 1.85 : null,
-        volume24h: m.vol24hSeed,
-        openInterestUsd: m.oiUsdSeed,
-        fundingRate1h: m.funding1hSeed,
+        price: c?.price ?? (isOutcome ? m.initialPrice : null),
+        oraclePrice: c?.oraclePrice ?? (isOutcome ? m.initialPrice : null),
+        oracleConf: c?.oracleConf ?? (isOutcome ? m.initialPrice * 0.00025 : 0),
+        confBps: c?.confBps ?? (isOutcome ? 2.5 : 0),
+        change24h: c?.change24h ?? (isOutcome ? 1.85 : null),
+        volume24h: c?.volume24h ?? m.vol24hSeed,
+        openInterestUsd: c?.openInterestUsd ?? m.oiUsdSeed,
+        fundingRate1h: c?.fundingRate1h ?? m.funding1hSeed,
         ageMs: 0,
         haircutRatio: 1.0,
         netInventoryBase: 0,
-        loading: !isOutcome
+        loading: !isOutcome && !(c?.price > 0)
       };
     }
     return init;
   });
+
+  const pricesSavedAtRef = useRef(0);
+  useEffect(() => {
+    if (typeof localStorage === 'undefined') return;
+    const now = Date.now();
+    if (now - pricesSavedAtRef.current < 15_000) return;
+    pricesSavedAtRef.current = now;
+    try {
+      const compact = {};
+      for (const [id, p] of Object.entries(prices)) {
+        if (p?.price > 0) {
+          compact[id] = {
+            price: p.price,
+            oraclePrice: p.oraclePrice,
+            oracleConf: p.oracleConf,
+            confBps: p.confBps,
+            change24h: p.change24h,
+            volume24h: p.volume24h,
+            openInterestUsd: p.openInterestUsd,
+            fundingRate1h: p.fundingRate1h
+          };
+        }
+      }
+      if (Object.keys(compact).length > 0) {
+        localStorage.setItem('katz_prices_swr_v1', JSON.stringify({ ts: now, prices: compact }));
+      }
+    } catch {}
+  }, [prices]);
 
   // Live Network Telemetry
   const [networkStats, setNetworkStats] = useState({
@@ -682,17 +735,23 @@ export function KatzProvider({ children }) {
       }
     };
     pullVenues();
-    const timer = setInterval(pullVenues, 15_000);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const v = activeViewRef.current;
+      if (v !== 'trade' && v !== 'markets' && v !== 'slab') return;
+      pullVenues();
+    }, 15_000);
     return () => {
       active = false;
       clearInterval(timer);
     };
   }, [shouldTryApi, markApiDown, markApiUp]);
 
-  // Poll /api/prices -> direct browser Pyth L1 + OKX + HL fallback
+  // Poll /api/prices -> direct browser Pyth L1 + OKX + HL fallback (pauses when tab hidden)
   useEffect(() => {
     let active = true;
     const pullGlobalPrices = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         let updates = null;
         if (shouldTryApi('prices')) {
@@ -849,6 +908,7 @@ export function KatzProvider({ children }) {
   useEffect(() => {
     let active = true;
     const poll = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const res = await transportRef.current.fetchSlotAndRtt();
         if (!active) return;
@@ -882,6 +942,7 @@ export function KatzProvider({ children }) {
   useEffect(() => {
     let cancelled = false;
     const sampleFee = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const accounts = isMainnetDrift
           ? ['dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH']
@@ -904,22 +965,28 @@ export function KatzProvider({ children }) {
     };
   }, [activeMarket.marketId, clusterConfig, priorityTier, isMainnetDrift]);
 
-  // Poll live L2 Order Book & Recent Trades (/api/book & /api/trades -> direct browser fallback)
+  // Poll live L2 Order Book & Recent Trades ONLY while Perps workstation is visible & active tab
+  const lastBookMarketIdRef = useRef('');
   useEffect(() => {
+    if (activeView !== 'trade') return undefined;
     let active = true;
-    setRecentTrades([]);
-    setLiveOrderBook({
-      asks: [],
-      bids: [],
-      spread: 0,
-      spreadPct: 0,
-      bidRatioPct: 50,
-      askRatioPct: 50,
-      source: activeMarket.marketKind === 1 ? 'Prop-AMM' : 'Live L2',
-      loading: activeMarket.marketKind !== 1
-    });
+    if (lastBookMarketIdRef.current !== activeMarket.id) {
+      lastBookMarketIdRef.current = activeMarket.id;
+      setRecentTrades([]);
+      setLiveOrderBook({
+        asks: [],
+        bids: [],
+        spread: 0,
+        spreadPct: 0,
+        bidRatioPct: 50,
+        askRatioPct: 50,
+        source: activeMarket.marketKind === 1 ? 'Prop-AMM' : 'Live L2',
+        loading: activeMarket.marketKind !== 1
+      });
+    }
 
     const pullBookAndTrades = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const mid = prices[activeMarket.id]?.price || undefined;
         const midParam = mid ? `&midPrice=${encodeURIComponent(mid)}` : '';
@@ -974,7 +1041,7 @@ export function KatzProvider({ children }) {
       active = false;
       clearInterval(timer);
     };
-  }, [activeMarket, shouldTryApi, markApiDown, markApiUp]);
+  }, [activeView, activeMarket, shouldTryApi, markApiDown, markApiUp]);
 
   // Poll real Mainnet balances, pool liquidity & on-chain positions (/api/mainnet/* -> direct browser fallback)
   const refreshMainnetState = useCallback(async () => {
@@ -1169,8 +1236,24 @@ export function KatzProvider({ children }) {
 
   useEffect(() => {
     refreshMainnetState();
-    const timer = setInterval(refreshMainnetState, 6000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      refreshMainnetState();
+    }, 6000);
+    const onVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        refreshMainnetState();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility);
+    }
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility);
+      }
+    };
   }, [refreshMainnetState]);
 
   const trackMainnetConfirmation = useCallback(
@@ -3430,126 +3513,243 @@ export function KatzProvider({ children }) {
     return openOrders;
   }, [isMainnetDrift, driftAccount.openOrders, isMainnetJupiter, openOrders]);
 
-  const value = {
-    cluster,
-    setCluster: switchClusterMode,
-    switchClusterMode,
-    clusterConfig,
-    apiAvailable,
-    isOffline,
-    activeEngine,
-    mainnetVenue,
-    setMainnetVenue,
-    isMainnetLive,
-    isMainnetDrift,
-    isMainnetJupiter,
-    isMainnetExternal,
-    driftAccount,
-    mainnetDelegate,
-    enableMainnetDelegate,
-    revokeMainnetDelegate,
-    referrerWallet: effectiveReferrer,
-    referralLink,
-    copyReferralLink,
-    platformConfig,
-    refreshPlatformConfig,
-    accountProfile,
-    refreshAccountProfile,
-    siwsSession,
-    signInWithSolana,
-    signOutSiws,
-    spotBalances,
-    refreshSpotBalances,
-    activeSpotMint,
-    setActiveSpotMint,
-    openSpotMarket,
-    signAndSendRawBase64Tx,
-    referralStats,
-    refreshReferralStats,
-    bindReferrerWallet,
-    syncTraderLeaderboardStats,
-    canInstallPwa: Boolean(pwaPromptEvent),
-    triggerPwaInstall,
-    copyTradeSetup,
-    approveMainnetBuilder,
-    fetchSwapQuote,
-    executeCollateralSwap,
-    jupiterPoolInfo,
-    mainnetBalances,
-    refreshMainnetState,
-    rpcOverrides,
-    setRpcOverrides,
-    activeView,
-    setActiveView,
-    theme,
-    toggleTheme: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')),
-    markets,
-    activeMarket,
-    activeMarketId,
-    setActiveMarketId,
-    prices,
-    networkStats,
-    orderBook,
-    recentTrades,
-    groupingMultiplier,
-    setGroupingMultiplier,
-    wallet,
-    connectWallet,
-    disconnectWallet,
-    sessionKey,
-    registerSessionKey,
-    revokeSessionKey,
-    executionLane,
-    setExecutionLane,
-    isDelegatedEr,
-    toggleEphemeralDelegation,
-    priorityTier,
-    setPriorityTier,
-    collateral: effectiveCollateral,
-    devnetCollateral: collateral,
-    collateralValuation,
-    depositCollateral,
-    withdrawCollateral,
-    positions,
-    livePositions,
-    portfolioStats,
-    openOrders: effectiveOpenOrders,
-    tradeHistory: isMainnetJupiter || isMainnetDrift ? (mainnetTradeHistory.length ? mainnetTradeHistory : tradeHistory) : tradeHistory,
-    fundingHistory,
-    mainnetFundingHistory,
-    executionLog,
-    activeMarketLeverage,
-    updateMarketLeverage,
-    updateMarketMarginMode,
-    placeOrder,
-    cancelOrder,
-    cancelAllOrders,
-    closePosition,
-    reversePosition,
-    updatePositionTpsl,
-    deploySlabMarket,
-    isConnectModalOpen,
-    setIsConnectModalOpen,
-    isDepositModalOpen,
-    setIsDepositModalOpen,
-    depositModalTab,
-    openDepositModal: (tab = 'deposit') => {
-      setDepositModalTab(tab);
-      setIsDepositModalOpen(true);
-    },
-    isSessionModalOpen,
-    setIsSessionModalOpen,
-    selectedLimitPrice,
-    setSelectedLimitPrice,
-    toasts,
-    pushToast,
-    dismissToast,
-    venueSnapshots,
-    onChainSync,
-    refreshOnChainState,
-    copyPositionBlink,
-    transport: transportRef.current
-  };
+  const toggleTheme = useCallback(() => {
+    setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const openDepositModal = useCallback((tab = 'deposit') => {
+    setDepositModalTab(tab);
+    setIsDepositModalOpen(true);
+  }, []);
+
+  const effectiveTradeHistory = useMemo(
+    () => (isMainnetJupiter || isMainnetDrift ? (mainnetTradeHistory.length ? mainnetTradeHistory : tradeHistory) : tradeHistory),
+    [isMainnetJupiter, isMainnetDrift, mainnetTradeHistory, tradeHistory]
+  );
+
+  const value = useMemo(
+    () => ({
+      cluster,
+      setCluster: switchClusterMode,
+      switchClusterMode,
+      clusterConfig,
+      apiAvailable,
+      isOffline,
+      activeEngine,
+      mainnetVenue,
+      setMainnetVenue,
+      isMainnetLive,
+      isMainnetDrift,
+      isMainnetJupiter,
+      isMainnetExternal,
+      driftAccount,
+      mainnetDelegate,
+      enableMainnetDelegate,
+      revokeMainnetDelegate,
+      referrerWallet: effectiveReferrer,
+      referralLink,
+      copyReferralLink,
+      platformConfig,
+      refreshPlatformConfig,
+      accountProfile,
+      refreshAccountProfile,
+      siwsSession,
+      signInWithSolana,
+      signOutSiws,
+      spotBalances,
+      refreshSpotBalances,
+      activeSpotMint,
+      setActiveSpotMint,
+      openSpotMarket,
+      signAndSendRawBase64Tx,
+      referralStats,
+      refreshReferralStats,
+      bindReferrerWallet,
+      syncTraderLeaderboardStats,
+      canInstallPwa: Boolean(pwaPromptEvent),
+      triggerPwaInstall,
+      copyTradeSetup,
+      approveMainnetBuilder,
+      fetchSwapQuote,
+      executeCollateralSwap,
+      jupiterPoolInfo,
+      mainnetBalances,
+      refreshMainnetState,
+      rpcOverrides,
+      setRpcOverrides,
+      activeView,
+      setActiveView,
+      theme,
+      toggleTheme,
+      markets,
+      activeMarket,
+      activeMarketId,
+      setActiveMarketId,
+      prices,
+      networkStats,
+      orderBook,
+      recentTrades,
+      groupingMultiplier,
+      setGroupingMultiplier,
+      wallet,
+      connectWallet,
+      disconnectWallet,
+      sessionKey,
+      registerSessionKey,
+      revokeSessionKey,
+      executionLane,
+      setExecutionLane,
+      isDelegatedEr,
+      toggleEphemeralDelegation,
+      priorityTier,
+      setPriorityTier,
+      collateral: effectiveCollateral,
+      devnetCollateral: collateral,
+      collateralValuation,
+      depositCollateral,
+      withdrawCollateral,
+      positions,
+      livePositions,
+      portfolioStats,
+      openOrders: effectiveOpenOrders,
+      tradeHistory: effectiveTradeHistory,
+      fundingHistory,
+      mainnetFundingHistory,
+      executionLog,
+      activeMarketLeverage,
+      updateMarketLeverage,
+      updateMarketMarginMode,
+      placeOrder,
+      cancelOrder,
+      cancelAllOrders,
+      closePosition,
+      reversePosition,
+      updatePositionTpsl,
+      deploySlabMarket,
+      isConnectModalOpen,
+      setIsConnectModalOpen,
+      isDepositModalOpen,
+      setIsDepositModalOpen,
+      depositModalTab,
+      openDepositModal,
+      isSessionModalOpen,
+      setIsSessionModalOpen,
+      selectedLimitPrice,
+      setSelectedLimitPrice,
+      toasts,
+      pushToast,
+      dismissToast,
+      venueSnapshots,
+      onChainSync,
+      refreshOnChainState,
+      copyPositionBlink,
+      transport: transportRef.current
+    }),
+    [
+      cluster,
+      switchClusterMode,
+      clusterConfig,
+      apiAvailable,
+      isOffline,
+      activeEngine,
+      mainnetVenue,
+      setMainnetVenue,
+      isMainnetLive,
+      isMainnetDrift,
+      isMainnetJupiter,
+      isMainnetExternal,
+      driftAccount,
+      mainnetDelegate,
+      enableMainnetDelegate,
+      revokeMainnetDelegate,
+      effectiveReferrer,
+      referralLink,
+      copyReferralLink,
+      platformConfig,
+      refreshPlatformConfig,
+      accountProfile,
+      refreshAccountProfile,
+      siwsSession,
+      signInWithSolana,
+      signOutSiws,
+      spotBalances,
+      refreshSpotBalances,
+      activeSpotMint,
+      openSpotMarket,
+      signAndSendRawBase64Tx,
+      referralStats,
+      refreshReferralStats,
+      bindReferrerWallet,
+      syncTraderLeaderboardStats,
+      pwaPromptEvent,
+      triggerPwaInstall,
+      copyTradeSetup,
+      approveMainnetBuilder,
+      fetchSwapQuote,
+      executeCollateralSwap,
+      jupiterPoolInfo,
+      mainnetBalances,
+      refreshMainnetState,
+      rpcOverrides,
+      activeView,
+      theme,
+      toggleTheme,
+      markets,
+      activeMarket,
+      activeMarketId,
+      prices,
+      networkStats,
+      orderBook,
+      recentTrades,
+      groupingMultiplier,
+      wallet,
+      connectWallet,
+      disconnectWallet,
+      sessionKey,
+      registerSessionKey,
+      revokeSessionKey,
+      executionLane,
+      isDelegatedEr,
+      toggleEphemeralDelegation,
+      priorityTier,
+      effectiveCollateral,
+      collateral,
+      collateralValuation,
+      depositCollateral,
+      withdrawCollateral,
+      positions,
+      livePositions,
+      portfolioStats,
+      effectiveOpenOrders,
+      effectiveTradeHistory,
+      fundingHistory,
+      mainnetFundingHistory,
+      executionLog,
+      activeMarketLeverage,
+      updateMarketLeverage,
+      updateMarketMarginMode,
+      placeOrder,
+      cancelOrder,
+      cancelAllOrders,
+      closePosition,
+      reversePosition,
+      updatePositionTpsl,
+      deploySlabMarket,
+      isConnectModalOpen,
+      isDepositModalOpen,
+      depositModalTab,
+      openDepositModal,
+      isSessionModalOpen,
+      selectedLimitPrice,
+      toasts,
+      pushToast,
+      dismissToast,
+      venueSnapshots,
+      onChainSync,
+      refreshOnChainState,
+      copyPositionBlink
+    ]
+  );
 
   return <KatzContext.Provider value={value}>{children}</KatzContext.Provider>;
 }

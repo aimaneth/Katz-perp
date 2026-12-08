@@ -1,6 +1,7 @@
 import React from 'react';
 import { useKatz } from '../../context/KatzContext';
 import { useViewportLayout } from '../../hooks/useMediaQuery';
+import { prefetchView } from '../../lib/viewLoaders';
 import { ArrowLeftRight, BarChart2, Layers, MessageSquare, Briefcase } from 'lucide-react';
 
 export const MobileBottomNav = () => {
@@ -26,6 +27,8 @@ export const MobileBottomNav = () => {
           <button
             key={item.id}
             type="button"
+            onMouseEnter={() => prefetchView(item.id)}
+            onTouchStart={() => prefetchView(item.id)}
             onClick={() => setActiveView(item.id)}
             className={`flex flex-col items-center justify-center gap-1 py-1 text-[11px] font-semibold cursor-pointer transition-colors ${
               active ? 'text-white' : 'text-zinc-500 hover:text-zinc-300'

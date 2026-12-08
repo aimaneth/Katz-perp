@@ -108,6 +108,24 @@ const ALLOWED_RPC_METHODS = new Set([
   'sendTransaction'
 ]);
 
+const CACHE_FAST = 'public, max-age=1, s-maxage=2, stale-while-revalidate=5';
+const CACHE_MED = 'public, max-age=5, s-maxage=10, stale-while-revalidate=20';
+const CACHE_SLOW = 'public, max-age=10, s-maxage=15, stale-while-revalidate=45';
+const CACHE_PRIVATE = 'private, no-store';
+
+const inFlightRequests = new Map();
+function singleFlight(key, fn) {
+  const existing = inFlightRequests.get(key);
+  if (existing) return existing;
+  const promise = Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      if (inFlightRequests.get(key) === promise) inFlightRequests.delete(key);
+    });
+  inFlightRequests.set(key, promise);
+  return promise;
+}
+
 let venueCache = { ts: 0, data: null };
 let pricesCache = { ts: 0, data: null };
 let pacificaInfoCache = { ts: 0, data: null };
@@ -142,7 +160,7 @@ export function handleHealthGet(env = {}) {
   const transport = buildTransportFromEnv(env);
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', 'Cache-Control': 'public, max-age=5', ...CORS_HEADERS },
     body: {
       ok: true,
       protocol: 'katz',
@@ -162,14 +180,12 @@ export function handleHealthGet(env = {}) {
 export async function handleVenuesGet() {
   const now = Date.now();
   if (!venueCache.data || now - venueCache.ts > 10_000) {
-    venueCache = {
-      ts: now,
-      data: await fetchMainnetVenueSnapshots()
-    };
+    const data = await singleFlight('venues', () => fetchMainnetVenueSnapshots());
+    venueCache = { ts: Date.now(), data };
   }
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_MED, ...CORS_HEADERS },
     body: venueCache.data
   };
 }
@@ -177,38 +193,39 @@ export async function handleVenuesGet() {
 export async function handlePricesGet(env = {}) {
   const now = Date.now();
   if (!pricesCache.data || now - pricesCache.ts > 2_000) {
-    const hermesUrl = env.PYTH_HERMES_URL || env.VITE_PYTH_HERMES_URL || undefined;
-    const pythApiKey = env.PYTH_API_KEY || env.VITE_PYTH_API_KEY || '';
-    const heliusKey = String(env.HELIUS_API_KEY || env.VITE_HELIUS_API_KEY || '').trim();
-    const explicitMainRpc = String(env.HELIUS_RPC_URL || env.VITE_HELIUS_RPC_URL || '').trim();
-    const solanaRpcUrl = heliusKey
-      ? `https://mainnet.helius-rpc.com/?api-key=${heliusKey}`
-      : explicitMainRpc.includes('mainnet')
-        ? explicitMainRpc
-        : buildTransportFromEnv(env).config.readRpcUrl;
+    const payload = await singleFlight('prices', async () => {
+      const hermesUrl = env.PYTH_HERMES_URL || env.VITE_PYTH_HERMES_URL || undefined;
+      const pythApiKey = env.PYTH_API_KEY || env.VITE_PYTH_API_KEY || '';
+      const heliusKey = String(env.HELIUS_API_KEY || env.VITE_HELIUS_API_KEY || '').trim();
+      const explicitMainRpc = String(env.HELIUS_RPC_URL || env.VITE_HELIUS_RPC_URL || '').trim();
+      const solanaRpcUrl = heliusKey
+        ? `https://mainnet.helius-rpc.com/?api-key=${heliusKey}`
+        : explicitMainRpc.includes('mainnet')
+          ? explicitMainRpc
+          : buildTransportFromEnv(env).config.readRpcUrl;
 
-    const stats = await fetchGlobalTickerStats(KATZ_MARKETS, {
-      hermesUrl,
-      pythApiKey,
-      solanaRpcUrl
-    });
-    const entries = Object.values(stats);
-    const count = entries.length;
-    const firstSource = entries[0]?.priceSource;
-    pricesCache = {
-      ts: now,
-      data: {
+      const stats = await fetchGlobalTickerStats(KATZ_MARKETS, {
+        hermesUrl,
+        pythApiKey,
+        solanaRpcUrl
+      });
+      const entries = Object.values(stats);
+      const count = entries.length;
+      const firstSource = entries[0]?.priceSource;
+      const fetchedAt = Date.now();
+      return {
         ok: true,
-        fetchedAt: now,
+        fetchedAt,
         source: firstSource || (count > 0 ? 'Pyth L1 + Live Book' : 'Seeded Fallback'),
         count,
         prices: stats
-      }
-    };
+      };
+    });
+    pricesCache = { ts: payload.fetchedAt, data: payload };
   }
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_FAST, ...CORS_HEADERS },
     body: pricesCache.data
   };
 }
@@ -226,28 +243,30 @@ export async function handleCandlesGet(reqUrl, origin) {
   if (hit && now - hit.ts <= 15_000) {
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
       body: hit.data
     };
   }
 
-  const { source, candles } = await fetchMarketCandlesWithSource(market, interval, limit);
-  const payload = {
-    marketId: market.id,
-    interval,
-    source,
-    candles
-  };
+  const payload = await singleFlight(`candles:${key}`, async () => {
+    const { source, candles } = await fetchMarketCandlesWithSource(market, interval, limit);
+    return {
+      marketId: market.id,
+      interval,
+      source,
+      candles
+    };
+  });
 
   if (candlesCache.size >= 100) {
     const oldestKey = candlesCache.keys().next().value;
     if (oldestKey) candlesCache.delete(oldestKey);
   }
-  candlesCache.set(key, { ts: now, data: payload });
+  candlesCache.set(key, { ts: Date.now(), data: payload });
 
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
     body: payload
   };
 }
@@ -264,23 +283,25 @@ export async function handleBookGet(reqUrl, origin) {
   if (hit && now - hit.ts <= 1_500 && market.marketKind !== 1) {
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_FAST, ...CORS_HEADERS },
       body: hit.data
     };
   }
 
-  const book = await fetchLiveOrderBook(market, depth, { midPrice });
-  const payload = { ok: true, marketId: market.id, ...book };
+  const payload = await singleFlight(`book:${key}`, async () => {
+    const book = await fetchLiveOrderBook(market, depth, { midPrice });
+    return { ok: true, marketId: market.id, ...book };
+  });
   if (market.marketKind !== 1) {
     if (bookCache.size >= 30) {
       const oldest = bookCache.keys().next().value;
       if (oldest) bookCache.delete(oldest);
     }
-    bookCache.set(key, { ts: now, data: payload });
+    bookCache.set(key, { ts: Date.now(), data: payload });
   }
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_FAST, ...CORS_HEADERS },
     body: payload
   };
 }
@@ -296,21 +317,23 @@ export async function handleTradesGet(reqUrl, origin) {
   if (hit && now - hit.ts <= 1_500) {
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_FAST, ...CORS_HEADERS },
       body: hit.data
     };
   }
 
-  const out = await fetchLiveRecentTrades(market, limit);
-  const payload = { ok: true, marketId: market.id, ...out };
+  const payload = await singleFlight(`trades:${key}`, async () => {
+    const out = await fetchLiveRecentTrades(market, limit);
+    return { ok: true, marketId: market.id, ...out };
+  });
   if (tradesCache.size >= 30) {
     const oldest = tradesCache.keys().next().value;
     if (oldest) tradesCache.delete(oldest);
   }
-  tradesCache.set(key, { ts: now, data: payload });
+  tradesCache.set(key, { ts: Date.now(), data: payload });
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_FAST, ...CORS_HEADERS },
     body: payload
   };
 }
@@ -560,7 +583,7 @@ export async function handleMainnetPoolInfoGet(reqUrl, origin) {
   if (hit && now - hit.ts <= 8_000) {
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_MED, ...CORS_HEADERS },
       body: hit.data
     };
   }
@@ -568,7 +591,7 @@ export async function handleMainnetPoolInfoGet(reqUrl, origin) {
     const info = await fetchJupiterPoolInfo(market);
     const payload = { ok: true, supported: Boolean(info), marketId: market.id, info };
     poolInfoCache.set(market.id, { ts: now, data: payload });
-    return { status: 200, headers: { 'content-type': 'application/json', ...CORS_HEADERS }, body: payload };
+    return { status: 200, headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_MED, ...CORS_HEADERS }, body: payload };
   } catch (err) {
     return {
       status: err?.status || 502,
@@ -584,7 +607,7 @@ export async function handleMainnetPositionsGet(reqUrl, origin) {
   if (!wallet) {
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
       body: { ok: true, walletAddress: null, positions: [] }
     };
   }
@@ -592,7 +615,7 @@ export async function handleMainnetPositionsGet(reqUrl, origin) {
     const positions = await fetchJupiterPositions(wallet);
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
       body: { ok: true, walletAddress: wallet, positions }
     };
   } catch (err) {
@@ -610,7 +633,7 @@ export async function handleMainnetTradesGet(reqUrl, origin) {
   if (!wallet) {
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
       body: { ok: true, walletAddress: null, trades: [] }
     };
   }
@@ -618,7 +641,7 @@ export async function handleMainnetTradesGet(reqUrl, origin) {
     const trades = await fetchJupiterTrades(wallet);
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
       body: { ok: true, walletAddress: wallet, trades }
     };
   } catch (err) {
@@ -641,7 +664,7 @@ export async function handleMainnetBalancesGet(reqUrl, origin, env = {}) {
   });
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
     body: { ok: true, cluster, ...balances }
   };
 }
@@ -723,7 +746,7 @@ export async function handleMainnetSwapQuoteGet(reqUrl, origin, env = {}) {
     });
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
       body: quote
     };
   } catch (err) {
@@ -816,24 +839,26 @@ export async function handleMainnetPacificaInfoGet(env = {}) {
     if (pacificaInfoCache.data && now - pacificaInfoCache.ts < 15_000) {
       return {
         status: 200,
-        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
         body: pacificaInfoCache.data
       };
     }
-    const apiUrl = env?.PACIFICA_API_URL;
-    const [infoRes, pricesRes] = await Promise.allSettled([
-      fetchPacificaInfo({ apiUrl, timeoutMs: 4500 }),
-      fetchPacificaPrices({ apiUrl, timeoutMs: 4500 })
-    ]);
-    const markets = infoRes.status === 'fulfilled' ? infoRes.value : [];
-    const prices = pricesRes.status === 'fulfilled' ? pricesRes.value : [];
-    const body = { ok: true, count: markets.length, markets, prices, fetchedAt: now };
-    if (markets.length > 0 || prices.length > 0) {
-      pacificaInfoCache = { ts: now, data: body };
+    const body = await singleFlight('pacifica-info', async () => {
+      const apiUrl = env?.PACIFICA_API_URL;
+      const [infoRes, pricesRes] = await Promise.allSettled([
+        fetchPacificaInfo({ apiUrl, timeoutMs: 4500 }),
+        fetchPacificaPrices({ apiUrl, timeoutMs: 4500 })
+      ]);
+      const markets = infoRes.status === 'fulfilled' ? infoRes.value : [];
+      const prices = pricesRes.status === 'fulfilled' ? pricesRes.value : [];
+      return { ok: true, count: markets.length, markets, prices, fetchedAt: Date.now() };
+    });
+    if (body.markets.length > 0 || body.prices.length > 0) {
+      pacificaInfoCache = { ts: body.fetchedAt, data: body };
     }
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
       body
     };
   } catch (err) {
@@ -862,7 +887,7 @@ export async function handleMainnetPacificaSnapshotGet(reqUrl, origin, env = {})
     });
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
       body: snapshot
     };
   } catch (err) {
@@ -1058,7 +1083,11 @@ export async function handlePublicConfigGet(reqUrl, origin, env = {}) {
     const userFeeProfile = wallet ? await resolveUserFeeProfile(env, wallet).catch(() => null) : null;
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: {
+        'content-type': 'application/json',
+        'Cache-Control': wallet ? CACHE_PRIVATE : CACHE_MED,
+        ...CORS_HEADERS
+      },
       body: {
         ok: true,
         ...cfg,
@@ -1079,15 +1108,20 @@ export async function handlePublicConfigGet(reqUrl, origin, env = {}) {
 export async function handleLeaderboardGet(reqUrl, origin, env = {}) {
   try {
     const url = new URL(reqUrl, origin);
+    const wallet = url.searchParams.get('wallet') || '';
     const res = await getLeaderboard(env, {
       window: url.searchParams.get('window') || '7d',
       sort: url.searchParams.get('sort') || 'points',
-      wallet: url.searchParams.get('wallet') || '',
+      wallet,
       limit: Number(url.searchParams.get('limit') || 50)
     });
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: {
+        'content-type': 'application/json',
+        'Cache-Control': wallet ? CACHE_PRIVATE : CACHE_MED,
+        ...CORS_HEADERS
+      },
       body: res
     };
   } catch (err) {
@@ -1125,7 +1159,7 @@ export async function handleReferralsMeGet(reqUrl, origin, env = {}) {
     const dash = await getReferralDashboard(env, wallet);
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
       body: dash
     };
   } catch (err) {
@@ -1280,7 +1314,7 @@ export async function handleAdminOverviewGet(reqUrl, origin, env = {}) {
     const overview = await getAdminOverview(env);
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
       body: overview
     };
   } catch (err) {
@@ -1391,7 +1425,7 @@ export async function handleSpotTokensGet(reqUrl, origin) {
       const results = await searchSpotTokens(q);
       return {
         status: 200,
-        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
         body: { ok: true, query: q, tokens: results }
       };
     }
@@ -1400,36 +1434,42 @@ export async function handleSpotTokensGet(reqUrl, origin) {
     if (spotCatalogCache.data && now - spotCatalogCache.ts <= 10_000) {
       return {
         status: 200,
-        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_MED, ...CORS_HEADERS },
         body: spotCatalogCache.data
       };
     }
 
-    let priceMap = {};
-    try {
-      priceMap = await fetchSpotTokenPrices(SPOT_TOKEN_CATALOG.map((t) => t.mint));
-    } catch {
-      priceMap = {};
-    }
+    const { payload, liveCount } = await singleFlight('spot-catalog', async () => {
+      let priceMap = {};
+      try {
+        priceMap = await fetchSpotTokenPrices(SPOT_TOKEN_CATALOG.map((t) => t.mint));
+      } catch {
+        priceMap = {};
+      }
 
-    const tokens = SPOT_TOKEN_CATALOG.map((t) => {
-      const p = priceMap[t.mint];
+      const tokens = SPOT_TOKEN_CATALOG.map((t) => {
+        const p = priceMap[t.mint];
+        return {
+          ...t,
+          usdPrice: p?.usdPrice ?? t.initialPrice,
+          priceChange24h: p?.priceChange24h ?? null,
+          liquidity: p?.liquidity ?? 0
+        };
+      });
+
       return {
-        ...t,
-        usdPrice: p?.usdPrice ?? t.initialPrice,
-        priceChange24h: p?.priceChange24h ?? null,
-        liquidity: p?.liquidity ?? 0
+        liveCount: Object.keys(priceMap).length,
+        payload: { ok: true, fetchedAt: Date.now(), tokens }
       };
     });
 
-    const payload = { ok: true, fetchedAt: now, tokens };
-    if (Object.keys(priceMap).length > 0) {
-      spotCatalogCache = { ts: now, data: payload };
+    if (liveCount > 0) {
+      spotCatalogCache = { ts: payload.fetchedAt, data: payload };
     }
 
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_MED, ...CORS_HEADERS },
       body: payload
     };
   } catch (err) {
@@ -1457,23 +1497,25 @@ export async function handleSpotCandlesGet(reqUrl, origin) {
     if (hit && now - hit.ts <= 30_000) {
       return {
         status: 200,
-        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
         body: hit.data
       };
     }
 
-    const res = await fetchSpotTokenCandles(mint, interval, limit);
-    const payload = { ok: true, mint, interval, ...res };
-    if (res.candles.length > 0) {
+    const payload = await singleFlight(`spot-candles:${key}`, async () => {
+      const res = await fetchSpotTokenCandles(mint, interval, limit);
+      return { ok: true, mint, interval, ...res };
+    });
+    if (payload.candles.length > 0) {
       if (spotCandlesCache.size >= 80) {
         const oldest = spotCandlesCache.keys().next().value;
         if (oldest) spotCandlesCache.delete(oldest);
       }
-      spotCandlesCache.set(key, { ts: now, data: payload });
+      spotCandlesCache.set(key, { ts: Date.now(), data: payload });
     }
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
       body: payload
     };
   } catch (err) {
@@ -1494,7 +1536,7 @@ export async function handleSpotBalancesGet(reqUrl, origin, env = {}) {
     const out = await fetchWalletSpotBalances(rpcUrl, wallet);
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
       body: { ok: true, cluster, ...out }
     };
   } catch (err) {
@@ -1682,7 +1724,7 @@ export async function handleAccountMeGet(reqUrl, origin, env = {}) {
     const profile = await getAccountProfile(env, wallet);
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
       body: profile
     };
   } catch (err) {

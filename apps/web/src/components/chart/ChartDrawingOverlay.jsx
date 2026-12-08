@@ -15,6 +15,7 @@ import {
   X
 } from 'lucide-react';
 import { formatPrice } from '../../lib/format';
+import { useKatz } from '../../context/KatzContext';
 
 const STORAGE_PREFIX = 'katz_chart_drawings_v1:';
 const FIB_LEVELS = [
@@ -58,6 +59,8 @@ export default function ChartDrawingOverlay({
   onCloseMobile,
   children
 }) {
+  const { theme } = useKatz();
+  const isLight = theme === 'light';
   const overlayRef = useRef(null);
   const [activeTool, setActiveTool] = useState('cursor');
   const [magnetMode, setMagnetMode] = useState(false);
@@ -295,9 +298,13 @@ export default function ChartDrawingOverlay({
     if (pt) setHoverPt(pt);
   };
 
+  const defaultStroke = isLight ? '#18181b' : '#e4e4e7';
+  const handleFill = isLight ? '#ffffff' : '#090b10';
+  const pillFill = isLight ? '#ffffff' : '#090b10';
+
   const visibleItems = hidden
     ? []
-    : [...drawings, ...(draftStart && hoverPt ? [{ id: '__preview', tool: activeTool, points: [draftStart, hoverPt], color: '#e4e4e7', isPreview: true }] : [])];
+    : [...drawings, ...(draftStart && hoverPt ? [{ id: '__preview', tool: activeTool, points: [draftStart, hoverPt], color: defaultStroke, isPreview: true }] : [])];
 
   return (
     <div className="flex-1 min-h-0 w-full flex relative overflow-hidden">
@@ -307,7 +314,9 @@ export default function ChartDrawingOverlay({
           mobileOpen
             ? 'flex absolute left-0 top-0 bottom-0 z-30 shadow-2xl'
             : 'hidden md:flex'
-        } w-[40px] shrink-0 flex-col items-center py-2 gap-1 bg-[#0a0c12]/95 border-r border-white/[0.06] select-none`}
+        } w-[40px] shrink-0 flex-col items-center py-2 gap-1 ${
+          isLight ? 'bg-[#f8f9fb] border-r border-zinc-200/90' : 'bg-[#0a0c12]/95 border-r border-white/[0.06]'
+        } select-none`}
       >
         {DRAWING_TOOLS.map(({ id, label, Icon }) => {
           const active = activeTool === id;
@@ -324,8 +333,12 @@ export default function ChartDrawingOverlay({
               }}
               className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
                 active
-                  ? 'bg-white/[0.14] text-white ring-1 ring-white/25'
-                  : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]'
+                  ? isLight
+                    ? 'bg-zinc-900 text-white shadow-sm'
+                    : 'bg-white/[0.14] text-white ring-1 ring-white/25'
+                  : isLight
+                    ? 'text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70'
+                    : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -333,7 +346,7 @@ export default function ChartDrawingOverlay({
           );
         })}
 
-        <div className="w-5 h-px bg-white/[0.08] my-1" />
+        <div className={`w-5 h-px my-1 ${isLight ? 'bg-zinc-200' : 'bg-white/[0.08]'}`} />
 
         <button
           type="button"
@@ -341,7 +354,13 @@ export default function ChartDrawingOverlay({
           aria-label="Toggle magnet OHLC snap"
           onClick={() => setMagnetMode((v) => !v)}
           className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
-            magnetMode ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30' : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]'
+            magnetMode
+              ? isLight
+                ? 'bg-sky-100 text-sky-700 ring-1 ring-sky-300'
+                : 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-400/30'
+              : isLight
+                ? 'text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70'
+                : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]'
           }`}
         >
           <Magnet className="w-3.5 h-3.5" />
@@ -353,7 +372,13 @@ export default function ChartDrawingOverlay({
           aria-label="Toggle drawing visibility"
           onClick={() => setHidden((v) => !v)}
           className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
-            hidden ? 'bg-amber-500/20 text-amber-300' : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]'
+            hidden
+              ? isLight
+                ? 'bg-amber-100 text-amber-700'
+                : 'bg-amber-500/20 text-amber-300'
+              : isLight
+                ? 'text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70'
+                : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]'
           }`}
         >
           {hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -365,7 +390,11 @@ export default function ChartDrawingOverlay({
           aria-label="Undo last drawing"
           onClick={undoLast}
           disabled={drawings.length === 0 && !draftStart}
-          className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05] disabled:opacity-30 cursor-pointer"
+          className={`w-7 h-7 rounded-md flex items-center justify-center disabled:opacity-30 cursor-pointer ${
+            isLight
+              ? 'text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70'
+              : 'text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.05]'
+          }`}
         >
           <Undo2 className="w-3.5 h-3.5" />
         </button>
@@ -380,7 +409,7 @@ export default function ChartDrawingOverlay({
             setHoverPt(null);
           }}
           disabled={drawings.length === 0}
-          className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 disabled:opacity-30 cursor-pointer"
+          className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-500 hover:text-rose-500 hover:bg-rose-500/10 disabled:opacity-30 cursor-pointer"
         >
           <Trash2 className="w-3.5 h-3.5" />
         </button>
@@ -390,7 +419,9 @@ export default function ChartDrawingOverlay({
             type="button"
             onClick={onCloseMobile}
             aria-label="Close drawing toolbar"
-            className="mt-auto w-7 h-7 rounded-md flex md:hidden items-center justify-center text-zinc-400 hover:text-white bg-white/[0.06] cursor-pointer"
+            className={`mt-auto w-7 h-7 rounded-md flex md:hidden items-center justify-center cursor-pointer ${
+              isLight ? 'text-zinc-600 hover:text-zinc-950 bg-zinc-200' : 'text-zinc-400 hover:text-white bg-white/[0.06]'
+            }`}
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -410,7 +441,11 @@ export default function ChartDrawingOverlay({
           } z-20 overflow-hidden`}
         >
         {activeTool !== 'cursor' && (
-          <div className="pointer-events-none absolute top-2 right-16 px-2.5 py-1 rounded-md bg-black/75 border border-white/10 text-[10px] text-zinc-200 font-medium">
+          <div
+            className={`pointer-events-none absolute top-2 right-16 px-2.5 py-1 rounded-md text-[10px] font-medium ${
+              isLight ? 'bg-white/95 border border-zinc-200 text-zinc-900 shadow-sm' : 'bg-black/75 border border-white/10 text-zinc-200'
+            }`}
+          >
             {activeTool === 'hline'
               ? 'Click chart to place horizontal level'
               : draftStart
@@ -435,12 +470,28 @@ export default function ChartDrawingOverlay({
                     y1={y1}
                     x2={Math.max(dims.w, 1200)}
                     y2={y1}
-                    stroke={item.color || '#38bdf8'}
+                    stroke={item.color || (isLight ? '#0284c7' : '#38bdf8')}
                     strokeWidth={1.25}
                     strokeDasharray="5 4"
                   />
-                  <rect x={8} y={y1 - 9} width={76} height={18} rx={4} fill="#0c1322" stroke="#38bdf8" strokeOpacity={0.5} />
-                  <text x={14} y={y1 + 3} fill="#bae6fd" fontSize="10" fontFamily="monospace" fontWeight="600">
+                  <rect
+                    x={8}
+                    y={y1 - 9}
+                    width={76}
+                    height={18}
+                    rx={4}
+                    fill={isLight ? '#ffffff' : '#0c1322'}
+                    stroke={isLight ? '#0284c7' : '#38bdf8'}
+                    strokeOpacity={0.6}
+                  />
+                  <text
+                    x={14}
+                    y={y1 + 3}
+                    fill={isLight ? '#0369a1' : '#bae6fd'}
+                    fontSize="10"
+                    fontFamily="monospace"
+                    fontWeight="600"
+                  >
                     ${formatPrice(p1.price)}
                   </text>
                 </g>
@@ -453,11 +504,13 @@ export default function ChartDrawingOverlay({
             if (x1 === null || x2 === null || y2 === null) return null;
 
             if (item.tool === 'trendline') {
+              const lineStroke =
+                item.color && item.color !== '#e4e4e7' && item.color !== '#18181b' ? item.color : defaultStroke;
               return (
                 <g key={item.id} opacity={item.isPreview ? 0.75 : 1}>
-                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={item.color || '#e4e4e7'} strokeWidth={1.75} />
-                  <circle cx={x1} cy={y1} r={3.5} fill="#090b10" stroke={item.color || '#e4e4e7'} strokeWidth={1.5} />
-                  <circle cx={x2} cy={y2} r={3.5} fill="#090b10" stroke={item.color || '#e4e4e7'} strokeWidth={1.5} />
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={lineStroke} strokeWidth={1.75} />
+                  <circle cx={x1} cy={y1} r={3.5} fill={handleFill} stroke={lineStroke} strokeWidth={1.5} />
+                  <circle cx={x2} cy={y2} r={3.5} fill={handleFill} stroke={lineStroke} strokeWidth={1.5} />
                 </g>
               );
             }
@@ -472,7 +525,7 @@ export default function ChartDrawingOverlay({
               return (
                 <g key={item.id} opacity={item.isPreview ? 0.75 : 1}>
                   <line x1={x1} y1={y1} x2={ex} y2={ey} stroke={item.color || '#f59e0b'} strokeWidth={1.6} />
-                  <circle cx={x1} cy={y1} r={3.5} fill="#090b10" stroke="#f59e0b" strokeWidth={1.5} />
+                  <circle cx={x1} cy={y1} r={3.5} fill={handleFill} stroke="#f59e0b" strokeWidth={1.5} />
                   <circle cx={x2} cy={y2} r={3} fill="#f59e0b" />
                 </g>
               );
@@ -484,7 +537,7 @@ export default function ChartDrawingOverlay({
               const diffPx = p1.price - p2.price;
               return (
                 <g key={item.id} opacity={item.isPreview ? 0.8 : 1}>
-                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#a78bfa" strokeDasharray="3 3" strokeWidth={1} />
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#8b5cf6" strokeDasharray="3 3" strokeWidth={1} />
                   {FIB_LEVELS.map(({ r, color }) => {
                     const lvlPx = p2.price + diffPx * r;
                     const ly = priceToY(lvlPx);
@@ -492,7 +545,7 @@ export default function ChartDrawingOverlay({
                     return (
                       <g key={r}>
                         <line x1={leftX} y1={ly} x2={rightX} y2={ly} stroke={color} strokeWidth={1} strokeOpacity={0.85} />
-                        <text x={leftX + 4} y={ly - 3} fill={color} fontSize="9.5" fontFamily="monospace" fontWeight="600">
+                        <text x={leftX + 4} y={ly - 3} fill={isLight ? '#3f3f46' : color} fontSize="9.5" fontFamily="monospace" fontWeight="600">
                           {r} (${formatPrice(lvlPx)})
                         </text>
                       </g>
@@ -517,8 +570,16 @@ export default function ChartDrawingOverlay({
               return (
                 <g key={item.id}>
                   <rect x={rx} y={ry} width={rw} height={rh} fill={bg} stroke={stroke} strokeWidth={1} />
-                  <rect x={rx + rw / 2 - 74} y={ry + rh / 2 - 10} width={148} height={20} rx={5} fill="#090b10" stroke={stroke} strokeOpacity={0.7} />
-                  <text x={rx + rw / 2} y={ry + rh / 2 + 3.5} textAnchor="middle" fill={up ? '#6ee7b7' : '#fda4af'} fontSize="10" fontFamily="monospace" fontWeight="700">
+                  <rect x={rx + rw / 2 - 74} y={ry + rh / 2 - 10} width={148} height={20} rx={5} fill={pillFill} stroke={stroke} strokeOpacity={0.7} />
+                  <text
+                    x={rx + rw / 2}
+                    y={ry + rh / 2 + 3.5}
+                    textAnchor="middle"
+                    fill={up ? (isLight ? '#047857' : '#6ee7b7') : (isLight ? '#be123c' : '#fda4af')}
+                    fontSize="10"
+                    fontFamily="monospace"
+                    fontWeight="700"
+                  >
                     {label}
                   </text>
                 </g>
@@ -558,9 +619,24 @@ export default function ChartDrawingOverlay({
                     stroke="#f43f5e"
                     strokeOpacity={0.6}
                   />
-                  <line x1={leftX} y1={yEntry} x2={leftX + boxW} y2={yEntry} stroke="#e4e4e7" strokeWidth={1.2} />
-                  <rect x={leftX + 4} y={yEntry - 10} width={118} height={20} rx={4} fill="#090b10" stroke="rgba(255,255,255,0.2)" />
-                  <text x={leftX + 10} y={yEntry + 3.5} fill="#f4f4f5" fontSize="10" fontFamily="monospace" fontWeight="700">
+                  <line x1={leftX} y1={yEntry} x2={leftX + boxW} y2={yEntry} stroke={defaultStroke} strokeWidth={1.2} />
+                  <rect
+                    x={leftX + 4}
+                    y={yEntry - 10}
+                    width={118}
+                    height={20}
+                    rx={4}
+                    fill={pillFill}
+                    stroke={isLight ? 'rgba(9,9,11,0.18)' : 'rgba(255,255,255,0.2)'}
+                  />
+                  <text
+                    x={leftX + 10}
+                    y={yEntry + 3.5}
+                    fill={isLight ? '#09090b' : '#f4f4f5'}
+                    fontSize="10"
+                    fontFamily="monospace"
+                    fontWeight="700"
+                  >
                     R:R {rr.toFixed(2)} (+{tpPct.toFixed(1)}%)
                   </text>
                 </g>

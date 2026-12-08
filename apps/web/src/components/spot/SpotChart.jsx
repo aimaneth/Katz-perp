@@ -205,14 +205,14 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
             ls.setData(data);
             indicatorSeriesRef.current.push(ls);
           };
-          if (indicators.ema9) addLine(calcEMA(rows, 9), '#f4f4f5', 1);
-          if (indicators.ema21) addLine(calcEMA(rows, 21), '#a1a1aa', 1);
+          if (indicators.ema9) addLine(calcEMA(rows, 9), isLight ? '#18181b' : '#f4f4f5', 1);
+          if (indicators.ema21) addLine(calcEMA(rows, 21), isLight ? '#52525b' : '#a1a1aa', 1);
           if (indicators.ema50) addLine(calcEMA(rows, 50), '#71717a', 1);
-          if (indicators.vwap) addLine(calcVWAP(rows), '#d4d4d8', 1);
+          if (indicators.vwap) addLine(calcVWAP(rows), isLight ? '#0369a1' : '#d4d4d8', 1);
           if (indicators.bb) {
             const bb = calcBollingerBands(rows, 20, 2);
-            addLine(bb.upper, 'rgba(244,244,245,0.4)', 1);
-            addLine(bb.lower, 'rgba(244,244,245,0.4)', 1);
+            addLine(bb.upper, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
+            addLine(bb.lower, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
           }
 
           if (rows.length > 120) {

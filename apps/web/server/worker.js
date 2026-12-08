@@ -57,6 +57,22 @@ import {
   handleVenuesGet
 } from './apiHandlers.js';
 
+const EDGE_CACHEABLE_PATHS = new Set([
+  '/api/prices',
+  '/api/venues',
+  '/api/candles',
+  '/api/book',
+  '/api/trades',
+  '/api/spot/tokens',
+  '/api/spot/candles',
+  '/api/mainnet/pacifica/info',
+  '/api/mainnet/pool-info',
+  '/api/config/public',
+  '/api/leaderboard'
+]);
+
+const PRIVATE_CACHE_QUERY_PARAMS = ['wallet', 'account', 'owner', 'user', 'taker'];
+
 function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
@@ -337,11 +353,54 @@ async function handleApiRequest(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
       try {
-        return await handleApiRequest(request, env);
+        const edgeCacheable =
+          request.method === 'GET' &&
+          EDGE_CACHEABLE_PATHS.has(url.pathname) &&
+          !request.headers.get('authorization') &&
+          !PRIVATE_CACHE_QUERY_PARAMS.some((k) => url.searchParams.has(k));
+
+        const edgeCache =
+          edgeCacheable && typeof caches !== 'undefined' && caches?.default ? caches.default : null;
+        const cacheKey = edgeCache ? new Request(url.toString(), { method: 'GET' }) : null;
+
+        if (edgeCache && cacheKey) {
+          const hit = await edgeCache.match(cacheKey).catch(() => null);
+          if (hit) {
+            const hitHeaders = new Headers(hit.headers);
+            hitHeaders.set('X-Katz-Cache', 'HIT');
+            return new Response(hit.body, {
+              status: hit.status,
+              statusText: hit.statusText,
+              headers: hitHeaders
+            });
+          }
+        }
+
+        const response = await handleApiRequest(request, env);
+        if (
+          edgeCache &&
+          cacheKey &&
+          response.status === 200 &&
+          (response.headers.get('cache-control') || '').includes('public')
+        ) {
+          const missHeaders = new Headers(response.headers);
+          missHeaders.set('X-Katz-Cache', 'MISS');
+          const outRes = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: missHeaders
+          });
+          const putPromise = edgeCache.put(cacheKey, outRes.clone()).catch(() => {});
+          if (typeof ctx?.waitUntil === 'function') {
+            ctx.waitUntil(putPromise);
+          }
+          return outRes;
+        }
+        return response;
       } catch (err) {
         return jsonResponse({ ok: false, error: err?.message || 'Internal error' }, 500);
       }

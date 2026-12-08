@@ -158,9 +158,9 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
       const mainSeries =
         chartType === 'area'
           ? chart.addSeries(AreaSeries, {
-              lineColor: '#e4e4e7',
-              topColor: 'rgba(244,244,245,0.16)',
-              bottomColor: 'rgba(244,244,245,0.01)',
+              lineColor: isLight ? '#18181b' : '#e4e4e7',
+              topColor: isLight ? 'rgba(24,24,27,0.14)' : 'rgba(244,244,245,0.16)',
+              bottomColor: isLight ? 'rgba(24,24,27,0.01)' : 'rgba(244,244,245,0.01)',
               lineWidth: 2,
               priceFormat
             })
@@ -196,20 +196,20 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
       );
       volSeriesRef.current = volSeries;
 
-      // Render enabled indicators cleanly in monochrome / muted tones
+      // Render enabled indicators cleanly in high-contrast tones for active theme
       const addLine = (data, color, lineWidth = 1) => {
         const ls = chart.addSeries(LineSeries, { color, lineWidth, priceLineVisible: false, lastValueVisible: false });
         ls.setData(data);
         indicatorSeriesRef.current.push(ls);
       };
-      if (indicators.ema9) addLine(calcEMA(candles, 9), '#f4f4f5', 1);
-      if (indicators.ema21) addLine(calcEMA(candles, 21), '#a1a1aa', 1);
-      if (indicators.ema50) addLine(calcEMA(candles, 50), '#71717a', 1);
-      if (indicators.vwap) addLine(calcVWAP(candles), '#d4d4d8', 1);
+      if (indicators.ema9) addLine(calcEMA(candles, 9), isLight ? '#18181b' : '#f4f4f5', 1);
+      if (indicators.ema21) addLine(calcEMA(candles, 21), isLight ? '#52525b' : '#a1a1aa', 1);
+      if (indicators.ema50) addLine(calcEMA(candles, 50), isLight ? '#71717a' : '#71717a', 1);
+      if (indicators.vwap) addLine(calcVWAP(candles), isLight ? '#0369a1' : '#d4d4d8', 1);
       if (indicators.bb) {
         const bb = calcBollingerBands(candles, 20, 2);
-        addLine(bb.upper, 'rgba(244,244,245,0.4)', 1);
-        addLine(bb.lower, 'rgba(244,244,245,0.4)', 1);
+        addLine(bb.upper, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
+        addLine(bb.lower, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
       }
 
       const total = candles.length;
@@ -223,7 +223,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
     return () => {
       cancelled = true;
     };
-  }, [activeMarket?.id, interval, chartType, indicators]);
+  }, [activeMarket?.id, interval, chartType, indicators, isLight]);
 
   // Update last candle live only once a verified live price tick arrives
   useEffect(() => {

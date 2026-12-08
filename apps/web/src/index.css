@@ -201,27 +201,187 @@ textarea.katz-input:focus {
 .safe-pb-nav { padding-bottom: max(calc(env(safe-area-inset-bottom, 0px) + 18px), 22px); }
 .safe-pb-sheet { padding-bottom: max(calc(env(safe-area-inset-bottom, 0px) + 16px), 20px); }
 
-/* Light mode toggle parity */
+/* ============================================================================
+   LIGHT MODE — FULL INSTITUTIONAL THEME PARITY
+   ============================================================================ */
 html.light { color-scheme: light; }
 html.light, html.light body, html.light #root {
-  background-color: #f4f4f5 !important;
+  background-color: #f1f2f6 !important;
   color: #09090b !important;
 }
+
+/* Backgrounds & Chrome */
 html.light .bg-\[\#07080b\],
-html.light .bg-\[\#07090d\] { background-color: #f4f4f5 !important; }
+html.light .bg-\[\#07090d\] { background-color: #f1f2f6 !important; }
+html.light .bg-\[\#0b0d12\],
+html.light .bg-\[\#0b0d12\]\/95 { background-color: rgba(255, 255, 255, 0.96) !important; }
+html.light .bg-\[\#0a0c11\],
+html.light .bg-\[\#090b10\],
+html.light .bg-\[\#0a0c12\]\/95 { background-color: #f8f9fb !important; }
+
+html.light header {
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  box-shadow: 0 1px 0 rgba(9, 9, 11, 0.08), 0 4px 16px -4px rgba(9, 9, 11, 0.06) !important;
+}
+html.light footer {
+  background-color: #ffffff !important;
+  box-shadow: 0 -1px 0 rgba(9, 9, 11, 0.08) !important;
+}
+html.light nav.grid-cols-5 {
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  box-shadow: 0 -1px 0 rgba(9, 9, 11, 0.08), 0 -4px 16px rgba(9, 9, 11, 0.05) !important;
+}
+html.light option {
+  background-color: #ffffff !important;
+  color: #09090b !important;
+}
+
+/* Cards, Panels, Surfaces, Inputs */
 html.light .katz-card,
 html.light .katz-panel,
 html.light .katz-card-interactive {
   background: #ffffff !important;
-  box-shadow: 0 2px 12px rgba(9, 9, 11, 0.06), 0 0 0 1px rgba(9, 9, 11, 0.07) !important;
+  border-top-color: rgba(9, 9, 11, 0.08) !important;
+  box-shadow: 0 2px 12px rgba(9, 9, 11, 0.05), 0 0 0 1px rgba(9, 9, 11, 0.08) !important;
+}
+html.light .katz-card-interactive:hover {
+  background: #f8f9fb !important;
+  box-shadow: 0 6px 20px rgba(9, 9, 11, 0.08), 0 0 0 1px rgba(9, 9, 11, 0.12) !important;
 }
 html.light .katz-surface,
 html.light .katz-input {
-  background: #fafafa !important;
+  background: #f4f5f8 !important;
+  border-top-color: rgba(9, 9, 11, 0.08) !important;
   box-shadow: 0 0 0 1px rgba(9, 9, 11, 0.08) !important;
 }
+html.light .katz-input:focus-within,
+html.light input.katz-input:focus,
+html.light textarea.katz-input:focus {
+  box-shadow: 0 0 0 1.5px rgba(9, 9, 11, 0.35) !important;
+}
+
+/* Tab Bars, Segmented Switchers, Header Strips & Active Pills */
+html.light .bg-\[\#0e1017\],
+html.light .bg-\[\#0b0d13\] {
+  background-color: #e9ecf1 !important;
+  box-shadow: inset 0 0 0 1px rgba(9, 9, 11, 0.06);
+}
+html.light .bg-white\/\[0\.015\],
+html.light .bg-white\/\[0\.02\],
+html.light .bg-white\/\[0\.025\] {
+  background-color: rgba(9, 9, 11, 0.03) !important;
+  border-bottom: 1px solid rgba(9, 9, 11, 0.06);
+}
+html.light .bg-white\/\[0\.04\],
+html.light .bg-white\/\[0\.05\],
+html.light .bg-white\/\[0\.06\],
+html.light .bg-white\/\[0\.07\] {
+  background-color: rgba(9, 9, 11, 0.06) !important;
+}
+html.light .bg-white\/\[0\.08\],
+html.light .bg-white\/\[0\.09\],
+html.light .bg-white\/\[0\.1\],
+html.light .bg-white\/\[0\.11\],
+html.light .bg-white\/\[0\.12\],
+html.light .bg-white\/\[0\.14\] {
+  background-color: rgba(9, 9, 11, 0.1) !important;
+  box-shadow: inset 0 0 0 1px rgba(9, 9, 11, 0.08);
+}
+html.light .bg-\[\#0e1017\] .bg-white\/\[0\.09\],
+html.light .bg-\[\#0e1017\] .bg-white\/\[0\.1\],
+html.light .bg-\[\#0e1017\] .bg-white\/\[0\.11\],
+html.light .bg-\[\#0e1017\] .bg-white\/\[0\.12\],
+html.light .bg-\[\#0b0d13\] .bg-white\/\[0\.1\],
+html.light .bg-\[\#0b0d13\] .bg-white\/\[0\.11\],
+html.light .bg-\[\#0b0d13\] .bg-white\/\[0\.12\] {
+  background-color: #ffffff !important;
+  color: #09090b !important;
+  box-shadow: 0 1px 3px rgba(9, 9, 11, 0.12), 0 0 0 1px rgba(9, 9, 11, 0.06) !important;
+}
+html.light header nav .bg-white\/\[0\.06\] {
+  background-color: rgba(9, 9, 11, 0.08) !important;
+  color: #09090b !important;
+}
+
+/* Hovers, Borders, Dividers & Backdrops */
+html.light .hover\:bg-white\/\[0\.02\]:hover,
+html.light .hover\:bg-white\/\[0\.03\]:hover,
+html.light .hover\:bg-white\/\[0\.04\]:hover,
+html.light .hover\:bg-white\/\[0\.05\]:hover,
+html.light .hover\:bg-white\/\[0\.06\]:hover,
+html.light .hover\:bg-white\/\[0\.08\]:hover,
+html.light .hover\:bg-white\/\[0\.09\]:hover,
+html.light .hover\:bg-white\/\[0\.1\]:hover,
+html.light .hover\:bg-white\/\[0\.12\]:hover,
+html.light .hover\:bg-white\/\[0\.14\]:hover,
+html.light .hover\:bg-white\/\[0\.15\]:hover {
+  background-color: rgba(9, 9, 11, 0.07) !important;
+}
+html.light .hover\:text-white:hover,
+html.light .hover\:text-zinc-200:hover,
+html.light .hover\:text-zinc-300:hover {
+  color: #09090b !important;
+}
+html.light .border-white\/\[0\.04\],
+html.light .border-white\/\[0\.05\],
+html.light .border-white\/\[0\.06\],
+html.light .border-white\/\[0\.08\],
+html.light .border-white\/\[0\.1\],
+html.light .border-white\/10 {
+  border-color: rgba(9, 9, 11, 0.1) !important;
+}
+html.light .divide-white\/\[0\.04\] > :not(:last-child) {
+  border-color: rgba(9, 9, 11, 0.08) !important;
+}
+html.light .ring-white\/25 {
+  --tw-ring-color: rgba(9, 9, 11, 0.25) !important;
+}
+html.light .bg-black\/75,
+html.light .bg-black\/70 {
+  background-color: rgba(9, 9, 11, 0.42) !important;
+}
+
+/* Text Hierarchy */
 html.light .text-white,
 html.light .text-zinc-100,
 html.light .text-zinc-200 { color: #09090b !important; }
+html.light .text-zinc-300 { color: #27272a !important; }
 html.light .text-zinc-400,
 html.light .text-zinc-500 { color: #52525b !important; }
+html.light .text-zinc-600,
+html.light .text-zinc-700,
+html.light .text-zinc-800 { color: #a1a1aa !important; }
+
+/* Primary Dark/Light CTA & Directional Buttons (keep white text intact!) */
+html.light .bg-zinc-100 {
+  background-color: #18181b !important;
+  color: #ffffff !important;
+}
+html.light .bg-zinc-100 .text-zinc-700 { color: #d4d4d8 !important; }
+html.light .bg-zinc-100.hover\:bg-white:hover {
+  background-color: #09090b !important;
+  color: #ffffff !important;
+}
+html.light .bg-zinc-900,
+html.light .bg-zinc-900.text-white {
+  color: #ffffff !important;
+}
+html.light .bg-rose-500,
+html.light .bg-rose-500.text-white,
+html.light .bg-rose-500 .text-white {
+  color: #ffffff !important;
+}
+html.light .bg-emerald-500 {
+  color: #052e16 !important;
+}
+
+/* Crisp Semantic Text Contrast in Light Mode */
+html.light .text-emerald-300,
+html.light .text-emerald-400 { color: #047857 !important; }
+html.light .text-rose-300,
+html.light .text-rose-400 { color: #be123c !important; }
+html.light .text-sky-300,
+html.light .text-sky-400 { color: #0369a1 !important; }
+html.light .text-amber-200,
+html.light .text-amber-300,
+html.light .text-amber-400 { color: #b45309 !important; }

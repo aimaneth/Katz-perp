@@ -2,7 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { isDriftSupportedMarket } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
-import { fetchSpotCatalogData } from '../../lib/platformApi';
+import { fetchSpotCatalogData, getCachedSpotCatalog } from '../../lib/platformApi';
 import { formatPrice, formatPercent, formatCompactUsd, formatPairText } from '../../lib/format';
 import { CoinIcon } from '../ui/KatzMark';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
@@ -43,7 +43,7 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
   const [marketTab, setMarketTab] = useState('perps'); // 'perps' | 'spot'
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('ALL');
-  const [spotCatalog, setSpotCatalog] = useState([]);
+  const [spotCatalog, setSpotCatalog] = useState(() => getCachedSpotCatalog());
   const [spotSearchResults, setSpotSearchResults] = useState(null);
 
   useEffect(() => {
