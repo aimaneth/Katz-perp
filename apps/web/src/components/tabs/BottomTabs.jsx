@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useKatz } from '../../context/KatzContext';
 import { formatPrice, formatSignedUsd, formatUsd, truncatePubkey } from '../../lib/format';
-import { ExternalLink, Share2, X } from 'lucide-react';
+import { copyPnlCardImage, downloadPnlCardPng, renderPnlShareCard } from '../../lib/pnlCard';
+import { Copy, Download, ExternalLink, Image as ImageIcon, Share2, X } from 'lucide-react';
 
 export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
   const {
@@ -19,6 +20,8 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
     cancelAllOrders,
     updatePositionTpsl,
     copyPositionBlink,
+    wallet,
+    pushToast,
     setActiveMarketId,
     openDepositModal,
     mainnetBalances,
@@ -31,6 +34,25 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
   const [tpslTarget, setTpslTarget] = useState(null);
   const [tpInput, setTpInput] = useState('');
   const [slInput, setSlInput] = useState('');
+  const [pnlTarget, setPnlTarget] = useState(null);
+  const [pnlDataUrl, setPnlDataUrl] = useState('');
+
+  const openPnlModal = (pos) => {
+    const imgUrl = renderPnlShareCard({
+      pair: pos.pair || pos.marketId,
+      isLong: pos.isLong,
+      leverage: pos.leverage,
+      roePct: pos.roePct,
+      unrealizedPnl: pos.unrealizedPnl,
+      entryPrice: pos.entryPrice,
+      markPrice: pos.markPrice,
+      sizeUsd: pos.notionalUsd,
+      referralCode: wallet?.address || '',
+      originHost: typeof window !== 'undefined' ? window.location.host : 'katz-perp'
+    });
+    setPnlTarget(pos);
+    setPnlDataUrl(imgUrl);
+  };
 
   const solPx = Number(prices['SOL-PERP']?.price || 0);
   const jitoPx = solPx * 1.08;
@@ -134,6 +156,15 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                       {formatSignedUsd(pos.unrealizedPnl)} ({pos.roePct >= 0 ? '+' : ''}{pos.roePct.toFixed(1)}%)
                     </td>
                     <td className="py-2 px-2 text-right space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openPnlModal(pos)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 cursor-pointer"
+                        title="Generate Monochrome PnL Share Card"
+                      >
+                        <ImageIcon className="w-3 h-3" />
+                        <span>PnL</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => copyPositionBlink(pos)}
@@ -498,6 +529,61 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
             >
               Confirm TP / SL
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* PnL Share Card Modal */}
+      {pnlTarget && pnlDataUrl && (
+        <div className="fixed inset-0 z-[105] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setPnlTarget(null)}>
+          <div className="w-full max-w-xl katz-panel rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-white text-sm">Share PnL Card · {pnlTarget.pair || pnlTarget.marketId}</span>
+              <button type="button" onClick={() => setPnlTarget(null)} className="text-zinc-400 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={pnlDataUrl}
+              alt={`${pnlTarget.pair || pnlTarget.marketId} PnL Share Card`}
+              className="w-full rounded-xl border border-white/[0.08]"
+            />
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  downloadPnlCardPng(pnlDataUrl, `katz-${(pnlTarget.pair || 'perp').toLowerCase()}-pnl.png`);
+                  pushToast('PnL Card Downloaded', `${pnlTarget.pair || pnlTarget.marketId} PNG saved`, 'success');
+                }}
+                className="flex-1 py-2.5 px-3 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download PNG</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await copyPnlCardImage(pnlDataUrl);
+                  pushToast(
+                    ok ? 'Image Copied to Clipboard' : 'Clipboard Copy Unavailable',
+                    ok ? 'Paste straight into X, Telegram, or Discord' : 'Use Download PNG instead',
+                    ok ? 'success' : 'info'
+                  );
+                }}
+                className="py-2.5 px-3 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy Image</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => copyPositionBlink(pnlTarget)}
+                className="py-2.5 px-3 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Copy Blink</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

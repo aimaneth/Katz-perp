@@ -481,6 +481,7 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
   const origFetch = globalThis.fetch;
   let senderAttempted = false;
   let writeFallbackCalled = false;
+  let capturedSwiftBody = null;
 
   globalThis.fetch = async (url, init) => {
     const u = String(url);
@@ -504,6 +505,7 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
       return Response.json({ records: [{ recordId: 'fp1', marketIndex: 0, fundingPayment: '0.05', marketFundingRate: '-0.0001', ts: 1796000000 }] });
     }
     if (u.includes('swift.drift.trade/orders')) {
+      capturedSwiftBody = JSON.parse(init.body);
       return Response.json({ uuid: 'swift-e2e-1' });
     }
     return new Response('unexpected ' + u, { status: 500 });
@@ -550,7 +552,9 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
           market_index: 0,
           message: 'abcd',
           signature: 'AAAA',
-          taker_authority: 'So11111111111111111111111111111111111111112'
+          taker_authority: 'So11111111111111111111111111111111111111112',
+          signing_authority: '11111111111111111111111111111111',
+          referrer: '11111111111111111111111111111111'
         })
       }),
       env
@@ -559,6 +563,8 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
     const swiftJson = await okSwift.json();
     assert.equal(swiftJson.ok, true);
     assert.equal(swiftJson.orderId, 'swift-e2e-1');
+    assert.equal(capturedSwiftBody?.signing_authority, '11111111111111111111111111111111');
+    assert.equal(capturedSwiftBody?.referrer, '11111111111111111111111111111111');
 
     const sendRes = await workerMod.default.fetch(
       new Request('https://katz-perp.example/api/rpc?cluster=mainnet-beta&lane=write', {

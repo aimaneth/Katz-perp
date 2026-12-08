@@ -238,6 +238,28 @@ export function KatzProvider({ children }) {
   const [mainnetPositions, setMainnetPositions] = useState([]);
   const [mainnetTradeHistory, setMainnetTradeHistory] = useState([]);
   const [mainnetFundingHistory, setMainnetFundingHistory] = useState([]);
+  const [mainnetDelegate, setMainnetDelegate] = useState({
+    active: false,
+    delegatePubkey: '',
+    onChainDelegate: '',
+    matchesLocal: false,
+    solBalance: 0,
+    loading: false
+  });
+  const [referrerWallet, setReferrerWallet] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const urlRef = new URLSearchParams(window.location.search).get('ref')?.trim() || '';
+      if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(urlRef)) {
+        localStorage.setItem('katz_referrer_v1', urlRef);
+        return urlRef;
+      }
+      const saved = localStorage.getItem('katz_referrer_v1') || '';
+      return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(saved) ? saved : '';
+    } catch {
+      return '';
+    }
+  });
   const [jupiterPoolInfo, setJupiterPoolInfo] = useState(null);
   const [driftAccount, setDriftAccount] = useState({
     userExists: false,
@@ -662,6 +684,14 @@ export function KatzProvider({ children }) {
         setMainnetPositions([]);
         setMainnetTradeHistory([]);
         setMainnetFundingHistory([]);
+        setMainnetDelegate({
+          active: false,
+          delegatePubkey: '',
+          onChainDelegate: '',
+          matchesLocal: false,
+          solBalance: 0,
+          loading: false
+        });
         mainnetHistoryFetchedRef.current = 0;
         setDriftAccount({
           userExists: false,
@@ -779,6 +809,12 @@ export function KatzProvider({ children }) {
           loading: false,
           fetchedAt: Date.now()
         });
+        if (driftSnap.delegateStatus) {
+          setMainnetDelegate({
+            ...driftSnap.delegateStatus,
+            loading: false
+          });
+        }
       }
     } catch {
       // keep existing live Mainnet telemetry
@@ -1271,6 +1307,7 @@ export function KatzProvider({ children }) {
         entry: String(Number(pos.entryPrice || 0).toFixed(4))
       });
       if (wallet.address) qs.set('ref', wallet.address);
+      else if (referrerWallet) qs.set('ref', referrerWallet);
       const actionUrl = `${origin}/api/actions/trade?${qs.toString()}`;
       const blinkUrl = `https://dial.to/?action=solana-action:${encodeURIComponent(actionUrl)}`;
       try {
@@ -1280,7 +1317,7 @@ export function KatzProvider({ children }) {
         pushToast('Copy-Trade Blink Ready', actionUrl, 'info');
       }
     },
-    [wallet.address, pushToast]
+    [wallet.address, referrerWallet, pushToast]
   );
 
   // Register Trade-Only On-Chain SessionKey (Ed25519 or Secp256r1 Passkey)
@@ -1545,7 +1582,7 @@ export function KatzProvider({ children }) {
         return false;
       }
     },
-    [isMainnetDrift, wallet, getBrowserMainnetRpcUrl, activeMarket.marketId, clusterConfig.katzCoreProgramId, networkStats.slot, executeInstructionWithMode, pushToast, refreshMainnetState]
+    [isMainnetDrift, wallet, getBrowserMainnetRpcUrl, activeMarket.marketId, clusterConfig.katzCoreProgramId, networkStats.slot, networkStats.priorityMicroLamports, executeInstructionWithMode, pushToast, refreshMainnetState]
   );
 
   const withdrawCollateral = useCallback(
@@ -1640,8 +1677,128 @@ export function KatzProvider({ children }) {
         return false;
       }
     },
-    [isMainnetDrift, collateral, wallet, getBrowserMainnetRpcUrl, activeMarket.marketId, networkStats.slot, executeInstructionWithMode, pushToast, refreshMainnetState]
+    [isMainnetDrift, collateral, wallet, getBrowserMainnetRpcUrl, activeMarket.marketId, networkStats.slot, networkStats.priorityMicroLamports, executeInstructionWithMode, pushToast, refreshMainnetState]
   );
+
+  const enableMainnetDelegate = useCallback(
+    async (fundSol = 0.01) => {
+      if (!isMainnetDrift) return false;
+      if (!wallet.isConnected || wallet.type !== 'extension') {
+        setIsConnectModalOpen(true);
+        return false;
+      }
+      setMainnetDelegate((d) => ({ ...d, loading: true }));
+      try {
+        driftLoadedRef.current = true;
+        const drift = await import('../lib/driftEngine');
+        const sent = await drift.driftEnableDelegate({
+          rpcUrl: getBrowserMainnetRpcUrl(),
+          wallet,
+          transport: transportRef.current,
+          fundSol: Number(fundSol ?? 0.01),
+          priorityMicroLamports: networkStats.priorityMicroLamports
+        });
+        setExecutionLog((prev) => [
+          {
+            id: sent.signature,
+            instruction: 'Enable1ClickDelegate',
+            market: 'CROSS_MARGIN',
+            side: 'DELEGATE',
+            lane: 'Solana Mainnet',
+            mode: sent.mode || 'Confirmed Mainnet Tx',
+            cu: 0,
+            slot: networkStats.slot,
+            latencyMs: sent.latencyMs || 400,
+            bytes: 0,
+            signature: sent.signature,
+            explorerUrl: sent.explorerUrl,
+            time: Date.now()
+          },
+          ...prev.slice(0, 49)
+        ]);
+        pushToast('1-Click Mainnet Trading Active', 'Orders now execute with zero wallet popups', 'success');
+        await refreshMainnetState();
+        return true;
+      } catch (err) {
+        setMainnetDelegate((d) => ({ ...d, loading: false }));
+        pushToast('1-Click Setup Failed', err?.message || 'Transaction rejected', 'error');
+        return false;
+      }
+    },
+    [isMainnetDrift, wallet, getBrowserMainnetRpcUrl, networkStats.slot, networkStats.priorityMicroLamports, pushToast, refreshMainnetState]
+  );
+
+  const revokeMainnetDelegate = useCallback(async () => {
+    if (!isMainnetDrift) return false;
+    if (!wallet.isConnected || wallet.type !== 'extension') {
+      setIsConnectModalOpen(true);
+      return false;
+    }
+    setMainnetDelegate((d) => ({ ...d, loading: true }));
+    try {
+      driftLoadedRef.current = true;
+      const drift = await import('../lib/driftEngine');
+      const sent = await drift.driftRevokeDelegate({
+        rpcUrl: getBrowserMainnetRpcUrl(),
+        wallet,
+        transport: transportRef.current,
+        priorityMicroLamports: networkStats.priorityMicroLamports
+      });
+      setExecutionLog((prev) => [
+        {
+          id: sent.signature,
+          instruction: 'Revoke1ClickDelegate',
+          market: 'CROSS_MARGIN',
+          side: 'REVOKE',
+          lane: 'Solana Mainnet',
+          mode: sent.mode || 'Confirmed Mainnet Tx',
+          cu: 0,
+          slot: networkStats.slot,
+          latencyMs: sent.latencyMs || 400,
+          bytes: 0,
+          signature: sent.signature,
+          explorerUrl: sent.explorerUrl,
+          time: Date.now()
+        },
+        ...prev.slice(0, 49)
+      ]);
+      const reclaimedNote = sent.reclaimedSol > 0
+        ? `Reclaimed ${sent.reclaimedSol.toFixed(4)} SOL back to your wallet`
+        : 'Trading delegate authority revoked on-chain';
+      pushToast('1-Click Authority Revoked', reclaimedNote, 'success');
+      await refreshMainnetState();
+      return true;
+    } catch (err) {
+      setMainnetDelegate((d) => ({ ...d, loading: false }));
+      pushToast('Revoke Failed', err?.message || 'Transaction rejected', 'error');
+      return false;
+    }
+  }, [isMainnetDrift, wallet, getBrowserMainnetRpcUrl, networkStats.slot, networkStats.priorityMicroLamports, pushToast, refreshMainnetState]);
+
+  const effectiveReferrer = useMemo(
+    () => (referrerWallet && referrerWallet !== wallet.address ? referrerWallet : ''),
+    [referrerWallet, wallet.address]
+  );
+
+  const referralLink = useMemo(() => {
+    if (!wallet.isConnected || !wallet.address || typeof window === 'undefined') return '';
+    return `${window.location.origin}/?ref=${wallet.address}`;
+  }, [wallet.isConnected, wallet.address]);
+
+  const copyReferralLink = useCallback(async () => {
+    if (!referralLink) {
+      setIsConnectModalOpen(true);
+      return false;
+    }
+    try {
+      await navigator.clipboard.writeText(referralLink);
+      pushToast('Referral Link Copied', 'Share to invite traders to Katz Perps', 'success');
+      return true;
+    } catch {
+      pushToast('Referral Link Ready', referralLink, 'info');
+      return false;
+    }
+  }, [referralLink, pushToast]);
 
   const approveMainnetBuilder = useCallback(async () => {
     if (!isMainnetDrift) return false;
@@ -1685,7 +1842,7 @@ export function KatzProvider({ children }) {
       pushToast('Activation Failed', err?.message || 'Transaction rejected', 'error');
       return false;
     }
-  }, [isMainnetDrift, wallet, getBrowserMainnetRpcUrl, networkStats.slot, pushToast, refreshMainnetState]);
+  }, [isMainnetDrift, wallet, getBrowserMainnetRpcUrl, networkStats.slot, networkStats.priorityMicroLamports, pushToast, refreshMainnetState]);
 
   const fetchSwapQuote = useCallback(
     async ({ fromAsset, toAsset, amount, slippageBps = 50 }) => {
@@ -1896,7 +2053,9 @@ export function KatzProvider({ children }) {
             takeProfit: tpPrice ? Number(tpPrice) : null,
             stopLoss: slPrice ? Number(slPrice) : null,
             markPrice: mark,
-            priorityMicroLamports: networkStats.priorityMicroLamports
+            priorityMicroLamports: networkStats.priorityMicroLamports,
+            useDelegate: mainnetDelegate.active,
+            referrer: effectiveReferrer
           });
           setExecutionLog((prev) => [
             {
@@ -2322,6 +2481,9 @@ export function KatzProvider({ children }) {
       shouldTryApi,
       markApiDown,
       solPx,
+      networkStats.priorityMicroLamports,
+      mainnetDelegate.active,
+      effectiveReferrer,
       pushToast
     ]
   );
@@ -2343,7 +2505,8 @@ export function KatzProvider({ children }) {
             wallet,
             transport: transportRef.current,
             orderId: order.orderId ?? order.id,
-            priorityMicroLamports: networkStats.priorityMicroLamports
+            priorityMicroLamports: networkStats.priorityMicroLamports,
+            useDelegate: mainnetDelegate.active
           });
           setExecutionLog((prev) => [
             {
@@ -2415,7 +2578,7 @@ export function KatzProvider({ children }) {
         pushToast('Cancel Failed', err?.message || 'Transaction rejected', 'error');
       }
     },
-    [isMainnetDrift, getBrowserMainnetRpcUrl, refreshMainnetState, markets, activeMarket, wallet, sessionKey, executionLane, isDelegatedEr, networkStats.slot, executeInstructionWithMode, pushToast]
+    [isMainnetDrift, getBrowserMainnetRpcUrl, refreshMainnetState, markets, activeMarket, wallet, sessionKey, executionLane, isDelegatedEr, networkStats.slot, networkStats.priorityMicroLamports, mainnetDelegate.active, executeInstructionWithMode, pushToast]
   );
 
   const cancelAllOrders = useCallback(async () => {
@@ -2432,7 +2595,8 @@ export function KatzProvider({ children }) {
           wallet,
           transport: transportRef.current,
           marketIndex: null,
-          priorityMicroLamports: networkStats.priorityMicroLamports
+          priorityMicroLamports: networkStats.priorityMicroLamports,
+          useDelegate: mainnetDelegate.active
         });
         setExecutionLog((prev) => [
           {
@@ -2502,7 +2666,7 @@ export function KatzProvider({ children }) {
     } catch (err) {
       pushToast('Cancel All Failed', err?.message || 'Transaction rejected', 'error');
     }
-  }, [isMainnetDrift, getBrowserMainnetRpcUrl, refreshMainnetState, wallet, openOrders.length, sessionKey, activeMarket, executionLane, isDelegatedEr, networkStats.slot, executeInstructionWithMode, pushToast]);
+  }, [isMainnetDrift, getBrowserMainnetRpcUrl, refreshMainnetState, wallet, openOrders.length, sessionKey, activeMarket, executionLane, isDelegatedEr, networkStats.slot, networkStats.priorityMicroLamports, mainnetDelegate.active, executeInstructionWithMode, pushToast]);
 
   const closePosition = useCallback(
     async (pos, ratio = 1) => {
@@ -2524,7 +2688,9 @@ export function KatzProvider({ children }) {
             position: pos,
             closeRatio: ratio,
             markPrice: Number(prices[market.id]?.price || pos.markPrice || 0),
-            priorityMicroLamports: networkStats.priorityMicroLamports
+            priorityMicroLamports: networkStats.priorityMicroLamports,
+            useDelegate: mainnetDelegate.active,
+            referrer: effectiveReferrer
           });
           const pctLabel = ratio < 0.99 ? `${Math.round(ratio * 100)}% ` : '';
           setExecutionLog((prev) => [
@@ -2636,7 +2802,7 @@ export function KatzProvider({ children }) {
         reduceOnly: true
       });
     },
-    [isMainnetDrift, markets, activeMarket, prices, getBrowserMainnetRpcUrl, isMainnetJupiter, wallet, networkStats.slot, networkStats.priorityMicroLamports, pushToast, refreshMainnetState, trackMainnetConfirmation, shouldTryApi, markApiDown, placeOrder]
+    [isMainnetDrift, markets, activeMarket, prices, getBrowserMainnetRpcUrl, isMainnetJupiter, wallet, networkStats.slot, networkStats.priorityMicroLamports, mainnetDelegate.active, effectiveReferrer, pushToast, refreshMainnetState, trackMainnetConfirmation, shouldTryApi, markApiDown, placeOrder]
   );
 
   const reversePosition = useCallback(
@@ -2667,7 +2833,9 @@ export function KatzProvider({ children }) {
             reduceOnly: false,
             tif: 'IOC',
             markPrice: Number(prices[market.id]?.price || pos.markPrice || 0),
-            priorityMicroLamports: networkStats.priorityMicroLamports
+            priorityMicroLamports: networkStats.priorityMicroLamports,
+            useDelegate: mainnetDelegate.active,
+            referrer: effectiveReferrer
           });
           setExecutionLog((prev) => [
             {
@@ -2714,7 +2882,7 @@ export function KatzProvider({ children }) {
         reduceOnly: false
       });
     },
-    [isMainnetDrift, isMainnetJupiter, markets, activeMarket, prices, wallet, getBrowserMainnetRpcUrl, networkStats.slot, networkStats.priorityMicroLamports, pushToast, refreshMainnetState, placeOrder]
+    [isMainnetDrift, isMainnetJupiter, markets, activeMarket, prices, wallet, getBrowserMainnetRpcUrl, networkStats.slot, networkStats.priorityMicroLamports, mainnetDelegate.active, effectiveReferrer, pushToast, refreshMainnetState, placeOrder]
   );
 
   const updatePositionTpsl = useCallback(
@@ -2741,7 +2909,8 @@ export function KatzProvider({ children }) {
             position: pos,
             takeProfit: tpPrice ? Number(tpPrice) : null,
             stopLoss: slPrice ? Number(slPrice) : null,
-            priorityMicroLamports: networkStats.priorityMicroLamports
+            priorityMicroLamports: networkStats.priorityMicroLamports,
+            useDelegate: mainnetDelegate.active
           });
           setExecutionLog((prev) => [
             {
@@ -2778,7 +2947,7 @@ export function KatzProvider({ children }) {
       pushToast('TP / SL Updated', `${marketId}`, 'success');
       return true;
     },
-    [isMainnetDrift, wallet, markets, activeMarket, livePositions, getBrowserMainnetRpcUrl, networkStats.slot, pushToast, refreshMainnetState]
+    [isMainnetDrift, wallet, markets, activeMarket, livePositions, getBrowserMainnetRpcUrl, networkStats.slot, networkStats.priorityMicroLamports, mainnetDelegate.active, pushToast, refreshMainnetState]
   );
 
   // Permissionless Deploy Isolated Slab Market (Continuous OR Bounded [0, 1])
@@ -2898,6 +3067,12 @@ export function KatzProvider({ children }) {
     isMainnetJupiter,
     isMainnetExternal,
     driftAccount,
+    mainnetDelegate,
+    enableMainnetDelegate,
+    revokeMainnetDelegate,
+    referrerWallet: effectiveReferrer,
+    referralLink,
+    copyReferralLink,
     approveMainnetBuilder,
     fetchSwapQuote,
     executeCollateralSwap,

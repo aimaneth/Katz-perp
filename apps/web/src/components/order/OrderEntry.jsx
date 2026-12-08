@@ -36,6 +36,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     isMainnetDrift,
     isMainnetJupiter,
     driftAccount,
+    mainnetDelegate,
     openDepositModal,
     switchClusterMode,
     jupiterPoolInfo,
@@ -229,6 +230,19 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               <span className="text-zinc-500">{isMainnetDrift ? 'Cross' : 'Engine'}</span>
               <span className="truncate">{isMainnetDrift ? 'Katz Cross-Margin' : 'Katz Mainnet'}</span>
             </div>
+            {isMainnetDrift && (
+              <button
+                type="button"
+                onClick={() => setIsSessionModalOpen(true)}
+                className={`h-8 px-2.5 rounded-lg katz-surface font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                  mainnetDelegate.active ? 'text-emerald-400 bg-white/[0.08]' : 'text-zinc-400 hover:text-white'
+                }`}
+                title="Instant 1-Click Mainnet Delegate Authority"
+              >
+                <Zap className="w-3 h-3" />
+                <span>{mainnetDelegate.active ? '1-Click On' : '1-Click'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowLevModal((v) => !v)}

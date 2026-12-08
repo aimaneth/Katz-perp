@@ -21,6 +21,11 @@ export const PortfolioView = () => {
     livePositions,
     mainnetBalances,
     driftAccount,
+    mainnetDelegate,
+    revokeMainnetDelegate,
+    referrerWallet,
+    referralLink,
+    copyReferralLink,
     approveMainnetBuilder,
     isMainnetDrift,
     isMainnetJupiter,
@@ -180,14 +185,46 @@ export const PortfolioView = () => {
                 <div className="space-y-2.5">
                   <p className="text-zinc-400">
                     {isMainnetDrift
-                      ? 'Cross-Margin orders settle via zero-gas signed messages or atomic on-chain settlement directly under your wallet authority.'
+                      ? 'Cross-Margin orders settle via zero-gas signed messages or atomic on-chain settlement. Enable 1-Click Trading for zero wallet popups without granting withdrawal rights.'
                       : <>Trade-only SessionKey PDAs run on <strong className="text-zinc-200">Devnet · Beta</strong> (Katz Slab). Mainnet orders are signed individually by your connected browser wallet.</>}
                   </p>
+                  {isMainnetDrift && mainnetDelegate.active && (
+                    <div className="katz-surface rounded-xl p-3 space-y-1 text-[11px]">
+                      <div className="flex justify-between">
+                        <span className="text-zinc-500">1-Click Delegate</span>
+                        <span className="text-emerald-400 font-bold">{truncatePubkey(mainnetDelegate.delegatePubkey, 6, 6)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-zinc-500">Fallback Gas Balance</span>
+                        <span className="text-zinc-200">{Number(mainnetDelegate.solBalance || 0).toFixed(4)} SOL</span>
+                      </div>
+                    </div>
+                  )}
+                  {isMainnetDrift && (
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setIsSessionModalOpen(true)}
+                        className="flex-1 py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer"
+                      >
+                        {mainnetDelegate.active ? 'Manage 1-Click Authority' : 'Enable 1-Click Trading'}
+                      </button>
+                      {mainnetDelegate.active && (
+                        <button
+                          type="button"
+                          onClick={revokeMainnetDelegate}
+                          className="px-3.5 py-2.5 rounded-xl katz-surface text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  )}
                   {isMainnetDrift && driftAccount.userExists && driftAccount.builderStatus?.configured && !driftAccount.builderStatus?.builderApproved && (
                     <button
                       type="button"
                       onClick={approveMainnetBuilder}
-                      className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer"
+                      className="w-full py-2.5 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
                     >
                       Enable Gasless Mainnet Orders
                     </button>
@@ -235,6 +272,35 @@ export const PortfolioView = () => {
                   </button>
                 </div>
               )}
+            </div>
+
+            {/* Referral Program Card */}
+            <div className="katz-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-white">Referral Program</span>
+                {referrerWallet ? (
+                  <span className="text-emerald-400 font-semibold">
+                    Ref: {truncatePubkey(referrerWallet, 4, 4)}
+                  </span>
+                ) : (
+                  <span className="text-zinc-500 font-semibold">Share &amp; Earn</span>
+                )}
+              </div>
+              <p className="text-zinc-400">
+                Share your direct terminal link to invite traders. Your wallet address is automatically attached to shared trades and Blink links.
+              </p>
+              <div className="flex items-center gap-2">
+                <div className="flex-1 katz-surface rounded-xl px-3 py-2 text-[11px] text-zinc-300 truncate">
+                  {referralLink || 'Connect wallet to generate personal ?ref= link'}
+                </div>
+                <button
+                  type="button"
+                  onClick={copyReferralLink}
+                  className="px-3.5 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer shrink-0"
+                >
+                  Copy Link
+                </button>
+              </div>
             </div>
 
             {/* MagicBlock Ephemeral Rollup Delegation */}

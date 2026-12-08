@@ -1,4 +1,13 @@
-import { Connection, PublicKey } from '@solana/web3.js';
+import {
+  ComputeBudgetProgram,
+  Connection,
+  Keypair,
+  PublicKey,
+  SystemProgram,
+  TransactionMessage,
+  VersionedTransaction
+} from '@solana/web3.js';
+import nacl from 'tweetnacl';
 import {
   BN,
   BASE_PRECISION,
@@ -89,6 +98,69 @@ function resolveRpcEndpoint(rpcUrl) {
     return `${window.location.origin}${clean.startsWith('/') ? '' : '/'}${clean}`;
   }
   return `http://127.0.0.1:4173${clean.startsWith('/') ? '' : '/'}${clean}`;
+}
+
+const MAINNET_DELEGATE_STORAGE_PREFIX = 'katz_mainnet_delegate_v1_';
+
+function signDetachedEd25519(messageBytes, secretKey) {
+  const fn = nacl?.sign?.detached || nacl?.default?.sign?.detached;
+  if (typeof fn !== 'function') {
+    throw new Error('Ed25519 detached signing helper unavailable.');
+  }
+  return fn(messageBytes, secretKey);
+}
+
+function base64ToBytes(b64) {
+  const bin = atob(String(b64 || ''));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+
+function loadStoredDelegate(walletAddress) {
+  if (!walletAddress || typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`${MAINNET_DELEGATE_STORAGE_PREFIX}${walletAddress}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.secretKeyBase64 || !parsed?.publicKey) return null;
+    const kp = Keypair.fromSecretKey(base64ToBytes(parsed.secretKeyBase64));
+    if (kp.publicKey.toBase58() !== parsed.publicKey) return null;
+    return {
+      keypair: kp,
+      publicKey: parsed.publicKey,
+      createdAt: Number(parsed.createdAt || 0)
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredDelegate(walletAddress, keypair) {
+  if (!walletAddress || !keypair || typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(
+      `${MAINNET_DELEGATE_STORAGE_PREFIX}${walletAddress}`,
+      JSON.stringify({
+        secretKeyBase64: bytesToBase64(keypair.secretKey),
+        publicKey: keypair.publicKey.toBase58(),
+        createdAt: Date.now()
+      })
+    );
+  } catch {
+    // ignore private-browsing storage quotas
+  }
+}
+
+function clearStoredDelegate(walletAddress) {
+  if (!walletAddress || typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(`${MAINNET_DELEGATE_STORAGE_PREFIX}${walletAddress}`);
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function bytesToBase64(bytes) {
@@ -472,6 +544,60 @@ function getEnumKey(enumVal) {
   return Object.keys(enumVal)[0] || '';
 }
 
+async function computeDelegateStatusFromEntry(entry, walletAddress) {
+  const local = loadStoredDelegate(walletAddress);
+  let onChainDelegate = '';
+  let hasOnChain = false;
+  if (!entry.skipLoadUsers && entry.client.hasUser(0)) {
+    try {
+      const userAccount = entry.client.getUser(0).getUserAccount();
+      const rawDel = userAccount?.delegate;
+      if (rawDel && !rawDel.equals(PublicKey.default)) {
+        hasOnChain = true;
+        onChainDelegate = rawDel.toBase58();
+      }
+    } catch {
+      // keep inactive defaults
+    }
+  }
+  const matchesLocal = Boolean(local && hasOnChain && onChainDelegate === local.publicKey);
+  const solBalance = local
+    ? (await entry.connection.getBalance(local.keypair.publicKey).catch(() => 0)) / 1e9
+    : 0;
+  return {
+    active: matchesLocal,
+    onChainDelegate,
+    delegatePubkey: local?.publicKey || onChainDelegate || '',
+    matchesLocal,
+    solBalance
+  };
+}
+
+function resolveActiveDelegateKeypair(entry, walletAddress) {
+  const local = loadStoredDelegate(walletAddress);
+  if (!local || entry.skipLoadUsers || !entry.client.hasUser(0)) return null;
+  try {
+    const rawDel = entry.client.getUser(0).getUserAccount()?.delegate;
+    if (rawDel && !rawDel.equals(PublicKey.default) && rawDel.equals(local.keypair.publicKey)) {
+      return local.keypair;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function canDelegatePayTx(connection, delegateKp) {
+  if (!delegateKp) return false;
+  const bal = await connection.getBalance(delegateKp.publicKey).catch(() => 0);
+  return bal >= 500_000; // >= 0.0005 SOL
+}
+
+export async function getMainnetDelegateStatus({ rpcUrl, walletAddress }) {
+  const entry = await getDriftClient({ rpcUrl, walletAddress });
+  return computeDelegateStatusFromEntry(entry, walletAddress);
+}
+
 export async function fetchDriftAccountSnapshot({ rpcUrl, walletAddress, activeMarketIndex = 0 }) {
   const entry = await getDriftClient({ rpcUrl, walletAddress, activeMarketIndex });
   const { client, connection, ownerPubkey, programId } = entry;
@@ -479,6 +605,7 @@ export async function fetchDriftAccountSnapshot({ rpcUrl, walletAddress, activeM
   const builderStatus = await resolveBuilderStatus(client, connection, ownerPubkey, programId);
 
   if (entry.skipLoadUsers || !client.hasUser(0)) {
+    const delegateStatus = await computeDelegateStatusFromEntry(entry, walletAddress);
     return {
       userExists: false,
       collateral: { USDC: 0, SOL: 0, jitoSOL: 0 },
@@ -493,12 +620,14 @@ export async function fetchDriftAccountSnapshot({ rpcUrl, walletAddress, activeM
       },
       positions: [],
       openOrders: [],
-      builderStatus
+      builderStatus,
+      delegateStatus
     };
   }
 
   const user = client.getUser(0);
   await user.fetchAccounts().catch(() => {});
+  const delegateStatus = await computeDelegateStatusFromEntry(entry, walletAddress);
 
   const heldIndexes = [
     ...(user.getActivePerpPositions() || []).map((p) => Number(p.marketIndex)),
@@ -655,8 +784,158 @@ export async function fetchDriftAccountSnapshot({ rpcUrl, walletAddress, activeM
     },
     positions,
     openOrders,
-    builderStatus
+    builderStatus,
+    delegateStatus
   };
+}
+
+async function sendInstructionsWithDelegate({
+  entry,
+  instructions,
+  delegateKp,
+  transport,
+  priorityMicroLamports
+}) {
+  const { client, connection } = entry;
+  const txParams = resolveTxParams(client, priorityMicroLamports);
+  const computeIxs = [
+    ComputeBudgetProgram.setComputeUnitLimit({ units: txParams.computeUnits }),
+    ComputeBudgetProgram.setComputeUnitPrice({ microLamports: txParams.computeUnitsPrice })
+  ];
+  const lookupTables = await client.fetchAllLookupTableAccounts().catch(() => []);
+  const { blockhash } = await connection.getLatestBlockhash('confirmed');
+  const messageV0 = new TransactionMessage({
+    payerKey: delegateKp.publicKey,
+    recentBlockhash: blockhash,
+    instructions: [...computeIxs, ...instructions]
+  }).compileToV0Message(lookupTables);
+  const tx = new VersionedTransaction(messageV0);
+  tx.sign([delegateKp]);
+
+  const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const signature = await transport.sendSignedTransaction(bytesToBase64(tx.serialize()));
+  const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const isMainnet = transport?.cluster === 'mainnet-beta' || entry.rpcUrl?.includes('mainnet');
+  return {
+    signature,
+    lane: '1-Click Delegate',
+    mode: 'Confirmed Mainnet Tx (1-Click)',
+    latencyMs: Math.max(1, Math.round(t1 - t0)),
+    explorerUrl: `https://solscan.io/tx/${signature}${isMainnet ? '' : '?cluster=devnet'}`,
+    delegated: true
+  };
+}
+
+export async function driftEnableDelegate({
+  rpcUrl,
+  wallet,
+  transport,
+  fundSol = 0.01,
+  priorityMicroLamports
+}) {
+  const entry = await getDriftClient({
+    rpcUrl,
+    walletAddress: wallet.address,
+    ensureUserSubscribed: true
+  });
+  const { client, ownerPubkey } = entry;
+  if (entry.skipLoadUsers || !client.hasUser(0)) {
+    throw new Error('Deposit collateral first to initialize your Cross-Margin account.');
+  }
+
+  const delegateKp = Keypair.generate();
+  const ixs = [
+    await client.getUpdateUserDelegateIx(delegateKp.publicKey, { subAccountId: 0 })
+  ];
+  const cleanFundSol = Math.max(0, Number(fundSol || 0));
+  if (cleanFundSol > 0) {
+    ixs.push(
+      SystemProgram.transfer({
+        fromPubkey: ownerPubkey,
+        toPubkey: delegateKp.publicKey,
+        lamports: Math.round(cleanFundSol * 1e9)
+      })
+    );
+  }
+
+  const sent = await signAndSendInstructions({
+    entry,
+    instructions: ixs,
+    wallet,
+    transport,
+    priorityMicroLamports
+  });
+  await transport.confirmSignature(sent.signature).catch(() => {});
+  saveStoredDelegate(wallet.address, delegateKp);
+  await entry.accountLoader.load().catch(() => {});
+  return {
+    ...sent,
+    delegatePubkey: delegateKp.publicKey.toBase58(),
+    solBalance: cleanFundSol
+  };
+}
+
+export async function driftRevokeDelegate({
+  rpcUrl,
+  wallet,
+  transport,
+  priorityMicroLamports
+}) {
+  const entry = await getDriftClient({
+    rpcUrl,
+    walletAddress: wallet.address,
+    ensureUserSubscribed: true
+  });
+  const { client, connection, ownerPubkey } = entry;
+  if (entry.skipLoadUsers || !client.hasUser(0)) {
+    clearStoredDelegate(wallet.address);
+    throw new Error('No initialized Cross-Margin account found.');
+  }
+
+  let reclaimedSol = 0;
+  const local = loadStoredDelegate(wallet.address);
+  if (local) {
+    try {
+      const lamports = await connection.getBalance(local.keypair.publicKey).catch(() => 0);
+      if (lamports > 10_000) {
+        const reclaimLamports = lamports - 5_000;
+        const { blockhash } = await connection.getLatestBlockhash('confirmed');
+        const msg = new TransactionMessage({
+          payerKey: local.keypair.publicKey,
+          recentBlockhash: blockhash,
+          instructions: [
+            SystemProgram.transfer({
+              fromPubkey: local.keypair.publicKey,
+              toPubkey: ownerPubkey,
+              lamports: reclaimLamports
+            })
+          ]
+        }).compileToV0Message();
+        const sweepTx = new VersionedTransaction(msg);
+        sweepTx.sign([local.keypair]);
+        const sweepSig = await transport.sendSignedTransaction(bytesToBase64(sweepTx.serialize())).catch(() => null);
+        if (sweepSig) {
+          await transport.confirmSignature(sweepSig).catch(() => {});
+          reclaimedSol = reclaimLamports / 1e9;
+        }
+      }
+    } catch {
+      // Keep on-chain revoke unblocked even if SOL sweep fails
+    }
+  }
+
+  const revokeIx = await client.getUpdateUserDelegateIx(PublicKey.default, { subAccountId: 0 });
+  const sent = await signAndSendInstructions({
+    entry,
+    instructions: [revokeIx],
+    wallet,
+    transport,
+    priorityMicroLamports
+  });
+  await transport.confirmSignature(sent.signature).catch(() => {});
+  clearStoredDelegate(wallet.address);
+  await entry.accountLoader.load().catch(() => {});
+  return { ...sent, reclaimedSol };
 }
 
 async function signAndSendInstructions({
@@ -871,7 +1150,9 @@ export async function driftPlacePerpOrder({
   takeProfit = null,
   stopLoss = null,
   markPrice = 0,
-  priorityMicroLamports
+  priorityMicroLamports,
+  useDelegate = true,
+  referrer = ''
 }) {
   if (!market || typeof market.driftMarketIndex !== 'number' || market.driftMarketIndex < 0) {
     throw new Error(`${market?.pair || 'Selected market'} is only available in Devnet mode.`);
@@ -895,6 +1176,8 @@ export async function driftPlacePerpOrder({
     throw new Error('Deposit collateral first to initialize your Cross-Margin account.');
   }
   await ensurePerpMarketsSubscribed(entry, [market.driftMarketIndex]);
+  const delegateKp = useDelegate ? resolveActiveDelegateKeypair(entry, wallet.address) : null;
+  const cleanReferrer = String(referrer || '').trim();
 
   const isLong = String(side || '').toUpperCase() === 'LONG';
   const direction = isLong ? PositionDirection.LONG : PositionDirection.SHORT;
@@ -943,34 +1226,55 @@ export async function driftPlacePerpOrder({
   const tpPriceBn = tpNum > 0 ? floatToBn(tpNum * scale, PRICE_PRECISION) : null;
   const slPriceBn = slNum > 0 ? floatToBn(slNum * scale, PRICE_PRECISION) : null;
 
-  // Path A: Gasless Swift message order with optional Builder Code attribution & bracket TP/SL
+  // Path A: Gasless Swift message order (zero wallet popup when 1-Click Delegate is active)
   const builderStatus = await resolveBuilderStatus(client, connection, ownerPubkey, programId);
   const canTrySwift = !isPostOnly && builderStatus.signedMsgInitialized;
   if (canTrySwift) {
     try {
       const slot = await connection.getSlot('confirmed');
       const uuid = generateSignedMsgUuid();
-      const orderParamsMessage = {
-        signedMsgOrderParams: primaryParams,
-        subAccountId: 0,
-        slot: new BN(slot),
-        uuid,
-        takeProfitOrderParams: tpPriceBn
-          ? { triggerPrice: tpPriceBn, baseAssetAmount }
-          : null,
-        stopLossOrderParams: slPriceBn
-          ? { triggerPrice: slPriceBn, baseAssetAmount }
-          : null,
-        maxMarginRatio: null,
-        builderIdx: builderStatus.builderApproved ? builderStatus.builderIdx : null,
-        builderFeeTenthBps: builderStatus.builderApproved ? builderStatus.feeTenthBps : null,
-        isolatedPositionDeposit: null
-      };
+      const userAccountPubkey = await getUserAccountPublicKey(programId, ownerPubkey, 0);
+      const isDelegatedSwift = Boolean(delegateKp);
+      const orderParamsMessage = isDelegatedSwift
+        ? {
+            signedMsgOrderParams: primaryParams,
+            slot: new BN(slot),
+            uuid,
+            takerPubkey: userAccountPubkey,
+            takeProfitOrderParams: tpPriceBn
+              ? { triggerPrice: tpPriceBn, baseAssetAmount }
+              : null,
+            stopLossOrderParams: slPriceBn
+              ? { triggerPrice: slPriceBn, baseAssetAmount }
+              : null,
+            maxMarginRatio: null,
+            builderIdx: builderStatus.builderApproved ? builderStatus.builderIdx : null,
+            builderFeeTenthBps: builderStatus.builderApproved ? builderStatus.feeTenthBps : null,
+            isolatedPositionDeposit: null
+          }
+        : {
+            signedMsgOrderParams: primaryParams,
+            subAccountId: 0,
+            slot: new BN(slot),
+            uuid,
+            takeProfitOrderParams: tpPriceBn
+              ? { triggerPrice: tpPriceBn, baseAssetAmount }
+              : null,
+            stopLossOrderParams: slPriceBn
+              ? { triggerPrice: slPriceBn, baseAssetAmount }
+              : null,
+            maxMarginRatio: null,
+            builderIdx: builderStatus.builderApproved ? builderStatus.builderIdx : null,
+            builderFeeTenthBps: builderStatus.builderApproved ? builderStatus.feeTenthBps : null,
+            isolatedPositionDeposit: null
+          };
 
-      const borshBuf = client.encodeSignedMsgOrderParamsMessage(orderParamsMessage);
+      const borshBuf = client.encodeSignedMsgOrderParamsMessage(orderParamsMessage, isDelegatedSwift);
       const hexStr = hexEncode(borshBuf);
       const utf8Bytes = new TextEncoder().encode(hexStr);
-      const sigBytes = await signUtf8MessageWithWallet(wallet, utf8Bytes);
+      const sigBytes = isDelegatedSwift
+        ? signDetachedEd25519(utf8Bytes, delegateKp.secretKey)
+        : await signUtf8MessageWithWallet(wallet, utf8Bytes);
 
       if (sigBytes) {
         const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -979,7 +1283,9 @@ export async function driftPlacePerpOrder({
           market_index: market.driftMarketIndex,
           message: hexStr,
           signature: bytesToBase64(sigBytes),
-          taker_authority: wallet.address
+          taker_authority: wallet.address,
+          ...(isDelegatedSwift ? { signing_authority: delegateKp.publicKey.toBase58() } : {}),
+          ...(cleanReferrer && cleanReferrer !== wallet.address ? { referrer: cleanReferrer } : {})
         });
 
         if (res.ok) {
@@ -988,11 +1294,12 @@ export async function driftPlacePerpOrder({
           await entry.accountLoader.load().catch(() => {});
           return {
             signature: json?.orderId || json?.order_uuid || json?.uuid || `swift-${hexEncode(uuid).slice(0, 16)}`,
-            lane: 'Gasless Matcher',
+            lane: isDelegatedSwift ? '1-Click Gasless' : 'Gasless Matcher',
             latencyMs: Math.max(1, Math.round(t1 - t0)),
             explorerUrl: null,
-            mode: 'Gasless Mainnet Order',
+            mode: isDelegatedSwift ? 'Gasless Mainnet Order (1-Click)' : 'Gasless Mainnet Order',
             swift: true,
+            delegated: isDelegatedSwift,
             builderFeeTenthBps: builderStatus.builderApproved ? builderStatus.feeTenthBps : 0
           };
         }
@@ -1030,14 +1337,25 @@ export async function driftPlacePerpOrder({
     );
   }
 
-  const placeIx = await client.getPlaceOrdersIx(orderParamsList, 0);
-  const sent = await signAndSendInstructions({
-    entry,
-    instructions: [placeIx],
-    wallet,
-    transport,
-    priorityMicroLamports
-  });
+  const delegateFunded = delegateKp ? await canDelegatePayTx(connection, delegateKp) : false;
+  const placeIx = delegateFunded
+    ? await client.getPlaceOrdersIx(orderParamsList, 0, { authority: delegateKp.publicKey })
+    : await client.getPlaceOrdersIx(orderParamsList, 0);
+  const sent = delegateFunded
+    ? await sendInstructionsWithDelegate({
+        entry,
+        instructions: [placeIx],
+        delegateKp,
+        transport,
+        priorityMicroLamports
+      })
+    : await signAndSendInstructions({
+        entry,
+        instructions: [placeIx],
+        wallet,
+        transport,
+        priorityMicroLamports
+      });
   await transport.confirmSignature(sent.signature).catch(() => {});
   await entry.accountLoader.load().catch(() => {});
   return { ...sent, swift: false, builderFeeTenthBps: 0 };
@@ -1048,21 +1366,43 @@ export async function driftCancelOrder({
   wallet,
   transport,
   orderId,
-  priorityMicroLamports
+  priorityMicroLamports,
+  useDelegate = true
 }) {
   const entry = await getDriftClient({
     rpcUrl,
     walletAddress: wallet.address,
     ensureUserSubscribed: true
   });
-  const ix = await entry.client.getCancelOrderIx(Number(orderId), 0);
-  const sent = await signAndSendInstructions({
-    entry,
-    instructions: [ix],
-    wallet,
-    transport,
-    priorityMicroLamports
-  });
+  const delegateKp = useDelegate ? resolveActiveDelegateKeypair(entry, wallet.address) : null;
+  const delegateFunded = delegateKp ? await canDelegatePayTx(entry.connection, delegateKp) : false;
+  let ix;
+  if (delegateFunded) {
+    const prevWallet = entry.client.wallet;
+    entry.client.wallet = createReadOnlyAdapter(delegateKp.publicKey.toBase58());
+    try {
+      ix = await entry.client.getCancelOrderIx(Number(orderId), 0);
+    } finally {
+      entry.client.wallet = prevWallet;
+    }
+  } else {
+    ix = await entry.client.getCancelOrderIx(Number(orderId), 0);
+  }
+  const sent = delegateFunded
+    ? await sendInstructionsWithDelegate({
+        entry,
+        instructions: [ix],
+        delegateKp,
+        transport,
+        priorityMicroLamports
+      })
+    : await signAndSendInstructions({
+        entry,
+        instructions: [ix],
+        wallet,
+        transport,
+        priorityMicroLamports
+      });
   await transport.confirmSignature(sent.signature).catch(() => {});
   await entry.accountLoader.load().catch(() => {});
   return sent;
@@ -1073,7 +1413,8 @@ export async function driftCancelAllOrders({
   wallet,
   transport,
   marketIndex = null,
-  priorityMicroLamports
+  priorityMicroLamports,
+  useDelegate = true
 }) {
   const entry = await getDriftClient({
     rpcUrl,
@@ -1081,19 +1422,37 @@ export async function driftCancelAllOrders({
     ensureUserSubscribed: true,
     ...(marketIndex !== null && marketIndex !== undefined ? { activeMarketIndex: Number(marketIndex) } : {})
   });
-  const ix = await entry.client.getCancelOrdersIx(
-    marketIndex !== null && marketIndex !== undefined ? MarketType.PERP : null,
-    marketIndex !== null && marketIndex !== undefined ? Number(marketIndex) : null,
-    null,
-    0
-  );
-  const sent = await signAndSendInstructions({
-    entry,
-    instructions: [ix],
-    wallet,
-    transport,
-    priorityMicroLamports
-  });
+  const delegateKp = useDelegate ? resolveActiveDelegateKeypair(entry, wallet.address) : null;
+  const delegateFunded = delegateKp ? await canDelegatePayTx(entry.connection, delegateKp) : false;
+  const mType = marketIndex !== null && marketIndex !== undefined ? MarketType.PERP : null;
+  const mIdx = marketIndex !== null && marketIndex !== undefined ? Number(marketIndex) : null;
+  let ix;
+  if (delegateFunded) {
+    const prevWallet = entry.client.wallet;
+    entry.client.wallet = createReadOnlyAdapter(delegateKp.publicKey.toBase58());
+    try {
+      ix = await entry.client.getCancelOrdersIx(mType, mIdx, null, 0);
+    } finally {
+      entry.client.wallet = prevWallet;
+    }
+  } else {
+    ix = await entry.client.getCancelOrdersIx(mType, mIdx, null, 0);
+  }
+  const sent = delegateFunded
+    ? await sendInstructionsWithDelegate({
+        entry,
+        instructions: [ix],
+        delegateKp,
+        transport,
+        priorityMicroLamports
+      })
+    : await signAndSendInstructions({
+        entry,
+        instructions: [ix],
+        wallet,
+        transport,
+        priorityMicroLamports
+      });
   await transport.confirmSignature(sent.signature).catch(() => {});
   await entry.accountLoader.load().catch(() => {});
   return sent;
@@ -1107,7 +1466,9 @@ export async function driftClosePosition({
   position,
   closeRatio = 1,
   markPrice = 0,
-  priorityMicroLamports
+  priorityMicroLamports,
+  useDelegate = true,
+  referrer = ''
 }) {
   const ratio = Math.min(1, Math.max(0.05, Number(closeRatio || 1)));
   const closeSize = Number(position.size) * ratio;
@@ -1124,7 +1485,9 @@ export async function driftClosePosition({
     reduceOnly: true,
     tif: 'IOC',
     markPrice: markPrice || position.markPrice,
-    priorityMicroLamports
+    priorityMicroLamports,
+    useDelegate,
+    referrer
   });
 }
 
@@ -1136,7 +1499,8 @@ export async function driftUpdatePositionTpsl({
   position,
   takeProfit = null,
   stopLoss = null,
-  priorityMicroLamports
+  priorityMicroLamports,
+  useDelegate = true
 }) {
   if (!market || typeof market.driftMarketIndex !== 'number') {
     throw new Error('Market does not support on-chain TP/SL updates.');
@@ -1185,14 +1549,26 @@ export async function driftUpdatePositionTpsl({
     activeMarketIndex: market.driftMarketIndex
   });
   await ensurePerpMarketsSubscribed(entry, [market.driftMarketIndex]);
-  const placeIx = await entry.client.getPlaceOrdersIx(triggerOrders, 0);
-  const sent = await signAndSendInstructions({
-    entry,
-    instructions: [placeIx],
-    wallet,
-    transport,
-    priorityMicroLamports
-  });
+  const delegateKp = useDelegate ? resolveActiveDelegateKeypair(entry, wallet.address) : null;
+  const delegateFunded = delegateKp ? await canDelegatePayTx(entry.connection, delegateKp) : false;
+  const placeIx = delegateFunded
+    ? await entry.client.getPlaceOrdersIx(triggerOrders, 0, { authority: delegateKp.publicKey })
+    : await entry.client.getPlaceOrdersIx(triggerOrders, 0);
+  const sent = delegateFunded
+    ? await sendInstructionsWithDelegate({
+        entry,
+        instructions: [placeIx],
+        delegateKp,
+        transport,
+        priorityMicroLamports
+      })
+    : await signAndSendInstructions({
+        entry,
+        instructions: [placeIx],
+        wallet,
+        transport,
+        priorityMicroLamports
+      });
   await transport.confirmSignature(sent.signature).catch(() => {});
   await entry.accountLoader.load().catch(() => {});
   return sent;
