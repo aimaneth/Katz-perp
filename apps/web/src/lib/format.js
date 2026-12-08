@@ -1,6 +1,7 @@
 export function formatPrice(val) {
   const n = Number(val || 0);
   if (!Number.isFinite(n) || n <= 0) return '0.00';
+  if (n < 0.00001) return n.toFixed(7);
   if (n < 0.0001) return n.toFixed(6);
   if (n < 0.01) return n.toFixed(5);
   if (n < 1.5) return n.toFixed(4);

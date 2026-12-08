@@ -494,15 +494,43 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
       const rpcReq = JSON.parse(init.body);
       return Response.json({ jsonrpc: '2.0', id: rpcReq.id, result: '5FallbackSig111' });
     }
-    if (u.includes('data.api.drift.trade') && u.includes('/trades')) {
+    if (u.includes('/trades/history')) {
       return Response.json({
-        records: [
-          { fillRecordId: 'w1', marketIndex: 0, takerOrderDirection: 'short', baseAssetAmountFilled: '2', fillPrice: '180', takerFee: '0.1', txSig: '5Tx1', ts: 1796000000 }
+        data: [
+          { history_id: 'p1', symbol: 'SOL', side: 'close_long', amount: '2', price: '59', fee: '0.04', pnl: '4.2', event_type: 'fulfill_taker', created_at: 1796000000000 }
         ]
       });
     }
-    if (u.includes('data.api.drift.trade') && u.includes('/fundingPayments')) {
-      return Response.json({ records: [{ recordId: 'fp1', marketIndex: 0, fundingPayment: '0.05', marketFundingRate: '-0.0001', ts: 1796000000 }] });
+    if (u.includes('/funding/history')) {
+      return Response.json({ data: [{ history_id: 'pf1', symbol: 'SOL', payout: '0.05', rate: '-0.0001', amount: '2', created_at: 1796000000000 }] });
+    }
+    if (u.endsWith('/info')) {
+      return Response.json({ data: [{ symbol: 'SOL', max_leverage: 50 }, { symbol: 'BTC', max_leverage: 50 }] });
+    }
+    if (u.endsWith('/info/prices')) {
+      return Response.json({ data: [{ symbol: 'SOL', mark: '59.1', funding: '0.0000125' }] });
+    }
+    if (u.includes('/account?account=')) {
+      return Response.json({
+        data: { balance: '500', account_equity: '520', available_to_spend: '450', available_to_withdraw: '440', total_margin_used: '50', cross_mmr: '8' }
+      });
+    }
+    if (u.includes('/positions?account=')) {
+      return Response.json({
+        data: [{ symbol: 'SOL', side: 'bid', amount: '5', entry_price: '55', liquidation_price: '42', margin: '50' }]
+      });
+    }
+    if (u.includes('/orders?account=')) {
+      return Response.json({
+        data: [{ order_id: 77, symbol: 'SOL', side: 'ask', order_type: 'limit', initial_amount: '2', filled_amount: '0', cancelled_amount: '0', price: '65', reduce_only: true, tif: 'GTC' }]
+      });
+    }
+    if (u.includes('/account/builder_codes/approvals?account=')) {
+      return Response.json({ data: [{ builder_code: 'katz', max_fee_rate: '0.0005' }] });
+    }
+    if (u.endsWith('/orders/create_market')) {
+      capturedSwiftBody = JSON.parse(init.body);
+      return Response.json({ success: true, data: { order_id: 8899 } });
     }
     if (u.includes('swift.drift.trade/orders')) {
       capturedSwiftBody = JSON.parse(init.body);
@@ -532,6 +560,59 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
     assert.equal(histJson.trades.length, 1);
     assert.equal(histJson.trades[0].pair, 'SOL-PERP');
     assert.equal(histJson.fundingPayments.length, 1);
+
+    const pacInfoRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/pacifica/info'),
+      env
+    );
+    assert.equal(pacInfoRes.status, 200);
+    const pacInfo = await pacInfoRes.json();
+    assert.equal(pacInfo.ok, true);
+    assert.equal(pacInfo.markets.length, 2);
+
+    const pacSnapRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/pacifica/snapshot?account=So11111111111111111111111111111111111111112'),
+      env
+    );
+    assert.equal(pacSnapRes.status, 200);
+    const pacSnap = await pacSnapRes.json();
+    assert.equal(pacSnap.ok, true);
+    assert.equal(pacSnap.userExists, true);
+    assert.equal(pacSnap.positions.length, 1);
+    assert.equal(pacSnap.openOrders.length, 1);
+
+    const badPacAction = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/pacifica/action', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: '/not/allowed', payload: { account: '1111', signature: 'sig', timestamp: 1 } })
+      }),
+      env
+    );
+    assert.equal(badPacAction.status, 403);
+
+    const okPacAction = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/pacifica/action', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          path: '/orders/create_market',
+          payload: {
+            account: 'So11111111111111111111111111111111111111112',
+            signature: 'Base58SigTest',
+            timestamp: 1796000000000,
+            symbol: 'SOL',
+            amount: '1',
+            side: 'bid'
+          }
+        })
+      }),
+      env
+    );
+    assert.equal(okPacAction.status, 200);
+    const pacActJson = await okPacAction.json();
+    assert.equal(pacActJson.ok, true);
+    assert.equal(pacActJson.data.order_id, 8899);
 
     const badSwift = await workerMod.default.fetch(
       new Request('https://katz-perp.example/api/mainnet/swift-order', {

@@ -11,6 +11,9 @@ import {
   handleMainnetDecreasePost,
   handleMainnetHistoryGet,
   handleMainnetIncreasePost,
+  handleMainnetPacificaActionPost,
+  handleMainnetPacificaInfoGet,
+  handleMainnetPacificaSnapshotGet,
   handleMainnetPoolInfoGet,
   handleMainnetPositionsGet,
   handleMainnetSwapQuoteGet,
@@ -173,6 +176,27 @@ export function katzApiVitePlugin() {
 
         if (urlPath === '/api/mainnet/swap-tx' && req.method === 'POST') {
           const out = await handleMainnetSwapTxPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/pacifica/info') {
+          const out = await handleMainnetPacificaInfoGet(resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/pacifica/snapshot') {
+          const out = await handleMainnetPacificaSnapshotGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/pacifica/action' && req.method === 'POST') {
+          const out = await handleMainnetPacificaActionPost(await readNodeBody(req), resolvedEnv);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;

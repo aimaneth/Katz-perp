@@ -43,7 +43,26 @@ const TOKEN_ICONS = {
   TRUMP: '/tokens/trump.png',
   MOODENG: '/tokens/moodeng.jpg',
   PNUT: '/tokens/pnut.png',
-  GOAT: '/tokens/goat.jpg'
+  GOAT: '/tokens/goat.jpg',
+  AAVE: '/tokens/aave.png',
+  UNI: '/tokens/uni.png',
+  NEAR: '/tokens/near.jpg',
+  ADA: '/tokens/ada.png',
+  BCH: '/tokens/bch.png',
+  ICP: '/tokens/icp.png',
+  WLD: '/tokens/wld.jpg',
+  ZEC: '/tokens/zec.png',
+  ENA: '/tokens/ena.png',
+  LDO: '/tokens/ldo.png',
+  CRV: '/tokens/crv.png',
+  PUMP: '/tokens/pump.jpg',
+  STRK: '/tokens/strk.png',
+  ZK: '/tokens/zk.png',
+  ZRO: '/tokens/zro.jpg',
+  PAXG: '/tokens/paxg.png',
+  XMR: '/tokens/xmr.png',
+  FARTCOIN: '/tokens/fartcoin.jpg',
+  VIRTUAL: '/tokens/virtual.png'
 };
 
 export const KatzMark = ({ className = 'w-5 h-5' }) => (

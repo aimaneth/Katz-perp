@@ -191,12 +191,12 @@ export const PortfolioView = () => {
                   {isMainnetDrift && mainnetDelegate.active && (
                     <div className="katz-surface rounded-xl p-3 space-y-1 text-[11px]">
                       <div className="flex justify-between">
-                        <span className="text-zinc-500">1-Click Delegate</span>
+                        <span className="text-zinc-500">1-Click Agent Key</span>
                         <span className="text-emerald-400 font-bold">{truncatePubkey(mainnetDelegate.delegatePubkey, 6, 6)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-zinc-500">Fallback Gas Balance</span>
-                        <span className="text-zinc-200">{Number(mainnetDelegate.solBalance || 0).toFixed(4)} SOL</span>
+                        <span className="text-zinc-500">Network Fee</span>
+                        <span className="text-emerald-400 font-semibold">0.000 SOL (0-Gas Binding)</span>
                       </div>
                     </div>
                   )}
@@ -207,7 +207,7 @@ export const PortfolioView = () => {
                         onClick={() => setIsSessionModalOpen(true)}
                         className="flex-1 py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer"
                       >
-                        {mainnetDelegate.active ? 'Manage 1-Click Authority' : 'Enable 1-Click Trading'}
+                        {mainnetDelegate.active ? 'Manage 1-Click Agent' : 'Enable 1-Click Trading'}
                       </button>
                       {mainnetDelegate.active && (
                         <button
@@ -226,7 +226,7 @@ export const PortfolioView = () => {
                       onClick={approveMainnetBuilder}
                       className="w-full py-2.5 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
                     >
-                      Enable Gasless Mainnet Orders
+                      Approve Platform Routing Fee
                     </button>
                   )}
                 </div>

@@ -11,6 +11,9 @@ import {
   handleMainnetDecreasePost,
   handleMainnetHistoryGet,
   handleMainnetIncreasePost,
+  handleMainnetPacificaActionPost,
+  handleMainnetPacificaInfoGet,
+  handleMainnetPacificaSnapshotGet,
   handleMainnetPoolInfoGet,
   handleMainnetPositionsGet,
   handleMainnetSwapQuoteGet,
@@ -102,7 +105,23 @@ async function handleApiRequest(request, env) {
     return jsonResponse(result, 200);
   }
   if (pathname.startsWith('/api/mainnet/')) {
-    const action = pathname.slice('/api/mainnet/'.length).split('/')[0] || '';
+    const parts = pathname.slice('/api/mainnet/'.length).split('/').filter(Boolean);
+    const action = parts[0] || '';
+    const subAction = parts[1] || '';
+    if (action === 'pacifica') {
+      if (subAction === 'info') {
+        const out = await handleMainnetPacificaInfoGet(env);
+        return jsonResponse(out.body, out.status, out.headers);
+      }
+      if (subAction === 'snapshot') {
+        const out = await handleMainnetPacificaSnapshotGet(request.url, origin, env);
+        return jsonResponse(out.body, out.status, out.headers);
+      }
+      if (subAction === 'action' && request.method === 'POST') {
+        const out = await handleMainnetPacificaActionPost(await request.json().catch(() => ({})), env);
+        return jsonResponse(out.body, out.status, out.headers);
+      }
+    }
     if (action === 'pool-info') {
       const out = await handleMainnetPoolInfoGet(request.url, origin);
       return jsonResponse(out.body, out.status, out.headers);

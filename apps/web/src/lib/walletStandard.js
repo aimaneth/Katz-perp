@@ -8,7 +8,7 @@ import {
   signTransaction
 } from '@katz/sdk';
 
-function bytesToBase64(bytes) {
+export function bytesToBase64(bytes) {
   let bin = '';
   const chunkSize = 0x8000;
   for (let i = 0; i < bytes.length; i += chunkSize) {
@@ -17,7 +17,7 @@ function bytesToBase64(bytes) {
   return btoa(bin);
 }
 
-function base64ToBytes(b64) {
+export function base64ToBytes(b64) {
   const bin = atob(String(b64 || '').trim());
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) {
@@ -275,22 +275,42 @@ export async function signAndSendWithWallet({
     return { ...sent, mode: clusterMode };
   }
 
-  if (wallet.type === 'extension' && wallet.provider) {
+  if (wallet.type === 'extension' && (wallet.provider || wallet.standardWallet)) {
     const wireBytes = new Uint8Array(getTransactionEncoder().encode(compiled));
-    const provider = wallet.provider;
+    const chain = transport?.config?.isMainnet ? 'solana:mainnet' : 'solana:devnet';
+    const stdWallet = wallet.standardWallet || findMatchingStandardWallet(wallet.name || wallet.id);
+    const stdAccount =
+      wallet.standardAccount ||
+      stdWallet?.accounts?.find((a) => a.address === wallet.address) ||
+      stdWallet?.accounts?.[0] ||
+      null;
 
-    if (typeof provider.signTransaction === 'function') {
-      const signed = await provider.signTransaction({ serialize: () => wireBytes });
-      const rawBytes = signed?.serialize ? new Uint8Array(signed.serialize()) : new Uint8Array(signed);
-      const wireBase64 = bytesToBase64(rawBytes);
-      const sent = await transport.sendSignedTransactionBase64(wireBase64, { useEr });
+    if (stdWallet?.features?.['solana:signTransaction'] && stdAccount) {
+      const out = await stdWallet.features['solana:signTransaction'].signTransaction({
+        transaction: wireBytes,
+        account: stdAccount,
+        chain
+      });
+      const first = Array.isArray(out) ? out[0] : out;
+      const rawSigned = first?.signedTransaction ? new Uint8Array(first.signedTransaction) : wireBytes;
+      const sent = await transport.sendSignedTransactionBase64(bytesToBase64(rawSigned), { useEr });
       return { ...sent, mode: clusterMode };
     }
 
-    if (typeof provider.signAndSendTransaction === 'function') {
+    if (stdWallet?.features?.['solana:signAndSendTransaction'] && stdAccount) {
       const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const out = await provider.signAndSendTransaction({ serialize: () => wireBytes });
-      const signature = out?.signature || String(out || '');
+      const out = await stdWallet.features['solana:signAndSendTransaction'].signAndSendTransaction({
+        transaction: wireBytes,
+        account: stdAccount,
+        chain
+      });
+      const first = Array.isArray(out) ? out[0] : out;
+      const sigBytes = first?.signature;
+      const signature = typeof sigBytes === 'string'
+        ? sigBytes
+        : sigBytes
+          ? bytesToBase58(new Uint8Array(sigBytes))
+          : '';
       const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
       return {
         signature,
@@ -299,6 +319,34 @@ export async function signAndSendWithWallet({
         explorerUrl: getSolscanTxUrl(signature, transport.config.id),
         mode: clusterMode
       };
+    }
+
+    const provider = wallet.provider;
+    if (provider && (typeof provider.signTransaction === 'function' || typeof provider.signAndSendTransaction === 'function')) {
+      const { VersionedTransaction } = await import('@solana/web3.js');
+      const vtx = VersionedTransaction.deserialize(wireBytes);
+
+      if (typeof provider.signTransaction === 'function') {
+        const signed = await provider.signTransaction(vtx);
+        const rawBytes = signed?.serialize ? new Uint8Array(signed.serialize()) : new Uint8Array(signed);
+        const wireBase64 = bytesToBase64(rawBytes);
+        const sent = await transport.sendSignedTransactionBase64(wireBase64, { useEr });
+        return { ...sent, mode: clusterMode };
+      }
+
+      if (typeof provider.signAndSendTransaction === 'function') {
+        const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const out = await provider.signAndSendTransaction(vtx);
+        const signature = out?.signature || String(out || '');
+        const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        return {
+          signature,
+          lane: useEr ? 'MagicBlock ER' : transport.config.writeProvider,
+          latencyMs: Math.max(1, Math.round(t1 - t0)),
+          explorerUrl: getSolscanTxUrl(signature, transport.config.id),
+          mode: clusterMode
+        };
+      }
     }
   }
 
@@ -368,26 +416,79 @@ export async function signAndSendSerializedBase64WithWallet({
   }
 
   const provider = wallet.provider;
-  if (provider && typeof provider.signTransaction === 'function') {
-    const signed = await provider.signTransaction({ serialize: () => wireBytes, version: 0 });
-    const rawBytes = signed?.serialize ? new Uint8Array(signed.serialize()) : new Uint8Array(signed);
-    const sent = await transport.sendSignedTransactionBase64(bytesToBase64(rawBytes), { useEr: false });
-    return { ...sent, mode };
-  }
+  if (provider && (typeof provider.signTransaction === 'function' || typeof provider.signAndSendTransaction === 'function')) {
+    const { VersionedTransaction } = await import('@solana/web3.js');
+    const vtx = VersionedTransaction.deserialize(wireBytes);
 
-  if (provider && typeof provider.signAndSendTransaction === 'function') {
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const out = await provider.signAndSendTransaction({ serialize: () => wireBytes, version: 0 });
-    const signature = out?.signature || String(out || '');
-    const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    return {
-      signature,
-      lane: transport.config.writeProvider,
-      latencyMs: Math.max(1, Math.round(t1 - t0)),
-      explorerUrl: getSolscanTxUrl(signature, transport.config.id),
-      mode
-    };
+    if (typeof provider.signTransaction === 'function') {
+      const signed = await provider.signTransaction(vtx);
+      const rawBytes = signed?.serialize ? new Uint8Array(signed.serialize()) : new Uint8Array(signed);
+      const sent = await transport.sendSignedTransactionBase64(bytesToBase64(rawBytes), { useEr: false });
+      return { ...sent, mode };
+    }
+
+    if (typeof provider.signAndSendTransaction === 'function') {
+      const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const out = await provider.signAndSendTransaction(vtx);
+      const signature = out?.signature || String(out || '');
+      const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      return {
+        signature,
+        lane: transport.config.writeProvider,
+        latencyMs: Math.max(1, Math.round(t1 - t0)),
+        explorerUrl: getSolscanTxUrl(signature, transport.config.id),
+        mode
+      };
+    }
   }
 
   throw new Error('Connected wallet does not support Wallet Standard v0 transaction signing.');
+}
+
+/**
+ * Signs an arbitrary off-chain UTF-8 message via Wallet Standard (`solana:signMessage`)
+ * or legacy browser wallet `signMessage`, returning the detached 64-byte Ed25519 signature.
+ */
+export async function signOffchainMessageWithWallet(wallet, messageBytes) {
+  if (!wallet || wallet.type !== 'extension') {
+    throw new Error('Connect a real Solana wallet (Solflare, Phantom, or Backpack) to sign.');
+  }
+  const bytes = messageBytes instanceof Uint8Array
+    ? messageBytes
+    : new TextEncoder().encode(String(messageBytes || ''));
+
+  const stdWallet = wallet.standardWallet || findMatchingStandardWallet(wallet.name || wallet.id);
+  const stdAccount =
+    wallet.standardAccount ||
+    stdWallet?.accounts?.find((a) => a.address === wallet.address) ||
+    stdWallet?.accounts?.[0] ||
+    null;
+
+  if (stdWallet?.features?.['solana:signMessage'] && stdAccount) {
+    const out = await stdWallet.features['solana:signMessage'].signMessage({
+      message: bytes,
+      account: stdAccount
+    });
+    const first = Array.isArray(out) ? out[0] : out;
+    const sig = first?.signature || first;
+    if (sig instanceof Uint8Array || ArrayBuffer.isView(sig) || Array.isArray(sig)) {
+      return new Uint8Array(sig);
+    }
+  }
+
+  const provider = wallet.provider;
+  if (provider && typeof provider.signMessage === 'function') {
+    let out;
+    try {
+      out = await provider.signMessage(bytes, 'utf8');
+    } catch {
+      out = await provider.signMessage(bytes);
+    }
+    const sig = out?.signature || out;
+    if (sig instanceof Uint8Array || ArrayBuffer.isView(sig) || Array.isArray(sig)) {
+      return new Uint8Array(sig);
+    }
+  }
+
+  throw new Error('Connected wallet does not support Solana message signing (solana:signMessage).');
 }

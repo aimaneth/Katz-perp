@@ -4,7 +4,6 @@ import {
   buildJupiterDecreaseTx,
   buildJupiterIncreaseTx,
   buildMainnetSwapTx,
-  fetchDriftUserHistory,
   fetchGlobalTickerStats,
   fetchJupiterPoolInfo,
   fetchJupiterPositions,
@@ -14,9 +13,14 @@ import {
   fetchMainnetSwapQuote,
   fetchMainnetVenueSnapshots,
   fetchMarketCandlesWithSource,
+  fetchPacificaAccountSnapshot,
+  fetchPacificaInfo,
+  fetchPacificaPrices,
+  fetchPacificaUserHistory,
   fetchPythLatestPrices,
   fetchSolanaWalletBalances,
   findMarket,
+  forwardPacificaSignedPost,
   isLiveDeployedProgram,
   resolveActiveEngine,
   submitSwiftOrderPayload
@@ -65,6 +69,7 @@ const ALLOWED_RPC_METHODS = new Set([
 
 let venueCache = { ts: 0, data: null };
 let pricesCache = { ts: 0, data: null };
+let pacificaInfoCache = { ts: 0, data: null };
 const candlesCache = new Map();
 const bookCache = new Map();
 const tradesCache = new Map();
@@ -716,22 +721,19 @@ export async function handleMainnetSwapTxPost(bodyJson = {}, env = {}) {
 export async function handleMainnetHistoryGet(reqUrl, origin, env = {}) {
   try {
     const url = new URL(reqUrl, origin);
-    const owner = (url.searchParams.get('owner') || url.searchParams.get('wallet') || '').trim();
+    const owner = (url.searchParams.get('owner') || url.searchParams.get('wallet') || url.searchParams.get('account') || '').trim();
     const userAccount = (url.searchParams.get('userAccount') || '').trim();
-    const subAccountId = Number(url.searchParams.get('subAccountId') || 0);
     const limit = Number(url.searchParams.get('limit') || 50);
     if (!owner && !userAccount) {
       return {
         status: 400,
         headers: { 'content-type': 'application/json', ...CORS_HEADERS },
-        body: { ok: false, error: 'Missing owner or userAccount query parameter.' }
+        body: { ok: false, error: 'Missing owner or account query parameter.' }
       };
     }
-    const history = await fetchDriftUserHistory(owner || userAccount, {
-      userAccount: userAccount || undefined,
-      subAccountId,
+    const history = await fetchPacificaUserHistory(owner || userAccount, {
       limit,
-      dataApiUrl: env?.DRIFT_DATA_API_URL
+      apiUrl: env?.PACIFICA_API_URL
     });
     return {
       status: 200,
@@ -743,6 +745,94 @@ export async function handleMainnetHistoryGet(reqUrl, origin, env = {}) {
       status: err?.status || 400,
       headers: { 'content-type': 'application/json', ...CORS_HEADERS },
       body: { ok: false, error: err?.message || 'Failed to load Mainnet history' }
+    };
+  }
+}
+
+export async function handleMainnetPacificaInfoGet(env = {}) {
+  try {
+    const now = Date.now();
+    if (pacificaInfoCache.data && now - pacificaInfoCache.ts < 15_000) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: pacificaInfoCache.data
+      };
+    }
+    const apiUrl = env?.PACIFICA_API_URL;
+    const [infoRes, pricesRes] = await Promise.allSettled([
+      fetchPacificaInfo({ apiUrl, timeoutMs: 4500 }),
+      fetchPacificaPrices({ apiUrl, timeoutMs: 4500 })
+    ]);
+    const markets = infoRes.status === 'fulfilled' ? infoRes.value : [];
+    const prices = pricesRes.status === 'fulfilled' ? pricesRes.value : [];
+    const body = { ok: true, count: markets.length, markets, prices, fetchedAt: now };
+    if (markets.length > 0 || prices.length > 0) {
+      pacificaInfoCache = { ts: now, data: body };
+    }
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 502,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to fetch Mainnet market specs' }
+    };
+  }
+}
+
+export async function handleMainnetPacificaSnapshotGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const account = (url.searchParams.get('account') || url.searchParams.get('owner') || url.searchParams.get('wallet') || '').trim();
+    if (!account) {
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Missing account query parameter.' }
+      };
+    }
+    const snapshot = await fetchPacificaAccountSnapshot(account, {
+      apiUrl: env?.PACIFICA_API_URL,
+      timeoutMs: 6500
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: snapshot
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load Cross-Margin account snapshot' }
+    };
+  }
+}
+
+export async function handleMainnetPacificaActionPost(bodyJson = {}, env = {}) {
+  try {
+    const actionPath = bodyJson?.path || bodyJson?.actionPath || '';
+    const payload = bodyJson?.payload && typeof bodyJson.payload === 'object'
+      ? bodyJson.payload
+      : bodyJson;
+    const res = await forwardPacificaSignedPost(actionPath, payload, {
+      apiUrl: env?.PACIFICA_API_URL,
+      apiKey: env?.PACIFICA_API_KEY
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: res
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 502,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Signed Mainnet action failed' }
     };
   }
 }

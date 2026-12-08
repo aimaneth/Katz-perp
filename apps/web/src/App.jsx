@@ -35,7 +35,8 @@ function MainShell() {
     setIsDepositModalOpen,
     depositModalTab,
     isSessionModalOpen,
-    setIsSessionModalOpen
+    setIsSessionModalOpen,
+    isOffline
   } = useKatz();
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -55,6 +56,11 @@ function MainShell() {
 
   return (
     <div className="h-screen h-[100dvh] w-full flex flex-col bg-[#07080b] text-zinc-200 overflow-hidden">
+      {isOffline && (
+        <div className="w-full px-3 py-1 bg-amber-500/15 border-b border-amber-500/25 text-amber-200 text-[11px] font-semibold text-center shrink-0">
+          Network connection offline — live prices &amp; order execution will resume once reconnected.
+        </div>
+      )}
       <TopBar
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenMcp={() => setIsMcpOpen(true)}
@@ -81,20 +87,22 @@ function MainShell() {
       <GlobalBottomBar />
       <MobileBottomNav />
 
-      <Suspense fallback={null}>
-        {isSearchOpen && <MarketSelectorModal isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />}
-        {isConnectModalOpen && <ConnectModal isOpen={isConnectModalOpen} onClose={() => setIsConnectModalOpen(false)} />}
-        {isDepositModalOpen && (
-          <DepositWithdrawModal
-            isOpen={isDepositModalOpen}
-            onClose={() => setIsDepositModalOpen(false)}
-            initialTab={depositModalTab}
-          />
-        )}
-        {isSessionModalOpen && <SessionKeyModal isOpen={isSessionModalOpen} onClose={() => setIsSessionModalOpen(false)} />}
-        {isMcpOpen && <McpModal isOpen={isMcpOpen} onClose={() => setIsMcpOpen(false)} />}
-        {isSettingsOpen && <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />}
-      </Suspense>
+      <ErrorBoundary>
+        <Suspense fallback={null}>
+          {isSearchOpen && <MarketSelectorModal isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />}
+          {isConnectModalOpen && <ConnectModal isOpen={isConnectModalOpen} onClose={() => setIsConnectModalOpen(false)} />}
+          {isDepositModalOpen && (
+            <DepositWithdrawModal
+              isOpen={isDepositModalOpen}
+              onClose={() => setIsDepositModalOpen(false)}
+              initialTab={depositModalTab}
+            />
+          )}
+          {isSessionModalOpen && <SessionKeyModal isOpen={isSessionModalOpen} onClose={() => setIsSessionModalOpen(false)} />}
+          {isMcpOpen && <McpModal isOpen={isMcpOpen} onClose={() => setIsMcpOpen(false)} />}
+          {isSettingsOpen && <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />}
+        </Suspense>
+      </ErrorBoundary>
 
       <ToastContainer />
     </div>

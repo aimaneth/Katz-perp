@@ -57,11 +57,11 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (
-            id.includes('@drift-labs/sdk') ||
             id.includes('@solana/web3.js') ||
-            id.includes('@coral-xyz/anchor')
+            id.includes('tweetnacl') ||
+            id.includes('@solana/kit')
           ) {
-            return 'drift-vendor';
+            return 'solana-vendor';
           }
         },
       },

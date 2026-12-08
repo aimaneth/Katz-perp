@@ -121,58 +121,52 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
               No open positions. Place a Long or Short order to open a position.
             </div>
           ) : (
-            <table className="w-full text-left text-[11px] border-collapse">
-              <thead>
-                <tr className="text-zinc-500 font-medium">
-                  <th className="py-1.5 px-2">Market</th>
-                  <th className="py-1.5 px-2">Size</th>
-                  <th className="py-1.5 px-2">Entry</th>
-                  <th className="py-1.5 px-2">Mark</th>
-                  <th className="py-1.5 px-2">Liq. Price</th>
-                  <th className="py-1.5 px-2">Unrealized PnL</th>
-                  <th className="py-1.5 px-2 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.04]">
+            <>
+              {/* Mobile Compact Cards */}
+              <div className="md:hidden space-y-2">
                 {livePositions.map((pos) => (
-                  <tr key={pos.positionId || `${pos.marketId}-${pos.isLong ? 'L' : 'S'}`} className="hover:bg-white/[0.02]">
-                    <td className="py-2 px-2">
+                  <div
+                    key={pos.positionId || `${pos.marketId}-${pos.isLong ? 'L' : 'S'}-m`}
+                    className="katz-surface rounded-xl p-2.5 space-y-2 text-[11px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => setActiveMarketId(pos.marketId)}
-                        className="font-bold text-white hover:underline cursor-pointer"
+                        className="font-bold text-white flex items-center gap-1.5 cursor-pointer"
                       >
-                        {pos.pair}
+                        <span>{pos.pair}</span>
+                        <span className={`text-[10px] font-extrabold ${pos.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {pos.isLong ? 'LONG' : 'SHORT'} {Number(pos.leverage || 1).toFixed(1).replace(/\.0$/, '')}x
+                        </span>
                       </button>
-                      <span className="ml-2 text-zinc-500">{Number(pos.leverage || 1).toFixed(1).replace(/\.0$/, '')}x</span>
-                    </td>
-                    <td className={`py-2 px-2 font-semibold ${pos.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {pos.isLong ? '+' : '-'}{pos.sizeBase.toFixed(2)} ({formatUsd(pos.notionalUsd)})
-                    </td>
-                    <td className="py-2 px-2 text-zinc-200">${formatPrice(pos.entryPrice)}</td>
-                    <td className="py-2 px-2 text-zinc-200">{pos.markPrice > 0 ? `$${formatPrice(pos.markPrice)}` : '—'}</td>
-                    <td className="py-2 px-2 text-zinc-400">{pos.liqPrice > 0 ? `$${formatPrice(pos.liqPrice)}` : '—'}</td>
-                    <td className={`py-2 px-2 font-bold ${pos.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {formatSignedUsd(pos.unrealizedPnl)} ({pos.roePct >= 0 ? '+' : ''}{pos.roePct.toFixed(1)}%)
-                    </td>
-                    <td className="py-2 px-2 text-right space-x-1.5">
+                      <span className={`font-bold ${pos.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {formatSignedUsd(pos.unrealizedPnl)} ({pos.roePct >= 0 ? '+' : ''}{pos.roePct.toFixed(1)}%)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 text-[10px] text-zinc-400">
+                      <div>
+                        <span className="block text-zinc-500">Notional</span>
+                        <span className="text-zinc-200 font-semibold">{formatUsd(pos.notionalUsd)}</span>
+                      </div>
+                      <div>
+                        <span className="block text-zinc-500">Entry / Mark</span>
+                        <span className="text-zinc-200 font-semibold">${formatPrice(pos.entryPrice)}</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="block text-zinc-500">Liq.</span>
+                        <span className="text-zinc-300 font-semibold">{pos.liqPrice > 0 ? `$${formatPrice(pos.liqPrice)}` : '—'}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
                       <button
                         type="button"
                         onClick={() => openPnlModal(pos)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 cursor-pointer"
-                        title="Generate Monochrome PnL Share Card"
+                        className="px-2 py-1 rounded bg-white/[0.06] text-zinc-200 font-semibold cursor-pointer"
                       >
-                        <ImageIcon className="w-3 h-3" />
-                        <span>PnL</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => copyPositionBlink(pos)}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 cursor-pointer"
-                        title="Copy 1-click Copy-Trade Solana Blink URL"
-                      >
-                        <Share2 className="w-3 h-3" />
-                        <span>Blink</span>
+                        PnL
                       </button>
                       {!(isMainnetJupiter && pos.positionPubkey) && (
                         <button
@@ -182,53 +176,153 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                             setTpInput(pos.tpPrice ? String(pos.tpPrice) : '');
                             setSlInput(pos.slPrice ? String(pos.slPrice) : '');
                           }}
-                          className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 cursor-pointer"
+                          className="px-2 py-1 rounded bg-white/[0.06] text-zinc-200 font-semibold cursor-pointer"
                         >
                           TP/SL
                         </button>
                       )}
                       {isMainnetDrift && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => closePosition(pos, 0.25)}
-                            className="px-1.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
-                            title="Close 25% of position"
-                          >
-                            25%
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => closePosition(pos, 0.5)}
-                            className="px-1.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
-                            title="Close 50% of position"
-                          >
-                            50%
-                          </button>
-                        </>
+                        <button
+                          type="button"
+                          onClick={() => closePosition(pos, 0.5)}
+                          className="px-2 py-1 rounded bg-white/[0.06] text-zinc-300 font-semibold cursor-pointer"
+                        >
+                          50%
+                        </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => closePosition(pos, 1)}
-                        className="px-2 py-1 rounded bg-white/[0.1] hover:bg-white/[0.2] text-white font-semibold cursor-pointer"
-                      >
-                        Close
-                      </button>
                       {!isMainnetJupiter && (
                         <button
                           type="button"
                           onClick={() => reversePosition(pos)}
-                          className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.14] text-zinc-200 hover:text-white cursor-pointer"
-                          title="Close & open opposite side (2x market flip)"
+                          className="px-2 py-1 rounded bg-white/[0.06] text-zinc-200 font-semibold cursor-pointer"
                         >
                           Reverse
                         </button>
                       )}
-                    </td>
-                  </tr>
+                      <button
+                        type="button"
+                        onClick={() => closePosition(pos, 1)}
+                        className="ml-auto px-2.5 py-1 rounded bg-white/[0.12] text-white font-bold cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block">
+                <table className="w-full text-left text-[11px] border-collapse">
+                  <thead>
+                    <tr className="text-zinc-500 font-medium">
+                      <th className="py-1.5 px-2">Market</th>
+                      <th className="py-1.5 px-2">Size</th>
+                      <th className="py-1.5 px-2">Entry</th>
+                      <th className="py-1.5 px-2">Mark</th>
+                      <th className="py-1.5 px-2">Liq. Price</th>
+                      <th className="py-1.5 px-2">Unrealized PnL</th>
+                      <th className="py-1.5 px-2 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.04]">
+                    {livePositions.map((pos) => (
+                      <tr key={pos.positionId || `${pos.marketId}-${pos.isLong ? 'L' : 'S'}`} className="hover:bg-white/[0.02]">
+                        <td className="py-2 px-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveMarketId(pos.marketId)}
+                            className="font-bold text-white hover:underline cursor-pointer"
+                          >
+                            {pos.pair}
+                          </button>
+                          <span className="ml-2 text-zinc-500">{Number(pos.leverage || 1).toFixed(1).replace(/\.0$/, '')}x</span>
+                        </td>
+                        <td className={`py-2 px-2 font-semibold ${pos.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {pos.isLong ? '+' : '-'}{pos.sizeBase.toFixed(2)} ({formatUsd(pos.notionalUsd)})
+                        </td>
+                        <td className="py-2 px-2 text-zinc-200">${formatPrice(pos.entryPrice)}</td>
+                        <td className="py-2 px-2 text-zinc-200">{pos.markPrice > 0 ? `$${formatPrice(pos.markPrice)}` : '—'}</td>
+                        <td className="py-2 px-2 text-zinc-400">{pos.liqPrice > 0 ? `$${formatPrice(pos.liqPrice)}` : '—'}</td>
+                        <td className={`py-2 px-2 font-bold ${pos.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {formatSignedUsd(pos.unrealizedPnl)} ({pos.roePct >= 0 ? '+' : ''}{pos.roePct.toFixed(1)}%)
+                        </td>
+                        <td className="py-2 px-2 text-right space-x-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openPnlModal(pos)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 cursor-pointer"
+                            title="Generate Monochrome PnL Share Card"
+                          >
+                            <ImageIcon className="w-3 h-3" />
+                            <span>PnL</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyPositionBlink(pos)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 cursor-pointer"
+                            title="Copy 1-click Copy-Trade Solana Blink URL"
+                          >
+                            <Share2 className="w-3 h-3" />
+                            <span>Blink</span>
+                          </button>
+                          {!(isMainnetJupiter && pos.positionPubkey) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setTpslTarget(pos);
+                                setTpInput(pos.tpPrice ? String(pos.tpPrice) : '');
+                                setSlInput(pos.slPrice ? String(pos.slPrice) : '');
+                              }}
+                              className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 cursor-pointer"
+                            >
+                              TP/SL
+                            </button>
+                          )}
+                          {isMainnetDrift && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => closePosition(pos, 0.25)}
+                                className="px-1.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
+                                title="Close 25% of position"
+                              >
+                                25%
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => closePosition(pos, 0.5)}
+                                className="px-1.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
+                                title="Close 50% of position"
+                              >
+                                50%
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => closePosition(pos, 1)}
+                            className="px-2 py-1 rounded bg-white/[0.1] hover:bg-white/[0.2] text-white font-semibold cursor-pointer"
+                          >
+                            Close
+                          </button>
+                          {!isMainnetJupiter && (
+                            <button
+                              type="button"
+                              onClick={() => reversePosition(pos)}
+                              className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.14] text-zinc-200 hover:text-white cursor-pointer"
+                              title="Close & open opposite side (2x market flip)"
+                            >
+                              Reverse
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )
         )}
 
@@ -238,42 +332,70 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
               No resting orders.
             </div>
           ) : (
-            <table className="w-full text-left text-[11px]">
-              <thead>
-                <tr className="text-zinc-500 font-medium">
-                  <th className="py-1.5 px-2">Market</th>
-                  <th className="py-1.5 px-2">Type</th>
-                  <th className="py-1.5 px-2">Side</th>
-                  <th className="py-1.5 px-2">Size</th>
-                  <th className="py-1.5 px-2">Price / Trigger</th>
-                  <th className="py-1.5 px-2">TIF</th>
-                  <th className="py-1.5 px-2 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.04]">
+            <>
+              <div className="md:hidden space-y-2">
                 {openOrders.map((o) => (
-                  <tr key={o.id}>
-                    <td className="py-2 px-2 font-bold text-white">{o.pair}</td>
-                    <td className="py-2 px-2 text-zinc-400">{o.type || 'LIMIT'}</td>
-                    <td className={`py-2 px-2 font-semibold ${o.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {o.isLong ? 'Bid' : 'Ask'}
-                    </td>
-                    <td className="py-2 px-2 text-zinc-200">{Number(o.sizeBase || 0).toFixed(3)}</td>
-                    <td className="py-2 px-2 text-zinc-200">${formatPrice(o.triggerPrice || o.price || 0)}</td>
-                    <td className="py-2 px-2 text-zinc-400">{String(o.tif || 'GTC').toUpperCase()}</td>
-                    <td className="py-2 px-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => cancelOrder(o)}
-                        className="px-2 py-1 rounded bg-white/[0.08] text-zinc-200 hover:text-white cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </td>
-                  </tr>
+                  <div key={`${o.id}-m`} className="katz-surface rounded-xl p-2.5 flex items-center justify-between gap-2 text-[11px]">
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-white flex items-center gap-1.5">
+                        <span>{o.pair}</span>
+                        <span className={o.isLong ? 'text-emerald-400' : 'text-rose-400'}>
+                          {o.isLong ? 'Bid' : 'Ask'} · {o.type || 'LIMIT'}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-zinc-400">
+                        {Number(o.sizeBase || 0).toFixed(3)} @ ${formatPrice(o.triggerPrice || o.price || 0)} · {String(o.tif || 'GTC').toUpperCase()}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => cancelOrder(o)}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.08] text-zinc-200 font-semibold cursor-pointer shrink-0"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+              <div className="hidden md:block">
+                <table className="w-full text-left text-[11px]">
+                  <thead>
+                    <tr className="text-zinc-500 font-medium">
+                      <th className="py-1.5 px-2">Market</th>
+                      <th className="py-1.5 px-2">Type</th>
+                      <th className="py-1.5 px-2">Side</th>
+                      <th className="py-1.5 px-2">Size</th>
+                      <th className="py-1.5 px-2">Price / Trigger</th>
+                      <th className="py-1.5 px-2">TIF</th>
+                      <th className="py-1.5 px-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.04]">
+                    {openOrders.map((o) => (
+                      <tr key={o.id}>
+                        <td className="py-2 px-2 font-bold text-white">{o.pair}</td>
+                        <td className="py-2 px-2 text-zinc-400">{o.type || 'LIMIT'}</td>
+                        <td className={`py-2 px-2 font-semibold ${o.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {o.isLong ? 'Bid' : 'Ask'}
+                        </td>
+                        <td className="py-2 px-2 text-zinc-200">{Number(o.sizeBase || 0).toFixed(3)}</td>
+                        <td className="py-2 px-2 text-zinc-200">${formatPrice(o.triggerPrice || o.price || 0)}</td>
+                        <td className="py-2 px-2 text-zinc-400">{String(o.tif || 'GTC').toUpperCase()}</td>
+                        <td className="py-2 px-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => cancelOrder(o)}
+                            className="px-2 py-1 rounded bg-white/[0.08] text-zinc-200 hover:text-white cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )
         )}
 
@@ -493,8 +615,8 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
 
       {/* TP/SL Editor Modal */}
       {tpslTarget && (
-        <div className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setTpslTarget(null)}>
-          <div className="w-full max-w-sm katz-panel rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setTpslTarget(null)}>
+          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto katz-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <span className="font-bold text-white text-sm">Set TP / SL · {tpslTarget.pair}</span>
               <button type="button" onClick={() => setTpslTarget(null)} className="text-zinc-400 hover:text-white cursor-pointer">
@@ -535,8 +657,8 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
 
       {/* PnL Share Card Modal */}
       {pnlTarget && pnlDataUrl && (
-        <div className="fixed inset-0 z-[105] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setPnlTarget(null)}>
-          <div className="w-full max-w-xl katz-panel rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[105] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setPnlTarget(null)}>
+          <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <span className="font-bold text-white text-sm">Share PnL Card · {pnlTarget.pair || pnlTarget.marketId}</span>
               <button type="button" onClick={() => setPnlTarget(null)} className="text-zinc-400 hover:text-white cursor-pointer">

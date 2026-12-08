@@ -46,8 +46,11 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
     } else {
       setTab(initialTab || 'deposit');
     }
+    if (isMainnetDrift) {
+      setAsset('USDC');
+    }
     setAmount('');
-  }, [isOpen, initialTab, isMainnetJupiter]);
+  }, [isOpen, initialTab, isMainnetJupiter, isMainnetDrift]);
 
   useEffect(() => {
     if (!isOpen || tab !== 'swap') return undefined;
@@ -101,8 +104,10 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
   const depositedBalanceFor = (sym) =>
     sym === 'USDC' ? collateral.usdc : sym === 'SOL' ? collateral.sol : collateral.jitosol;
 
-  const availableForCurrentTab = isMainnetDrift && tab === 'deposit'
-    ? walletBalanceFor(asset)
+  const availableForCurrentTab = isMainnetDrift
+    ? tab === 'deposit'
+      ? mainnetBalances.usdc
+      : Number(driftAccount.margin?.availableToWithdraw ?? collateral.usdc ?? 0)
     : depositedBalanceFor(asset);
 
   const flipSwapPair = () => {
@@ -146,10 +151,10 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
 
   if (isMainnetJupiter) {
     return createPortal(
-      <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
+      <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md katz-panel rounded-2xl p-5 space-y-4 text-xs"
+          className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
         >
           <div className="flex items-center justify-between">
             <span className="text-sm font-extrabold text-white">Connected Mainnet Wallet</span>
@@ -179,9 +184,19 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
           {tab === 'swap' ? (
             <form onSubmit={submitMainForm} className="space-y-3">
               <div className="katz-surface rounded-xl p-3 space-y-2">
-                <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
                   <span>Pay Asset</span>
-                  <span>Wallet: {walletBalanceFor(swapFrom).toFixed(4)} {swapFrom}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const bal = walletBalanceFor(swapFrom);
+                      const safe = swapFrom === 'SOL' ? Math.max(0, bal - 0.025) : bal;
+                      setSwapAmount(safe > 0 ? safe.toFixed(4) : '0');
+                    }}
+                    className="hover:text-white cursor-pointer"
+                  >
+                    Max: {walletBalanceFor(swapFrom).toFixed(4)} {swapFrom}
+                  </button>
                 </div>
                 <div className="flex items-center gap-2">
                   <select
@@ -292,11 +307,11 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
   }
 
   return createPortal(
-    <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
       <form
         onSubmit={submitMainForm}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md katz-panel rounded-2xl p-5 space-y-4 text-xs"
+        className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
       >
         <div className="flex items-center justify-between">
           <span className="text-sm font-extrabold text-white">
@@ -334,7 +349,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                   type="button"
                   onClick={() => {
                     const bal = walletBalanceFor(swapFrom);
-                    const safe = swapFrom === 'SOL' ? Math.max(0, bal - 0.02) : bal;
+                    const safe = swapFrom === 'SOL' ? Math.max(0, bal - 0.025) : bal;
                     setSwapAmount(safe > 0 ? safe.toFixed(4) : '0');
                   }}
                   className="text-zinc-300 hover:text-white cursor-pointer"
@@ -460,26 +475,45 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-3 gap-1.5">
-              {['USDC', 'SOL', 'jitoSOL'].map((sym) => (
+            {isMainnetDrift ? (
+              <div className="katz-surface rounded-xl p-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <CoinIcon symbol="USDC" size="w-6 h-6" />
+                  <div>
+                    <div className="font-bold text-white">USD Coin (USDC)</div>
+                    <div className="text-[10px] text-zinc-400">Cross-Margin Vault · 100% Weight</div>
+                  </div>
+                </div>
                 <button
-                  key={sym}
                   type="button"
-                  onClick={() => setAsset(sym)}
-                  className={`py-2 px-2 rounded-xl font-bold cursor-pointer ${
-                    asset === sym ? 'bg-zinc-100 text-zinc-950' : 'katz-surface text-zinc-300'
-                  }`}
+                  onClick={() => setTab('swap')}
+                  className="px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[11px] font-semibold text-zinc-100 cursor-pointer shrink-0"
                 >
-                  <div className="flex items-center justify-center gap-1.5">
-                    <CoinIcon symbol={sym} size="w-4 h-4" />
-                    <span>{sym}</span>
-                  </div>
-                  <div className={`text-[10px] ${asset === sym ? 'text-zinc-600' : 'text-zinc-500'}`}>
-                    Weight {weights[sym]}
-                  </div>
+                  Swap SOL → USDC
                 </button>
-              ))}
-            </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-1.5">
+                {['USDC', 'SOL', 'jitoSOL'].map((sym) => (
+                  <button
+                    key={sym}
+                    type="button"
+                    onClick={() => setAsset(sym)}
+                    className={`py-2 px-2 rounded-xl font-bold cursor-pointer ${
+                      asset === sym ? 'bg-zinc-100 text-zinc-950' : 'katz-surface text-zinc-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-center gap-1.5">
+                      <CoinIcon symbol={sym} size="w-4 h-4" />
+                      <span>{sym}</span>
+                    </div>
+                    <div className={`text-[10px] ${asset === sym ? 'text-zinc-600' : 'text-zinc-500'}`}>
+                      Weight {weights[sym]}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <div className="flex justify-between text-zinc-400 tabular-nums">
@@ -488,14 +522,14 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                   type="button"
                   onClick={() => {
                     const max = isMainnetDrift && tab === 'deposit' && asset === 'SOL'
-                      ? Math.max(0, availableForCurrentTab - 0.05)
+                      ? Math.max(0, availableForCurrentTab - 0.025)
                       : availableForCurrentTab;
                     setAmount(max > 0 ? String(Number(max.toFixed(asset === 'USDC' ? 2 : 4))) : '0');
                   }}
                   className="hover:text-white cursor-pointer"
                 >
-                  {isMainnetDrift ? (tab === 'deposit' ? 'Wallet:' : 'Deposited:') : 'Available:'}{' '}
-                  {availableForCurrentTab.toFixed(isMainnetDrift ? 4 : 2)} {asset}
+                  {isMainnetDrift ? (tab === 'deposit' ? 'Wallet:' : 'Withdrawable:') : 'Available:'}{' '}
+                  {availableForCurrentTab.toFixed(asset === 'USDC' ? 2 : 4)} {asset}
                 </button>
               </div>
               <input
@@ -504,7 +538,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                 required
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                placeholder={asset === 'USDC' ? '100.00' : '0.50'}
+                placeholder={isMainnetDrift ? (tab === 'deposit' ? 'Min 10.00 USDC' : 'Min 1.00 USDC') : asset === 'USDC' ? '100.00' : '0.50'}
                 className="w-full katz-input px-3 py-2.5 rounded-xl text-white font-bold text-sm tabular-nums"
               />
               {isMainnetDrift && (
@@ -514,11 +548,8 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                       key={pct}
                       type="button"
                       onClick={() => {
-                        const baseMax = tab === 'deposit' && asset === 'SOL'
-                          ? Math.max(0, availableForCurrentTab - 0.05)
-                          : availableForCurrentTab;
-                        const val = (baseMax * pct) / 100;
-                        setAmount(val > 0 ? String(Number(val.toFixed(asset === 'USDC' ? 2 : 4))) : '0');
+                        const val = (availableForCurrentTab * pct) / 100;
+                        setAmount(val > 0 ? String(Number(val.toFixed(2))) : '0');
                       }}
                       className="py-1 rounded-lg katz-surface text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
                     >
@@ -533,16 +564,20 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
               {isMainnetDrift ? (
                 <>
                   <div className="flex justify-between">
-                    <span>Cross-Margin Buying Power</span>
+                    <span>Cross-Margin Equity</span>
                     <span className="text-zinc-100 font-bold">{formatUsd(collateralValuation.weightedUsd)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span>Deposited {asset}</span>
-                    <span className="text-zinc-300">{depositedBalanceFor(asset).toFixed(4)} {asset}</span>
+                    <span>Deposited USDC</span>
+                    <span className="text-zinc-300">{depositedBalanceFor('USDC').toFixed(2)} USDC</span>
                   </div>
-                  {!driftAccount.userExists && tab === 'deposit' && (
+                  {tab === 'deposit' ? (
                     <div className="text-zinc-300 pt-1">
-                      First deposit initializes your Cross-Margin account (~0.035 SOL recoverable Solana rent).
+                      Minimum deposit: $10.00 USDC. Settled directly on Solana Mainnet (~0.00001 SOL network fee).
+                    </div>
+                  ) : (
+                    <div className="text-zinc-300 pt-1">
+                      Minimum $1.00 USDC · $1.00 network fee applies. Withdrawals require your main wallet signature.
                     </div>
                   )}
                 </>

@@ -1,14 +1,15 @@
 export const ENGINE_MODES = {
   KATZ_SLAB: 'katz-slab',
-  DRIFT_PERPS: 'drift-perps',
-  JUPITER_PERPS: 'jupiter-perps'
+  PACIFICA_PERPS: 'pacifica-perps',
+  JUPITER_PERPS: 'jupiter-perps',
+  DRIFT_PERPS: 'pacifica-perps'
 };
 
 /**
  * Selects the execution engine adapter based on active cluster and configuration.
  * - `devnet`: always runs Katz's native Pinocchio Rust Slab + MagicBlock ER engine.
- * - `mainnet-beta`: runs `drift-perps` (cross-margin + 38+ markets + limit/TP-SL + Builder Codes)
- *   by default, with `jupiter-perps` or `katz-slab` selectable via `VITE_MAINNET_ENGINE`.
+ * - `mainnet-beta`: runs `pacifica-perps` (cross-margin + 38 live markets + Limit/TP-SL + Builder Codes)
+ *   by default, with `jupiter-perps` (100x pool) or `katz-slab` selectable at runtime or via `VITE_MAINNET_ENGINE`.
  */
 export function resolveActiveEngine(cluster = 'devnet', env = {}) {
   if (cluster !== 'mainnet-beta') {
@@ -24,9 +25,10 @@ export function resolveActiveEngine(cluster = 'devnet', env = {}) {
   if (override === ENGINE_MODES.JUPITER_PERPS) {
     return ENGINE_MODES.JUPITER_PERPS;
   }
-  return ENGINE_MODES.DRIFT_PERPS;
+  return ENGINE_MODES.PACIFICA_PERPS;
 }
 
+export * from './pacifica.js';
 export * from './jupiterPerps.js';
 export * from './swap.js';
 export * from './driftHistory.js';

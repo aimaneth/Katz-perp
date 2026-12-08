@@ -33,8 +33,12 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     networkStats,
     selectedLimitPrice,
     setSelectedLimitPrice,
+    isMainnetLive,
     isMainnetDrift,
     isMainnetJupiter,
+    mainnetVenue,
+    setMainnetVenue,
+    updateMarketMarginMode,
     driftAccount,
     mainnetDelegate,
     openDepositModal,
@@ -225,33 +229,67 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
       {/* Top Controls: Engine / Margin Mode / Leverage / Session */}
       <div className="p-3 space-y-2.5 bg-white/[0.015] relative">
         {isMainnetEngine ? (
-          <div className="flex items-center justify-between gap-2">
-            <div className="h-8 px-2.5 rounded-lg katz-surface text-[11px] font-semibold text-zinc-200 flex items-center gap-2 flex-1 min-w-0">
-              <span className="text-zinc-500">{isMainnetDrift ? 'Cross' : 'Engine'}</span>
-              <span className="truncate">{isMainnetDrift ? 'Katz Cross-Margin' : 'Katz Mainnet'}</span>
-            </div>
-            {isMainnetDrift && (
+          <div className="space-y-2">
+            {isMainnetLive && (
+              <div className="grid grid-cols-2 p-0.5 rounded-lg bg-[#0b0d13] text-[10px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setMainnetVenue('pacifica-perps')}
+                  className={`py-1.5 rounded-md cursor-pointer transition-colors ${
+                    mainnetVenue !== 'jupiter-perps' ? 'bg-white/[0.1] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                  }`}
+                >
+                  Cross-Margin · 38
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMainnetVenue('jupiter-perps')}
+                  className={`py-1.5 rounded-md cursor-pointer transition-colors ${
+                    mainnetVenue === 'jupiter-perps' ? 'bg-white/[0.1] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                  }`}
+                >
+                  100x Pool · 3
+                </button>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-1.5">
+              {isMainnetDrift ? (
+                <button
+                  type="button"
+                  onClick={() => updateMarketMarginMode(activeMarket.id, activeMarketLeverage.isCross)}
+                  className="h-8 px-2.5 rounded-lg katz-surface text-[11px] font-semibold text-zinc-200 hover:text-white cursor-pointer"
+                  title="Toggle Cross vs Isolated Margin"
+                >
+                  {activeMarketLeverage.isCross ? 'Cross' : 'Isolated'}
+                </button>
+              ) : (
+                <div className="h-8 px-2.5 rounded-lg katz-surface text-[11px] font-semibold text-zinc-200 flex items-center flex-1 min-w-0">
+                  <span className="truncate">Isolated Pool</span>
+                </div>
+              )}
+              {isMainnetDrift && (
+                <button
+                  type="button"
+                  onClick={() => setIsSessionModalOpen(true)}
+                  className={`h-8 px-2.5 rounded-lg katz-surface font-semibold flex-1 flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                    mainnetDelegate.active ? 'text-emerald-400 bg-white/[0.08]' : 'text-zinc-400 hover:text-white'
+                  }`}
+                  title="Zero-Gas 1-Click Agent Key"
+                >
+                  <Zap className="w-3 h-3" />
+                  <span>{mainnetDelegate.active ? '1-Click On' : '1-Click Free'}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setIsSessionModalOpen(true)}
-                className={`h-8 px-2.5 rounded-lg katz-surface font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
-                  mainnetDelegate.active ? 'text-emerald-400 bg-white/[0.08]' : 'text-zinc-400 hover:text-white'
-                }`}
-                title="Instant 1-Click Mainnet Delegate Authority"
+                onClick={() => setShowLevModal((v) => !v)}
+                disabled={!isMainnetSupported}
+                className="h-8 px-3 rounded-lg katz-surface text-zinc-100 hover:text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer tabular-nums disabled:opacity-50"
               >
-                <Zap className="w-3 h-3" />
-                <span>{mainnetDelegate.active ? '1-Click On' : '1-Click'}</span>
+                <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
+                <span>{Math.min(maxLev, lev)}x</span>
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setShowLevModal((v) => !v)}
-              disabled={!isMainnetSupported}
-              className="h-8 px-3 rounded-lg katz-surface text-zinc-100 hover:text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer tabular-nums disabled:opacity-50"
-            >
-              <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
-              <span>{Math.min(maxLev, lev)}x</span>
-            </button>
+            </div>
           </div>
         ) : (
           <>
@@ -355,17 +393,32 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
       {isMainnetEngine && !isMainnetSupported ? (
         <div className="flex-1 p-3.5 flex flex-col justify-between space-y-4">
           <div className="katz-surface rounded-xl p-3.5 space-y-2.5">
-            <div className="text-xs font-bold text-white">{activeMarket?.pair} is on Devnet · Beta</div>
+            <div className="text-xs font-bold text-white">
+              {isMainnetJupiter && isDriftMarket
+                ? `${activeMarket?.pair} Trades on Cross-Margin Book`
+                : `${activeMarket?.pair} is on Devnet · Beta`}
+            </div>
             <p className="text-[11px] leading-relaxed text-zinc-400">
-              {isMainnetDrift
-                ? 'Mainnet Live supports 38 continuous perpetual markets. Switch to Devnet · Beta to trade [0, $1.00] bounded outcome contracts.'
-                : 'Mainnet Live currently supports SOL-PERP, BTC-PERP, and ETH-PERP up to 100x. Switch to Devnet · Beta to trade bounded [0, $1.00] outcome perps.'}
+              {isMainnetJupiter && isDriftMarket
+                ? `${activeMarket?.pair} is available live on the 38-market Cross-Margin Book. The 100x Instant Pool supports SOL-PERP, BTC-PERP, and ETH-PERP.`
+                : isMainnetDrift
+                  ? 'Mainnet Live supports 38 continuous perpetual markets. Switch to Devnet · Beta to trade [0, $1.00] bounded outcome contracts.'
+                  : '100x Instant Pool supports SOL-PERP, BTC-PERP, and ETH-PERP. Switch to Cross-Margin for 38 markets or Devnet for bounded outcomes.'}
             </p>
             <div className="grid grid-cols-1 gap-2 pt-1">
+              {isMainnetJupiter && isDriftMarket && (
+                <button
+                  type="button"
+                  onClick={() => setMainnetVenue('pacifica-perps')}
+                  className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs cursor-pointer transition-colors"
+                >
+                  Trade {activeMarket?.pair} on Cross-Margin
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => switchClusterMode('devnet')}
-                className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs cursor-pointer transition-colors"
+                className="w-full py-2.5 rounded-xl katz-surface hover:bg-white/[0.08] text-zinc-100 font-bold text-xs cursor-pointer transition-colors"
               >
                 Switch to Devnet · Beta
               </button>
@@ -651,10 +704,22 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
           </button>
         )}
 
+        {isMainnetDrift && !reduceOnly && sizeUsd > 0 && sizeUsd < 10 && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-300 font-semibold">
+            Minimum order notional on Cross-Margin Book is $10.00 USD.
+          </div>
+        )}
+
+        {isMainnetJupiter && wallet.isConnected && mainnetBalances.sol < 0.008 && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-300 font-semibold">
+            Low SOL balance ({mainnetBalances.sol.toFixed(4)} SOL). Keep at least 0.01 SOL for Mainnet tx fees.
+          </div>
+        )}
+
         {/* Primary Submit Button */}
         <button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || (isMainnetDrift && !reduceOnly && sizeUsd > 0 && sizeUsd < 10)}
           className={`w-full py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-50 ${
             !wallet.isConnected
               ? 'bg-zinc-100 text-zinc-950 hover:bg-white'
@@ -708,12 +773,12 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               <div className="flex justify-between">
                 <span>Order Routing</span>
                 <span className="text-zinc-200 font-semibold">
-                  {driftAccount.builderStatus?.builderApproved && limitTif !== 'Alo' ? 'Gasless + Cross-Margin' : 'On-Chain Cross-Margin'}
+                  {mainnetDelegate.active ? '0-Gas Agent Signature' : 'Wallet Signature'}
                 </span>
               </div>
               <div className="flex justify-between">
                 <span>Taker / Maker Est.</span>
-                <span className="text-zinc-200 font-semibold">~0.03% – 0.10%</span>
+                <span className="text-zinc-200 font-semibold">0.04% / 0.015%</span>
               </div>
             </>
           ) : (

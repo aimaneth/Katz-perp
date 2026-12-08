@@ -6,10 +6,11 @@
  * and tail solvency/ADL risk head-to-head against Katz's Sharded Slab + Prop-AMM.
  */
 
+import { fetchPacificaPrices } from './engines/pacifica.js';
 import { KATZ_MARKETS } from './markets.js';
 import { quotePropAmm } from './math.js';
 
-export const DRIFT_DATA_API_URL = 'https://data.api.drift.trade/contracts';
+export const DRIFT_DATA_API_URL = 'https://api.pacifica.fi/api/v1/info/prices';
 const OKX_TICKERS_URL = 'https://www.okx.com/api/v5/market/tickers?instType=SWAP';
 const HL_INFO_URL = 'https://api.hyperliquid.xyz/info';
 export const JUPITER_PERPS_MARKETS = new Set(['SOL-PERP', 'BTC-PERP', 'ETH-PERP']);
@@ -95,14 +96,13 @@ async function fetchJsonAbort(url, opts = {}, timeoutMs = 2500) {
  *    so live venue comparisons never stall if Drift's central indexer is unreachable.
  */
 export async function fetchMainnetVenueSnapshots({
-  driftApiUrl = DRIFT_DATA_API_URL,
   timeoutMs = 2500
 } = {}) {
   const fallback = createReferenceVenueSnapshots();
   if (typeof fetch !== 'function') return fallback;
 
-  const [driftJson, okxJson, hlJson] = await Promise.all([
-    fetchJsonAbort(driftApiUrl, {}, Math.min(timeoutMs, 2000)),
+  const [pacRows, okxJson, hlJson] = await Promise.all([
+    fetchPacificaPrices({ timeoutMs: Math.min(timeoutMs, 2400) }).catch(() => []),
     fetchJsonAbort(OKX_TICKERS_URL, {}, timeoutMs),
     fetchJsonAbort(
       HL_INFO_URL,
@@ -115,56 +115,13 @@ export async function fetchMainnetVenueSnapshots({
     )
   ]);
 
-  const rows = Array.isArray(driftJson)
-    ? driftJson
-    : Array.isArray(driftJson?.contracts)
-      ? driftJson.contracts
-      : [];
-
-  let liveHits = 0;
-  for (const row of rows) {
-    const ticker = String(row?.ticker_id || row?.symbol || '').toUpperCase();
-    const mapEntry = DRIFT_TICKER_TO_KATZ.get(ticker);
-    if (!mapEntry) continue;
-
-    const div = mapEntry.divisor;
-    const bid = Number(row.bid || 0) / div;
-    const ask = Number(row.ask || 0) / div;
-    const last = Number(row.last_price || 0) / div;
-    const mid = bid > 0 && ask > 0 ? (bid + ask) / 2 : last;
-    const spreadBps =
-      bid > 0 && ask > 0 && mid > 0
-        ? Math.max(0.5, ((ask - bid) / mid) * 10_000)
-        : BASELINE_DRIFT[mapEntry.katzId]?.spreadBps || 4.0;
-    const rawFunding = Number(row.funding_rate);
-    const funding1hPct = Number.isFinite(rawFunding)
-      ? rawFunding * 100
-      : BASELINE_DRIFT[mapEntry.katzId]?.funding1hPct || 0.0012;
-    const oiUsd = Number(row.open_interest || 0) * (mid > 0 ? mid : 1);
-    const volUsd = Number(row.base_volume || 0) * (mid > 0 ? mid : 1);
-
-    fallback.drift[mapEntry.katzId] = {
-      marketId: mapEntry.katzId,
-      venue: 'Drift Mainnet',
-      lastPrice: last > 0 ? last : null,
-      bid: bid > 0 ? bid : null,
-      ask: ask > 0 ? ask : null,
-      spreadBps: Number(spreadBps.toFixed(2)),
-      takerFeeBps: 10.0,
-      funding1hPct: Number(funding1hPct.toFixed(4)),
-      openInterestUsd: oiUsd > 0 ? oiUsd : null,
-      volume24hUsd: volUsd > 0 ? volUsd : null
-    };
-    liveHits += 1;
+  const pacMap = new Map();
+  if (Array.isArray(pacRows)) {
+    for (const row of pacRows) {
+      if (row?.symbol) pacMap.set(row.symbol, row);
+    }
   }
 
-  if (liveHits > 0) {
-    fallback.source = 'Drift Mainnet Live';
-    fallback.fetchedAt = Date.now();
-    return fallback;
-  }
-
-  // Fallback to live OKX SWAP + Hyperliquid L1 telemetry when Drift REST is unreachable
   const okxMap = new Map();
   if (Array.isArray(okxJson?.data)) {
     for (const r of okxJson.data) {
@@ -183,35 +140,43 @@ export async function fetchMainnetVenueSnapshots({
   let globalHits = 0;
   for (const m of KATZ_MARKETS) {
     if (m.marketKind === 1) continue;
+    const p = m.pacificaSymbol ? pacMap.get(m.pacificaSymbol) : null;
     const o = m.okxInstId ? okxMap.get(m.okxInstId) : null;
     const h = m.hlCoin ? hlMap.get(m.hlCoin) : null;
-    if (!o && !h) continue;
+    if (!p && !o && !h) continue;
 
+    const pacDiv = Number(m.pacificaPriceDivisor || 1);
     const hlDiv = Number(m.hlDivisor || 1);
     const bid = o ? Number(o.bidPx || 0) : 0;
     const ask = o ? Number(o.askPx || 0) : 0;
-    const last = o ? Number(o.last || 0) : (h ? Number(h.markPx || 0) / hlDiv : 0);
+    const pacMark = p ? Number(p.mark || p.mid || 0) / pacDiv : 0;
+    const last = pacMark || (o ? Number(o.last || 0) : 0) || (h ? Number(h.markPx || 0) / hlDiv : 0);
     const mid = bid > 0 && ask > 0 ? (bid + ask) / 2 : last;
     const okxSpread =
       bid > 0 && ask > 0 && mid > 0 ? Math.max(0.5, ((ask - bid) / mid) * 10_000) : null;
+    const pacFundingPct = p && Number.isFinite(Number(p.funding)) ? Number(p.funding) * 100 : null;
     const hlFundingPct = h && Number.isFinite(Number(h.funding)) ? Number(h.funding) * 100 : null;
+    const pacOiUsd = p && pacMark > 0 ? Number(p.open_interest || 0) * pacMark * pacDiv : null;
     const hlOiUsd = h ? Number(h.openInterest || 0) * Number(h.markPx || 0) : null;
-    const volUsd = h ? Number(h.dayNtlVlm || 0) : null;
+    const volUsd = (p && Number(p.volume_24h) > 0 ? Number(p.volume_24h) : null) || (h ? Number(h.dayNtlVlm || 0) : null);
+    const funding1hPct = pacFundingPct ?? hlFundingPct ?? BASELINE_DRIFT[m.id]?.funding1hPct ?? 0.00125;
 
     fallback.drift[m.id] = {
-      ...fallback.drift[m.id],
-      lastPrice: last > 0 ? last : fallback.drift[m.id].lastPrice,
+      marketId: m.id,
+      venue: 'Mainnet Book',
+      lastPrice: last > 0 ? last : fallback.drift[m.id]?.lastPrice ?? null,
       bid: bid > 0 ? bid : null,
       ask: ask > 0 ? ask : null,
-      spreadBps: okxSpread !== null ? Number((okxSpread + 2.2).toFixed(2)) : fallback.drift[m.id].spreadBps,
-      funding1hPct: hlFundingPct !== null ? Number(hlFundingPct.toFixed(4)) : fallback.drift[m.id].funding1hPct,
-      openInterestUsd: hlOiUsd > 0 ? Math.round(hlOiUsd) : null,
+      spreadBps: okxSpread !== null ? Number((okxSpread + 1.5).toFixed(2)) : (fallback.drift[m.id]?.spreadBps || 3.5),
+      takerFeeBps: 4.0,
+      funding1hPct: Number(Number(funding1hPct).toFixed(4)),
+      openInterestUsd: (pacOiUsd || hlOiUsd) > 0 ? Math.round(pacOiUsd || hlOiUsd) : null,
       volume24hUsd: volUsd > 0 ? Math.round(volUsd) : null
     };
     globalHits += 1;
   }
 
-  fallback.source = globalHits > 0 ? 'Hyperliquid + OKX Live' : 'Reference Model';
+  fallback.source = globalHits > 0 ? 'Mainnet Book + Hyperliquid + OKX Live' : 'Reference Model';
   fallback.fetchedAt = Date.now();
   return fallback;
 }

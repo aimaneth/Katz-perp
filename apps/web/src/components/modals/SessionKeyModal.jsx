@@ -24,7 +24,6 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
   );
   const [maxLev, setMaxLev] = useState(String(sessionKey.maxLeverage || 25));
   const [usePasskey, setUsePasskey] = useState(false);
-  const [fundSol, setFundSol] = useState(0.01);
   const [busy, setBusy] = useState(false);
 
   if (!isOpen || typeof document === 'undefined') return null;
@@ -38,7 +37,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
       }
       setBusy(true);
       try {
-        const ok = await enableMainnetDelegate(fundSol);
+        const ok = await enableMainnetDelegate();
         if (ok) onClose();
       } finally {
         setBusy(false);
@@ -56,16 +55,16 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
     };
 
     return createPortal(
-      <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
+      <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
         <form
           onSubmit={handleEnable}
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md katz-panel rounded-2xl p-5 space-y-4 text-xs"
+          className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
         >
           <div className="flex items-center justify-between">
             <span className="text-sm font-extrabold text-white flex items-center gap-2">
               <Zap className="w-4 h-4 text-emerald-400" />
-              <span>Instant 1-Click Mainnet Trading</span>
+              <span>Zero-Gas 1-Click Agent Key</span>
             </span>
             <button type="button" onClick={onClose} className="text-zinc-400 hover:text-white cursor-pointer">
               <X className="w-4 h-4" />
@@ -73,49 +72,31 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
           </div>
 
           <p className="text-zinc-400 leading-relaxed">
-            Authorizes a dedicated on-chain <strong className="text-zinc-200">trade-only delegate</strong> in your browser for instant zero-popup orders, cancels, and TP/SL updates.
-            <strong className="text-zinc-200"> Delegates can never withdraw or transfer your collateral.</strong>
+            Binds an ephemeral <strong className="text-zinc-200">trade-only Ed25519 agent key</strong> in your browser with one free signature.
+            <strong className="text-zinc-200"> Agents can never withdraw or transfer your funds.</strong>
           </p>
 
-          {mainnetDelegate.active && (
-            <div className="katz-surface rounded-xl p-3 space-y-1.5 tabular-nums">
+          <div className="katz-surface rounded-xl p-3 space-y-1.5 tabular-nums">
+            <div className="flex justify-between">
+              <span className="text-zinc-500">Status</span>
+              <span className={mainnetDelegate.active ? 'text-emerald-400 font-bold' : 'text-zinc-300 font-semibold'}>
+                {mainnetDelegate.active ? 'Active (0 Popups)' : 'Not Authorized'}
+              </span>
+            </div>
+            {mainnetDelegate.delegatePubkey && (
               <div className="flex justify-between">
-                <span className="text-zinc-500">Status</span>
-                <span className="text-emerald-400 font-bold">Active (Zero Popups)</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500">Delegate Key</span>
+                <span className="text-zinc-500">Agent Pubkey</span>
                 <span className="text-zinc-200 font-semibold">{truncatePubkey(mainnetDelegate.delegatePubkey, 6, 6)}</span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-zinc-500">Fallback Gas Balance</span>
-                <span className="text-zinc-200 font-semibold">{Number(mainnetDelegate.solBalance || 0).toFixed(4)} SOL</span>
-              </div>
+            )}
+            <div className="flex justify-between">
+              <span className="text-zinc-500">SOL Gas Cost</span>
+              <span className="text-emerald-400 font-semibold">0.000 SOL (Off-Chain Binding)</span>
             </div>
-          )}
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-zinc-400">
-              <span>Optional Fallback Gas Deposit</span>
-              <span className="text-[10px] text-zinc-500">0 SOL needed for gasless orders</span>
+            <div className="flex justify-between">
+              <span className="text-zinc-500">Withdrawal Access</span>
+              <span className="text-zinc-300 font-semibold">Locked (Root Wallet Only)</span>
             </div>
-            <div className="grid grid-cols-4 gap-1.5 tabular-nums">
-              {[0, 0.005, 0.01, 0.02].map((amt) => (
-                <button
-                  key={amt}
-                  type="button"
-                  onClick={() => setFundSol(amt)}
-                  className={`py-2 rounded-xl font-bold cursor-pointer transition-colors ${
-                    fundSol === amt ? 'bg-zinc-100 text-zinc-950' : 'katz-surface text-zinc-300 hover:text-white'
-                  }`}
-                >
-                  {amt === 0 ? '0 SOL' : `${amt} SOL`}
-                </button>
-              ))}
-            </div>
-            <p className="text-[11px] text-zinc-500">
-              Any unused SOL is automatically swept back to your main wallet when you revoke 1-click access.
-            </p>
           </div>
 
           {!driftAccount.userExists ? (
@@ -127,7 +108,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
               }}
               className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-extrabold cursor-pointer"
             >
-              Deposit Collateral First
+              Deposit $10+ USDC First
             </button>
           ) : (
             <div className="flex gap-2">
@@ -138,7 +119,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
                   onClick={handleRevoke}
                   className="px-4 py-2.5 rounded-xl katz-surface text-rose-400 hover:text-rose-300 font-bold cursor-pointer disabled:opacity-50"
                 >
-                  Revoke &amp; Reclaim
+                  Revoke Key
                 </button>
               )}
               <button
@@ -147,10 +128,10 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
                 className="flex-1 py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-extrabold cursor-pointer disabled:opacity-50"
               >
                 {busy
-                  ? 'Confirm in Wallet...'
+                  ? 'Sign Message in Wallet...'
                   : mainnetDelegate.active
-                    ? 'Rotate 1-Click Key'
-                    : 'Enable 1-Click Trading'}
+                    ? 'Rotate 1-Click Agent Key'
+                    : 'Enable 1-Click Trading (Free)'}
               </button>
             </div>
           )}

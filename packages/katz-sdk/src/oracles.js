@@ -10,6 +10,12 @@
 import { address, getProgramDerivedAddress } from '@solana/addresses';
 import { PYTH_PUSH_ORACLE_PROGRAM_ID } from './clusters.js';
 import { hexToBytes } from './codec.js';
+import {
+  fetchPacificaBook,
+  fetchPacificaKlines,
+  fetchPacificaPrices,
+  fetchPacificaTrades
+} from './engines/pacifica.js';
 import { KATZ_MARKETS } from './markets.js';
 import { quotePropAmm } from './math.js';
 
@@ -243,7 +249,7 @@ export async function fetchGlobalTickerStats(
     hlApiUrl = DEFAULT_HYPERLIQUID_API_URL
   } = {}
 ) {
-  const [onChainRes, hermesRes, okxRes, hlRes] = await Promise.allSettled([
+  const [onChainRes, hermesRes, okxRes, hlRes, pacRes] = await Promise.allSettled([
     solanaRpcUrl ? fetchPythOnChainPrices(markets, solanaRpcUrl) : Promise.resolve({}),
     pythApiKey ? fetchPythLatestPrices(markets, hermesUrl, { pythApiKey }) : Promise.resolve({}),
     fetchJsonWithTimeout(`${okxBaseUrl.replace(/\/$/, '')}/api/v5/market/tickers?instType=SWAP`, {}, 3000),
@@ -255,7 +261,8 @@ export async function fetchGlobalTickerStats(
         body: JSON.stringify({ type: 'metaAndAssetCtxs' })
       },
       3000
-    )
+    ),
+    fetchPacificaPrices({ timeoutMs: 3000 })
   ]);
 
   const onChainMap = onChainRes.status === 'fulfilled' ? onChainRes.value : {};
@@ -282,6 +289,13 @@ export async function fetchGlobalTickerStats(
     }
   }
 
+  const pacMap = new Map();
+  if (pacRes.status === 'fulfilled' && Array.isArray(pacRes.value)) {
+    for (const row of pacRes.value) {
+      if (row?.symbol) pacMap.set(row.symbol, row);
+    }
+  }
+
   const out = {};
   const now = Date.now();
   for (const m of markets) {
@@ -289,6 +303,16 @@ export async function fetchGlobalTickerStats(
     const pyth = onChainMap[m.id] || hermesMap[m.id] || null;
     const o = m.okxInstId ? okxMap.get(m.okxInstId) : null;
     const h = m.hlCoin ? hlMap.get(m.hlCoin) : null;
+    const p = m.pacificaSymbol ? pacMap.get(m.pacificaSymbol) : null;
+
+    const pacDiv = Number(m.pacificaPriceDivisor || 1);
+    const pacMark = p ? Number(p.mark || p.mid || 0) / pacDiv : 0;
+    const pacOracle = p ? Number(p.oracle || 0) / pacDiv : 0;
+    const pacPrev = p ? Number(p.yesterday_price || 0) / pacDiv : 0;
+    const pacChg = pacMark > 0 && pacPrev > 0 ? ((pacMark - pacPrev) / pacPrev) * 100 : null;
+    const pacFunding = p && Number.isFinite(Number(p.funding)) ? Number(p.funding) : null;
+    const pacOiUsd = p && pacMark > 0 ? Number(p.open_interest || 0) * pacMark * pacDiv : null;
+    const pacVolUsd = p && Number.isFinite(Number(p.volume_24h)) ? Number(p.volume_24h) : null;
 
     const hlDiv = Number(m.hlDivisor || 1);
     const hlMark = h ? Number(h.markPx || 0) / hlDiv : 0;
@@ -303,23 +327,26 @@ export async function fetchGlobalTickerStats(
     const okxOpen = o ? Number(o.open24h || o.sodUtc0 || 0) : 0;
     const okxChg = okxLast > 0 && okxOpen > 0 ? ((okxLast - okxOpen) / okxOpen) * 100 : null;
     const okxVolCcy = o ? Number(o.volCcy24h || 0) : 0;
-    const okxVolUsd = okxVolCcy > 0 ? okxVolCcy * (okxLast || hlMark || pyth?.oraclePrice || m.initialPrice) : null;
+    const okxVolUsd = okxVolCcy > 0 ? okxVolCcy * (okxLast || pacMark || hlMark || pyth?.oraclePrice || m.initialPrice) : null;
 
-    if (!pyth && !o && !h) continue;
+    if (!pyth && !o && !h && !p) continue;
 
     // Mainnet shard-0 Push Oracles only push on-chain intermittently on price-delta heartbeats;
-    // prefer fresh on-chain Pyth (<= 120s), else fall back cleanly to live HL oraclePx / markPx.
+    // prefer live Cross-Margin Book mark price when available, falling back to OKX / HL / Pyth.
     const freshPyth = pyth && Number(pyth.ageMs ?? 0) <= 120_000 ? pyth : null;
-    const markPx = okxLast || hlMark || freshPyth?.oraclePrice || pyth?.oraclePrice || m.initialPrice;
-    const oraclePx = freshPyth?.oraclePrice || hlOracle || markPx;
+    const markPx = pacMark || okxLast || hlMark || freshPyth?.oraclePrice || pyth?.oraclePrice || m.initialPrice;
+    const oraclePx = freshPyth?.oraclePrice || pacOracle || hlOracle || markPx;
     const conf = freshPyth?.oracleConf ?? oraclePx * 0.00025;
     const confBps = freshPyth?.confBps ?? (oraclePx > 0 ? (conf / oraclePx) * 10_000 : 2.5);
-    const chg24h = okxChg ?? hlChg;
-    const vol24h = okxVolUsd || hlVolUsd;
+    const chg24h = okxChg ?? hlChg ?? pacChg;
+    const vol24h = okxVolUsd || hlVolUsd || pacVolUsd;
+    const fundingRate1h = pacFunding ?? hlFunding;
+    const openInterestUsd = pacOiUsd || hlOiUsd;
 
     const srcParts = [];
     if (freshPyth && onChainMap[m.id]) srcParts.push('Pyth L1');
     else if (freshPyth && hermesMap[m.id]) srcParts.push('Pyth Hermes');
+    if (pacMark > 0) srcParts.push('Mainnet Book');
     if (okxLast > 0) srcParts.push('OKX');
     if (hlMark > 0) srcParts.push('HL');
 
@@ -332,8 +359,8 @@ export async function fetchGlobalTickerStats(
       ageMs: freshPyth?.ageMs ?? 250,
       ...(chg24h !== null ? { change24h: Number(chg24h.toFixed(2)) } : {}),
       ...(vol24h !== null && vol24h > 0 ? { volume24h: Math.round(vol24h) } : {}),
-      ...(hlFunding !== null ? { fundingRate1h: hlFunding } : {}),
-      ...(hlOiUsd !== null && hlOiUsd > 0 ? { openInterestUsd: Math.round(hlOiUsd) } : {}),
+      ...(fundingRate1h !== null ? { fundingRate1h } : {}),
+      ...(openInterestUsd !== null && openInterestUsd > 0 ? { openInterestUsd: Math.round(openInterestUsd) } : {}),
       priceSource: srcParts.join(' + ') || 'Live Feed'
     };
   }
@@ -555,6 +582,24 @@ export async function fetchMarketCandlesWithSource(market, interval = '1h', limi
 
   // Race global perp OHLCV sources first to eliminate sequential geo-stall timeouts
   const fastCandleTasks = [];
+  if (market?.pacificaSymbol) {
+    fastCandleTasks.push(async () => {
+      const raw = await fetchPacificaKlines(market.pacificaSymbol, interval, limit, { timeoutMs: 3000 });
+      const div = Number(market.pacificaPriceDivisor || 1);
+      const candles = normalizeCandles(
+        raw.map((r) => ({
+          time: Math.floor(Number(r.t) / 1000),
+          open: Number(r.o) / div,
+          high: Number(r.h) / div,
+          low: Number(r.l) / div,
+          close: Number(r.c) / div,
+          volume: Number(r.v || 0) * div
+        }))
+      ).slice(-limit);
+      if (candles.length === 0) throw new Error('Mainnet empty candles');
+      return { source: 'Mainnet Perp Feed', candles };
+    });
+  }
   if (market?.okxInstId) {
     fastCandleTasks.push(async () => {
       const candles = await fetchOkxCandles(market, interval, limit);
@@ -716,11 +761,12 @@ export function buildHybridOrderBook(market, midPrice, oracleConf = 0, netInvent
 }
 
 function finalizeLiveBook(rawAsks, rawBids, szDecimals, source, depthLevels = 16) {
+  const safeDecimals = Math.max(0, Math.min(8, Number(szDecimals ?? 2)));
   const asksAsc = [];
   let askCum = 0;
   for (const lvl of rawAsks.slice(0, depthLevels)) {
     const price = Number(lvl.price);
-    const sz = Number(Number(lvl.size).toFixed(szDecimals ?? 2));
+    const sz = Number(Number(lvl.size).toFixed(safeDecimals));
     if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(sz) || sz <= 0) continue;
     askCum += sz;
     asksAsc.push({
@@ -738,7 +784,7 @@ function finalizeLiveBook(rawAsks, rawBids, szDecimals, source, depthLevels = 16
   let bidCum = 0;
   for (const lvl of rawBids.slice(0, depthLevels)) {
     const price = Number(lvl.price);
-    const sz = Number(Number(lvl.size).toFixed(szDecimals ?? 2));
+    const sz = Number(Number(lvl.size).toFixed(safeDecimals));
     if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(sz) || sz <= 0) continue;
     bidCum += sz;
     bids.push({
@@ -775,14 +821,14 @@ function finalizeLiveBook(rawAsks, rawBids, szDecimals, source, depthLevels = 16
 }
 
 /**
- * Fetch real live L2 order book depth concurrently across OKX SWAP and Hyperliquid L1.
+ * Fetch real live L2 order book depth from Mainnet Cross-Margin Book, OKX SWAP, and Hyperliquid L1.
  * Bounded outcome markets without external CLOB venues use Katz's deterministic Prop-AMM book.
  */
 export async function fetchLiveOrderBook(market, depthLevels = 16, opts = {}) {
   const timeoutMs = Number(opts.timeoutMs || 3500);
   const depth = Math.min(40, Math.max(8, Number(depthLevels || 16)));
 
-  if (!market?.okxInstId && !market?.hlCoin) {
+  if (!market?.pacificaSymbol && !market?.okxInstId && !market?.hlCoin) {
     return buildHybridOrderBook(
       market,
       opts.midPrice ?? market?.initialPrice ?? 0.5,
@@ -791,6 +837,28 @@ export async function fetchLiveOrderBook(market, depthLevels = 16, opts = {}) {
       opts.groupingMultiplier ?? 1,
       depth
     );
+  }
+
+  if (market?.pacificaSymbol) {
+    try {
+      const book = await fetchPacificaBook(market.pacificaSymbol, {
+        timeoutMs: Math.min(timeoutMs, 2400)
+      });
+      const rawBids = Array.isArray(book?.l?.[0]) ? book.l[0] : [];
+      const rawAsks = Array.isArray(book?.l?.[1]) ? book.l[1] : [];
+      const div = Number(market.pacificaPriceDivisor || 1);
+      if (rawBids.length > 0 && rawAsks.length > 0) {
+        return finalizeLiveBook(
+          rawAsks.map((l) => ({ price: Number(l.p) / div, size: Number(l.a) * div, count: Number(l.n || 1) })),
+          rawBids.map((l) => ({ price: Number(l.p) / div, size: Number(l.a) * div, count: Number(l.n || 1) })),
+          market.szDecimals,
+          'Mainnet Book',
+          depth
+        );
+      }
+    } catch {
+      // fall through to concurrent OKX / Hyperliquid books
+    }
   }
 
   const tasks = [];
@@ -862,14 +930,41 @@ export async function fetchLiveOrderBook(market, depthLevels = 16, opts = {}) {
 }
 
 /**
- * Fetch real live recent trades concurrently across OKX SWAP and Hyperliquid L1.
+ * Fetch real live recent trades from Mainnet Cross-Margin Book, OKX SWAP, and Hyperliquid L1.
  */
 export async function fetchLiveRecentTrades(market, limit = 24, opts = {}) {
   const timeoutMs = Number(opts.timeoutMs || 3500);
   const count = Math.min(100, Math.max(5, Number(limit || 24)));
 
-  if (!market?.okxInstId && !market?.hlCoin) {
+  if (!market?.pacificaSymbol && !market?.okxInstId && !market?.hlCoin) {
     return { trades: [], source: 'Katz Slab', live: true };
+  }
+
+  if (market?.pacificaSymbol) {
+    try {
+      const rows = await fetchPacificaTrades(market.pacificaSymbol, {
+        timeoutMs: Math.min(timeoutMs, 2400)
+      });
+      const takers = rows.filter((r) => r?.event_type !== 'fulfill_maker');
+      const sourceRows = takers.length > 0 ? takers : rows;
+      const div = Number(market.pacificaPriceDivisor || 1);
+      if (sourceRows.length > 0) {
+        return {
+          source: 'Mainnet Book',
+          live: true,
+          trades: sourceRows.slice(0, count).map((t, idx) => ({
+            id: `pac-${t.created_at || idx}-${idx}`,
+            price: Number(t.price) / div,
+            size: Number(t.amount) * div,
+            isBuy: t.side === 'open_long' || t.side === 'close_short',
+            time: Number(t.created_at || Date.now()),
+            source: 'Mainnet Book'
+          }))
+        };
+      }
+    } catch {
+      // fall through to concurrent OKX / Hyperliquid feeds
+    }
   }
 
   const tasks = [];

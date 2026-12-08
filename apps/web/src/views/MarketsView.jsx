@@ -123,8 +123,56 @@ export const MarketsView = () => {
           </div>
         </div>
 
-        {/* Markets Table */}
-        <div className="katz-card rounded-2xl overflow-hidden">
+        {/* Mobile Markets Cards */}
+        <div className="md:hidden space-y-2 tabular-nums">
+          {filtered.map((m) => {
+            const p = prices[m.id] || {};
+            const px = p.price;
+            const hasChg = p.change24h !== null && p.change24h !== undefined;
+            const chg = hasChg ? Number(p.change24h) : null;
+            const supportedMainnet = isMainnetDrift ? isDriftSupportedMarket(m) : Boolean(m.jupiterSupported);
+            const maxLev = isMainnetDrift && supportedMainnet
+              ? (m.driftMaxLeverage || m.maxLeverage)
+              : isMainnetJupiter && m.jupiterSupported
+                ? (m.jupiterMaxLeverage || 100)
+                : m.maxLeverage;
+            return (
+              <button
+                key={`${m.id}-mobile`}
+                type="button"
+                onClick={() => {
+                  setActiveMarketId(m.id);
+                  setActiveView('trade');
+                }}
+                className="w-full text-left katz-card rounded-xl p-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <CoinIcon symbol={m.symbol} size="w-7 h-7" />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-bold text-white text-xs">{m.pair}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-semibold text-zinc-300">
+                        {maxLev}x
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-zinc-500 truncate">
+                      Vol {formatCompactUsd(p.volume24h)} · OI {formatCompactUsd(p.openInterestUsd)}
+                    </div>
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div className="text-xs font-bold text-zinc-100">{px ? `$${formatPrice(px)}` : '—'}</div>
+                  <div className={`text-[10px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
+                    {hasChg ? formatPercent(chg) : (isMainnetEngine && !supportedMainnet ? 'Devnet' : '—')}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Markets Table (Desktop) */}
+        <div className="hidden md:block katz-card rounded-2xl overflow-hidden">
           <div className="overflow-x-auto thin-scrollbar">
             <table className="w-full text-left text-xs tabular-nums">
               <thead>
@@ -219,11 +267,11 @@ export const MarketsView = () => {
 
       {/* Permissionless Slab Deployment Modal */}
       {showDeployModal && (
-        <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowDeployModal(false)}>
+        <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setShowDeployModal(false)}>
           <form
             onSubmit={handleDeploy}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md katz-panel rounded-2xl p-5 space-y-4 text-xs"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
           >
             <div className="flex items-center justify-between">
               <span className="text-sm font-extrabold text-white">Deploy Isolated Market Slab</span>

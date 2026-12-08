@@ -16,6 +16,10 @@ import {
   MARGIN_MAGIC,
   MARKET_SLAB_SIZE,
   MATCHER_STATE_SIZE,
+  PACIFICA_CENTRAL_STATE,
+  PACIFICA_PROGRAM_ID,
+  PACIFICA_SUPPORTED_MARKETS,
+  PACIFICA_VAULT,
   POSITION_SLOT_SIZE,
   SESSION_AUTH_MSG_LEN,
   SESSION_KEY_SIZE,
@@ -25,6 +29,7 @@ import {
   SWAP_COLLATERAL_TOKENS,
   base58ToBytes,
   buildMainnetSwapTx,
+  buildPacificaDepositIx,
   buildSessionAuthMessage,
   bytesToBase58,
   comparePerpExecution,
@@ -52,11 +57,17 @@ import {
   fetchLiveOrderBook,
   fetchLiveRecentTrades,
   fetchMainnetSwapQuote,
+  fetchPacificaAccountSnapshot,
   findMarket,
+  formatPacificaStep,
+  forwardPacificaSignedPost,
   getDriftMarketByIndex,
+  getPacificaMarketBySymbol,
   isDriftSupportedMarket,
   isJupiterSupportedMarket,
   isLiveDeployedProgram,
+  isPacificaSupportedMarket,
+  preparePacificaMessage,
   quotePropAmm,
   resolveActiveEngine,
   resolveClusterConfig,
@@ -325,18 +336,19 @@ test('dual-mode engine resolution, Drift markets & collateral swap quotes', asyn
 
   const ids = new Set(KATZ_MARKETS.map((m) => m.id));
   const marketIds = new Set(KATZ_MARKETS.map((m) => m.marketId));
-  const driftIdxs = new Set(DRIFT_SUPPORTED_MARKETS.map((m) => m.driftMarketIndex));
+  const pacSymbols = new Set(PACIFICA_SUPPORTED_MARKETS.map((m) => m.pacificaSymbol));
   assert.equal(ids.size, 40);
   assert.equal(marketIds.size, 40);
-  assert.equal(driftIdxs.size, 38);
-  for (const m of DRIFT_SUPPORTED_MARKETS) {
+  assert.equal(pacSymbols.size, 38);
+  for (const m of PACIFICA_SUPPORTED_MARKETS) {
     assert.match(String(m.pythFeedId || ''), /^[0-9a-f]{64}$/i, `${m.id} must have 64-hex pythFeedId`);
   }
-  assert.equal(getDriftMarketByIndex(0)?.id, 'SOL-PERP');
-  assert.equal(getDriftMarketByIndex(4)?.driftBaseScale, 1_000_000);
-  assert.equal(getDriftMarketByIndex(10)?.driftBaseScale, 1_000_000);
-  assert.equal(isDriftSupportedMarket(findMarket('HYPE-PERP')), true);
-  assert.equal(isDriftSupportedMarket(findMarket('SOL-300-DEC')), false);
+  assert.equal(getPacificaMarketBySymbol('SOL')?.id, 'SOL-PERP');
+  assert.equal(getPacificaMarketBySymbol('kBONK')?.pacificaPriceDivisor, 1000);
+  assert.equal(getPacificaMarketBySymbol('kPEPE')?.pacificaPriceDivisor, 1000);
+  assert.equal(isPacificaSupportedMarket(findMarket('HYPE-PERP')), true);
+  assert.equal(isPacificaSupportedMarket(findMarket('XMR-PERP')), true);
+  assert.equal(isPacificaSupportedMarket(findMarket('SOL-300-DEC')), false);
 
   assert.equal(isJupiterSupportedMarket(findMarket('SOL-PERP')), true);
   assert.equal(isJupiterSupportedMarket(findMarket('BTC-PERP')), true);
@@ -602,6 +614,100 @@ test('deriveDriftUserAccountPda, fetchDriftUserHistory & submitSwiftOrderPayload
     });
     assert.equal(swiftRes.ok, true);
     assert.equal(swiftRes.orderId, 'swift-uuid-999');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Pacifica SDK helpers: canonical signing, deposit ix, account snapshot & action forwarder', async () => {
+  const canonical = preparePacificaMessage(
+    { timestamp: 1700000000000, expiry_window: 5000, type: 'create_market_order' },
+    { symbol: 'SOL', side: 'bid', take_profit: { stop_price: '120', client_order_id: 'tp1' }, amount: '1.5' }
+  );
+  assert.equal(
+    canonical,
+    '{"data":{"amount":"1.5","side":"bid","symbol":"SOL","take_profit":{"client_order_id":"tp1","stop_price":"120"}},"expiry_window":5000,"timestamp":1700000000000,"type":"create_market_order"}'
+  );
+  assert.equal(formatPacificaStep(58.876, 0.01), '58.88');
+  assert.equal(formatPacificaStep(1.239, 0.01, true), '1.23');
+
+  await assert.rejects(() =>
+    buildPacificaDepositIx({ depositorAddress: 'So11111111111111111111111111111111111111112', amountUsdc: 5 })
+  );
+  const depIx = await buildPacificaDepositIx({
+    depositorAddress: 'So11111111111111111111111111111111111111112',
+    amountUsdc: 25
+  });
+  assert.equal(depIx.programAddress, PACIFICA_PROGRAM_ID);
+  assert.equal(depIx.accounts.length, 10);
+  assert.equal(depIx.accounts[2].address, PACIFICA_CENTRAL_STATE);
+  assert.equal(depIx.accounts[3].address, PACIFICA_VAULT);
+  assert.equal(depIx.data.length, 16);
+  const dv = new DataView(depIx.data.buffer, depIx.data.byteOffset, depIx.data.byteLength);
+  assert.equal(dv.getBigUint64(8, true), 25_000_000n);
+
+  await assert.rejects(
+    () => forwardPacificaSignedPost('/evil/path', { account: '11111111111111111111111111111111', signature: 'sig', timestamp: 1 }),
+    (err) => err?.status === 403
+  );
+
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('/account?')) {
+        return Response.json({
+          data: {
+            balance: '100',
+            account_equity: '112.5',
+            available_to_spend: '85',
+            available_to_withdraw: '80',
+            total_margin_used: '27.5',
+            cross_mmr: '5'
+          }
+        });
+      }
+      if (u.includes('/positions?')) {
+        return Response.json({
+          data: [{ symbol: 'kBONK', side: 'bid', amount: '10', entry_price: '0.012', liquidation_price: '0.008', margin: '15' }]
+        });
+      }
+      if (u.includes('/orders?')) {
+        return Response.json({
+          data: [{ order_id: 42, symbol: 'SOL', side: 'bid', order_type: 'limit', initial_amount: '2', filled_amount: '0', cancelled_amount: '0', price: '55', reduce_only: false, tif: 'GTC' }]
+        });
+      }
+      if (u.includes('/account/builder_codes/approvals?')) {
+        return Response.json({ data: [{ builder_code: 'katz', max_fee_rate: '0.0005' }] });
+      }
+      if (u.endsWith('/orders/create_market') && init?.method === 'POST') {
+        return Response.json({ success: true, data: { order_id: 9001 } });
+      }
+      return new Response('unexpected ' + u, { status: 404 });
+    };
+
+    const snap = await fetchPacificaAccountSnapshot('So11111111111111111111111111111111111111112');
+    assert.equal(snap.ok, true);
+    assert.equal(snap.userExists, true);
+    assert.equal(snap.margin.equity, 112.5);
+    assert.equal(snap.positions.length, 1);
+    assert.equal(snap.positions[0].marketId, 'BONK-PERP');
+    assert.equal(snap.positions[0].size, 10_000);
+    assert.ok(Math.abs(snap.positions[0].entryPrice - 0.000012) < 1e-9);
+    assert.equal(snap.openOrders.length, 1);
+    assert.equal(snap.openOrders[0].marketId, 'SOL-PERP');
+    assert.equal(snap.builderApprovals[0].builder_code, 'katz');
+
+    const fwd = await forwardPacificaSignedPost('/orders/create_market', {
+      account: 'So11111111111111111111111111111111111111112',
+      signature: 'Base58SigHere',
+      timestamp: Date.now(),
+      symbol: 'SOL',
+      amount: '0.5',
+      side: 'bid'
+    });
+    assert.equal(fwd.ok, true);
+    assert.equal(fwd.data.order_id, 9001);
   } finally {
     globalThis.fetch = origFetch;
   }

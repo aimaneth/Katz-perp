@@ -10,6 +10,8 @@ export const SettingsModal = ({ isOpen, onClose }) => {
     setCluster,
     clusterConfig,
     activeEngine,
+    mainnetVenue,
+    setMainnetVenue,
     isMainnetDrift,
     isMainnetJupiter,
     rpcOverrides,
@@ -46,11 +48,11 @@ export const SettingsModal = ({ isOpen, onClose }) => {
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
       <form
         onSubmit={save}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md katz-panel rounded-2xl p-5 space-y-4 text-xs"
+        className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
       >
         <div className="flex items-center justify-between">
           <span className="text-sm font-extrabold text-white">Solana Infrastructure &amp; Cluster</span>
@@ -80,6 +82,29 @@ export const SettingsModal = ({ isOpen, onClose }) => {
             ))}
           </div>
         </div>
+
+        {cluster === 'mainnet-beta' && activeEngine !== 'katz-slab' && (
+          <div className="space-y-1.5">
+            <label className="text-zinc-400 font-semibold">Mainnet Execution Venue</label>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { id: 'pacifica-perps', label: 'Cross-Margin (38)' },
+                { id: 'jupiter-perps', label: '100x Pool (SOL/BTC/ETH)' }
+              ].map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => setMainnetVenue(v.id)}
+                  className={`py-2 px-2 rounded-xl font-bold cursor-pointer text-[11px] ${
+                    mainnetVenue === v.id ? 'bg-zinc-100 text-zinc-950' : 'katz-surface text-zinc-400'
+                  }`}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Helius Write Lane */}
         <div className="space-y-1">
@@ -156,9 +181,9 @@ export const SettingsModal = ({ isOpen, onClose }) => {
               Active Execution Engine:{' '}
               <strong className="text-zinc-200">
                 {isMainnetDrift
-                  ? 'Katz Cross-Margin Engine (Live Mainnet Liquidity)'
+                  ? 'Cross-Margin Orderbook (38 Markets)'
                   : isMainnetJupiter
-                    ? 'Katz Mainnet Engine (Live Perpetual Liquidity)'
+                    ? '100x Instant Pool (SOL / BTC / ETH)'
                     : activeEngine === 'katz-slab' && cluster === 'mainnet-beta'
                       ? 'Katz Pinocchio Slab (Mainnet Native)'
                       : 'Katz Pinocchio Slab (Devnet · Beta)'}

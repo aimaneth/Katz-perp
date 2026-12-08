@@ -11,7 +11,8 @@ import { fetchMarketCandles } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
 import { calcBollingerBands, calcEMA, calcVWAP } from '../../lib/chartIndicators';
 import { formatPrice } from '../../lib/format';
-import { CandlestickChart, LineChart as LineChartIcon, Activity, Maximize2, Minimize2 } from 'lucide-react';
+import { CandlestickChart, LineChart as LineChartIcon, Activity, Maximize2, Minimize2, Pencil } from 'lucide-react';
+import ChartDrawingOverlay from './ChartDrawingOverlay';
 
 const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1D'];
 
@@ -41,6 +42,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
   const [showPosLines, setShowPosLines] = useState(true);
   const [seriesVersion, setSeriesVersion] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [mobileDrawOpen, setMobileDrawOpen] = useState(false);
   const [hoverCandle, setHoverCandle] = useState(null);
   const [indicators, setIndicators] = useState({
     ema9: false,
@@ -376,6 +378,17 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
           >
             Pos
           </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileDrawOpen((v) => !v)}
+            className={`md:hidden px-2 py-1 rounded-md text-[11px] font-semibold flex items-center gap-1 cursor-pointer ${
+              mobileDrawOpen ? 'bg-white/[0.12] text-white' : 'text-zinc-500 hover:text-zinc-200'
+            }`}
+          >
+            <Pencil className="w-3 h-3" />
+            <span>Draw</span>
+          </button>
         </div>
 
         <button
@@ -405,8 +418,18 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
         </div>
       )}
 
-      {/* Chart Canvas */}
-      <div ref={containerRef} className="flex-1 min-h-0 w-full relative" />
+      {/* Chart Canvas + Left TradingView Drawing Toolbar */}
+      <ChartDrawingOverlay
+        marketId={activeMarket?.id}
+        chartRef={chartRef}
+        mainSeriesRef={mainSeriesRef}
+        candlesRef={candlesRef}
+        seriesVersion={seriesVersion}
+        mobileOpen={mobileDrawOpen}
+        onCloseMobile={() => setMobileDrawOpen(false)}
+      >
+        <div ref={containerRef} className="w-full h-full relative" />
+      </ChartDrawingOverlay>
     </div>
   );
 };
