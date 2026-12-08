@@ -54,3 +54,29 @@ export function floorToDecimals(num, decimals = 2) {
   const f = Math.pow(10, decimals);
   return Math.floor(Number(num || 0) * f) / f;
 }
+
+/**
+ * Formats an internal perp identifier (`SOL-PERP`) into user-facing `SOL/USDC` + `PERP` badge,
+ * while preserving bounded outcome market IDs (`SOL-300-DEC`, `FED-CUT-DEC`) as `OUTCOME`.
+ */
+export function formatMarketDisplayPair(marketOrPair) {
+  const raw =
+    typeof marketOrPair === 'object' && marketOrPair
+      ? String(marketOrPair.pair || marketOrPair.id || '').trim()
+      : String(marketOrPair || '').trim();
+  const isOutcome =
+    (typeof marketOrPair === 'object' && marketOrPair?.marketKind === 1) ||
+    (!raw.toUpperCase().endsWith('-PERP') && raw.includes('-'));
+
+  if (!raw) return { basePair: '—', badge: 'PERP' };
+  if (isOutcome) {
+    return { basePair: raw, badge: 'OUTCOME' };
+  }
+  const base = raw.toUpperCase().endsWith('-PERP') ? raw.slice(0, -5) : raw;
+  return { basePair: `${base}/USDC`, badge: 'PERP' };
+}
+
+export function formatPairText(marketOrPair) {
+  const { basePair, badge } = formatMarketDisplayPair(marketOrPair);
+  return badge === 'OUTCOME' ? basePair : `${basePair} ${badge}`;
+}

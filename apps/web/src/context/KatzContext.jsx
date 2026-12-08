@@ -47,6 +47,13 @@ import {
   signAndSendWithWallet
 } from '../lib/walletStandard';
 import { formatUserError } from '../lib/errors';
+import { formatPairText } from '../lib/format';
+import {
+  bindReferralSigned,
+  fetchPublicPlatformConfig,
+  fetchReferralDashboardData,
+  syncLeaderboardProfile
+} from '../lib/platformApi';
 
 const KatzContext = createContext(null);
 
@@ -345,6 +352,156 @@ export function KatzProvider({ children }) {
     pendingMakerFills: 0,
     onChainSlabsLoaded: 0
   });
+
+  // Platform Governance Config, VIP Tiers, Referrals, Leaderboard Sync & PWA Install
+  const [platformConfig, setPlatformConfig] = useState({
+    builderCode: String(import.meta.env.VITE_PACIFICA_BUILDER_CODE || '').trim(),
+    baseBuilderFeeBps: 5,
+    swapFeeWallet: '',
+    swapFeeBps: 20,
+    referralInviteeDiscountPct: 10,
+    referralKickbackPct: 20,
+    announcement: '',
+    seasonName: 'Season 1',
+    feeTiers: [
+      { name: 'Bronze', minVolumeUsd: 0, builderFeeBps: 5, swapFeeBps: 20, pointsMultiplier: 1.0 },
+      { name: 'Silver', minVolumeUsd: 50_000, builderFeeBps: 4, swapFeeBps: 15, pointsMultiplier: 1.25 },
+      { name: 'Gold', minVolumeUsd: 250_000, builderFeeBps: 3, swapFeeBps: 10, pointsMultiplier: 1.5 },
+      { name: 'Platinum', minVolumeUsd: 1_000_000, builderFeeBps: 2, swapFeeBps: 5, pointsMultiplier: 2.0 },
+      { name: 'Diamond', minVolumeUsd: 5_000_000, builderFeeBps: 0, swapFeeBps: 0, pointsMultiplier: 3.0 }
+    ],
+    isAdmin: false,
+    userFeeProfile: null,
+    storageMode: 'memory'
+  });
+  const [referralStats, setReferralStats] = useState({
+    referrerWallet: '',
+    inviteeDiscountPct: 10,
+    kickbackPct: 20,
+    invitedCount: 0,
+    referredVolumeUsd: 0,
+    kickbackEarnedUsd: 0,
+    referralPoints: 0,
+    invitedTraders: []
+  });
+  const [pwaPromptEvent, setPwaPromptEvent] = useState(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onPrompt = (e) => {
+      e.preventDefault();
+      setPwaPromptEvent(e);
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', onPrompt);
+  }, []);
+
+  const triggerPwaInstall = useCallback(async () => {
+    if (!pwaPromptEvent) return false;
+    try {
+      await pwaPromptEvent.prompt();
+      setPwaPromptEvent(null);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [pwaPromptEvent]);
+
+  const refreshPlatformConfig = useCallback(async () => {
+    if (!shouldTryApi('platform')) return null;
+    try {
+      const cfg = await fetchPublicPlatformConfig(wallet.isConnected ? wallet.address : '');
+      markApiUp('platform');
+      setPlatformConfig((prev) => ({ ...prev, ...cfg }));
+      return cfg;
+    } catch {
+      return null;
+    }
+  }, [wallet.isConnected, wallet.address, shouldTryApi, markApiUp]);
+
+  const refreshReferralStats = useCallback(async () => {
+    if (!wallet.isConnected || !wallet.address || !shouldTryApi('platform')) {
+      setReferralStats((prev) => ({ ...prev, invitedCount: 0, referredVolumeUsd: 0, kickbackEarnedUsd: 0, invitedTraders: [] }));
+      return null;
+    }
+    try {
+      const res = await fetchReferralDashboardData(wallet.address);
+      markApiUp('platform');
+      setReferralStats(res);
+      if (res.referrerWallet) setReferrerWallet(res.referrerWallet);
+      return res;
+    } catch {
+      return null;
+    }
+  }, [wallet.isConnected, wallet.address, shouldTryApi, markApiUp]);
+
+  useEffect(() => {
+    refreshPlatformConfig();
+    refreshReferralStats();
+  }, [refreshPlatformConfig, refreshReferralStats]);
+
+  const syncTraderLeaderboardStats = useCallback(
+    async (customHandle = '') => {
+      if (!wallet.isConnected || !wallet.address || !shouldTryApi('platform')) return null;
+      try {
+        const res = await syncLeaderboardProfile({ walletAddress: wallet.address, handle: customHandle });
+        await refreshPlatformConfig();
+        return res.trader || null;
+      } catch {
+        return null;
+      }
+    },
+    [wallet.isConnected, wallet.address, shouldTryApi, refreshPlatformConfig]
+  );
+
+  // Auto-sync connected Mainnet trader telemetry once per session change
+  useEffect(() => {
+    if (isMainnetLive && wallet.isConnected && wallet.type === 'extension') {
+      syncTraderLeaderboardStats();
+    }
+  }, [isMainnetLive, wallet.isConnected, wallet.type, wallet.address, syncTraderLeaderboardStats]);
+
+  const bindReferrerWallet = useCallback(
+    async (rawRef) => {
+      if (!wallet.isConnected) {
+        setIsConnectModalOpen(true);
+        return false;
+      }
+      const cleanRef = String(rawRef || '').trim();
+      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(cleanRef)) {
+        pushToast('Invalid Referral Code', 'Enter a valid Solana wallet address.', 'error');
+        return false;
+      }
+      try {
+        const res = await bindReferralSigned({ wallet, referrerWallet: cleanRef });
+        setReferralStats(res);
+        setReferrerWallet(res.referrerWallet || cleanRef);
+        try {
+          localStorage.setItem('katz_referrer_v1', cleanRef);
+        } catch {}
+        await refreshPlatformConfig();
+        pushToast(
+          'Referral Bound',
+          `${platformConfig.referralInviteeDiscountPct || 10}% fee discount is now active on your wallet.`,
+          'success'
+        );
+        return true;
+      } catch (err) {
+        pushToast('Referral Bind Failed', formatUserError(err), 'error');
+        return false;
+      }
+    },
+    [wallet, platformConfig.referralInviteeDiscountPct, pushToast, refreshPlatformConfig]
+  );
+
+  const copyTradeSetup = useCallback(
+    ({ marketId }) => {
+      if (marketId) setActiveMarketId(marketId);
+      setActiveView('trade');
+      pushToast('Setup Loaded', `${formatPairText(marketId)} loaded in execution panel.`, 'info');
+    },
+    [pushToast]
+  );
 
   // Poll live Solana Mainnet venue telemetry (/api/venues -> direct browser fallback if /api unavailable)
   useEffect(() => {
@@ -2165,13 +2322,16 @@ export function KatzProvider({ children }) {
             ...prev.slice(0, 49)
           ]);
           pushToast(
-            `${isLong ? 'Long' : 'Short'} ${market.pair} Submitted`,
+            `${isLong ? 'Long' : 'Short'} ${formatPairText(market)} Submitted`,
             orderType === 'Limit' ? 'Limit order resting on Cross-Margin Book' : 'Filled on Mainnet Cross-Margin Book',
             'success'
           );
           mainnetHistoryFetchedRef.current = 0;
           await refreshMainnetState();
-          setTimeout(refreshMainnetState, 1800);
+          setTimeout(() => {
+            refreshMainnetState();
+            syncTraderLeaderboardStats();
+          }, 1800);
           return true;
         } catch (err) {
           pushToast('Mainnet Order Failed', formatUserError(err), 'error');
@@ -3152,6 +3312,15 @@ export function KatzProvider({ children }) {
     referrerWallet: effectiveReferrer,
     referralLink,
     copyReferralLink,
+    platformConfig,
+    refreshPlatformConfig,
+    referralStats,
+    refreshReferralStats,
+    bindReferrerWallet,
+    syncTraderLeaderboardStats,
+    canInstallPwa: Boolean(pwaPromptEvent),
+    triggerPwaInstall,
+    copyTradeSetup,
     approveMainnetBuilder,
     fetchSwapQuote,
     executeCollateralSwap,

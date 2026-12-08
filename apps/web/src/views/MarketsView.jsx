@@ -1,8 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import { MARKET_SLAB_SIZE, isDriftSupportedMarket } from '@katz/sdk';
 import { useKatz } from '../context/KatzContext';
-import { formatPrice, formatPercent, formatCompactUsd } from '../lib/format';
+import { formatPrice, formatPercent, formatCompactUsd, formatPairText } from '../lib/format';
 import { CoinIcon } from '../components/ui/KatzMark';
+import { MarketPairLabel } from '../components/ui/MarketPairLabel';
 import { Search, Plus, X } from 'lucide-react';
 
 export const MarketsView = () => {
@@ -23,7 +24,11 @@ export const MarketsView = () => {
     return markets.filter((m) => {
       if (category !== 'ALL' && m.category !== category) return false;
       if (!q) return true;
-      return m.pair.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
+      return (
+        m.pair.toLowerCase().includes(q) ||
+        formatPairText(m).toLowerCase().includes(q) ||
+        m.name.toLowerCase().includes(q)
+      );
     });
   }, [markets, search, category]);
 
@@ -150,7 +155,7 @@ export const MarketsView = () => {
                   <CoinIcon symbol={m.symbol} size="w-7 h-7" />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-white text-xs">{m.pair}</span>
+                      <MarketPairLabel market={m} className="font-bold text-white text-xs" />
                       <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-semibold text-zinc-300">
                         {maxLev}x
                       </span>
@@ -216,7 +221,7 @@ export const MarketsView = () => {
                         <div className="flex items-center gap-2.5">
                           <CoinIcon symbol={m.symbol} size="w-6 h-6" />
                           <div>
-                            <div className="font-bold text-white">{m.pair}</div>
+                            <MarketPairLabel market={m} className="font-bold text-white" />
                             <div className="text-[11px] text-zinc-500">{m.name}</div>
                           </div>
                         </div>

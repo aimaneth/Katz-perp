@@ -4,6 +4,7 @@ import { useKatz } from '../../context/KatzContext';
 import { formatPrice, formatPercent, formatCompactUsd } from '../../lib/format';
 import { MarketDropdown } from './MarketDropdown';
 import { CoinIcon } from '../ui/KatzMark';
+import { MarketPairLabel } from '../ui/MarketPairLabel';
 import { ChevronDown } from 'lucide-react';
 
 function getHourlyFundingCountdown() {
@@ -51,7 +52,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
             className="flex items-center gap-1.5 cursor-pointer py-0.5"
           >
             <CoinIcon symbol={activeMarket.symbol} size="w-5 h-5" />
-            <span className="font-extrabold text-white">{activeMarket.pair}</span>
+            <MarketPairLabel market={activeMarket} className="font-extrabold text-white" />
             <span className="text-[11px] font-medium text-zinc-500">{displayMaxLev}x</span>
             <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />
           </button>
@@ -81,7 +82,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
             className="flex items-center gap-2 cursor-pointer group py-1 px-1.5 -ml-1.5 rounded-xl hover:bg-white/[0.04] transition-colors"
           >
             <CoinIcon symbol={activeMarket.symbol} size="w-6 h-6" />
-            <span className="font-extrabold text-white text-[15px] tracking-tight">{activeMarket.pair}</span>
+            <MarketPairLabel market={activeMarket} className="font-extrabold text-white text-[15px] tracking-tight" />
             <span className="text-xs font-medium text-zinc-500">{displayMaxLev}x</span>
             {activeMarket.marketKind === 1 && (
               <span className="text-[11px] font-medium text-zinc-500">[0-1]</span>

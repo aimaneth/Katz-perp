@@ -8,7 +8,7 @@ import {
   quotePropAmm
 } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
-import { formatCompactUsd, formatPrice, formatUsd } from '../../lib/format';
+import { formatCompactUsd, formatPairText, formatPrice, formatUsd } from '../../lib/format';
 import { SlidersHorizontal, Zap } from 'lucide-react';
 
 export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = true, onClose = null }) => {
@@ -395,15 +395,15 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
           <div className="katz-surface rounded-xl p-3.5 space-y-2.5">
             <div className="text-xs font-bold text-white">
               {isMainnetJupiter && isDriftMarket
-                ? `${activeMarket?.pair} Trades on Cross-Margin Book`
-                : `${activeMarket?.pair} is on Devnet · Beta`}
+                ? `${formatPairText(activeMarket)} Trades on Cross-Margin Book`
+                : `${formatPairText(activeMarket)} is on Devnet · Beta`}
             </div>
             <p className="text-[11px] leading-relaxed text-zinc-400">
               {isMainnetJupiter && isDriftMarket
-                ? `${activeMarket?.pair} is available live on the 38-market Cross-Margin Book. The 100x Instant Pool supports SOL-PERP, BTC-PERP, and ETH-PERP.`
+                ? `${formatPairText(activeMarket)} is available live on the 38-market Cross-Margin Book. The 100x Instant Pool supports SOL/USDC, BTC/USDC, and ETH/USDC PERP.`
                 : isMainnetDrift
                   ? 'Mainnet Live supports 38 continuous perpetual markets. Switch to Devnet · Beta to trade [0, $1.00] bounded outcome contracts.'
-                  : '100x Instant Pool supports SOL-PERP, BTC-PERP, and ETH-PERP. Switch to Cross-Margin for 38 markets or Devnet for bounded outcomes.'}
+                  : '100x Instant Pool supports SOL/USDC, BTC/USDC, and ETH/USDC PERP. Switch to Cross-Margin for 38 markets or Devnet for bounded outcomes.'}
             </p>
             <div className="grid grid-cols-1 gap-2 pt-1">
               {isMainnetJupiter && isDriftMarket && (
@@ -412,7 +412,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                   onClick={() => setMainnetVenue('pacifica-perps')}
                   className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs cursor-pointer transition-colors"
                 >
-                  Trade {activeMarket?.pair} on Cross-Margin
+                  Trade {formatPairText(activeMarket)} on Cross-Margin
                 </button>
               )}
               <button
@@ -734,7 +734,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               ? isMainnetEngine
                 ? 'Submitting Mainnet Order...'
                 : 'Routing via Pinocchio...'
-              : `${isLong ? 'Long' : 'Short'} ${activeMarket?.pair}${isMainnetEngine ? ' (Mainnet)' : ''}`}
+              : `${isLong ? 'Long' : 'Short'} ${formatPairText(activeMarket)}${isMainnetEngine ? ' (Mainnet)' : ''}`}
         </button>
 
         {/* Pre-Trade Solana Telemetry */}

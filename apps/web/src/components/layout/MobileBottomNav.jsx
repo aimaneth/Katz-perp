@@ -1,7 +1,7 @@
 import React from 'react';
 import { useKatz } from '../../context/KatzContext';
 import { useViewportLayout } from '../../hooks/useMediaQuery';
-import { BarChart2, Layers, ShieldCheck, Briefcase } from 'lucide-react';
+import { BarChart2, Layers, Trophy, MessageSquare, Briefcase } from 'lucide-react';
 
 export const MobileBottomNav = () => {
   const { activeView, setActiveView } = useKatz();
@@ -12,12 +12,13 @@ export const MobileBottomNav = () => {
   const items = [
     { id: 'trade', label: 'Trade', icon: BarChart2 },
     { id: 'markets', label: 'Markets', icon: Layers },
-    { id: 'slab', label: 'Slab', icon: ShieldCheck },
+    { id: 'leaderboard', label: 'Ranks', icon: Trophy },
+    { id: 'feed', label: 'Feed', icon: MessageSquare },
     { id: 'portfolio', label: 'Portfolio', icon: Briefcase }
   ];
 
   return (
-    <nav className="grid grid-cols-4 bg-[#0b0d12]/95 backdrop-blur-xl shadow-[0_-4px_20px_rgba(0,0,0,0.6)] safe-pb-nav pt-2 shrink-0 select-none z-40">
+    <nav className="grid grid-cols-5 bg-[#0b0d12]/95 backdrop-blur-xl shadow-[0_-4px_20px_rgba(0,0,0,0.6)] safe-pb-nav pt-2 shrink-0 select-none z-40">
       {items.map((item) => {
         const Icon = item.icon;
         const active = activeView === item.id;

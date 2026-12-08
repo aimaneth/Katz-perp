@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useKatz } from '../context/KatzContext';
-import { formatSignedUsd, formatUsd, truncatePubkey } from '../lib/format';
-import { Shield, Zap, Layers } from 'lucide-react';
+import { formatCompactUsd, formatSignedUsd, formatUsd, truncatePubkey } from '../lib/format';
+import { Award, Shield, Zap, Layers } from 'lucide-react';
 
 export const PortfolioView = () => {
   const {
@@ -26,12 +26,24 @@ export const PortfolioView = () => {
     referrerWallet,
     referralLink,
     copyReferralLink,
+    platformConfig,
+    referralStats,
+    bindReferrerWallet,
+    syncTraderLeaderboardStats,
+    setActiveView,
     approveMainnetBuilder,
     isMainnetDrift,
     isMainnetJupiter,
     clusterConfig,
     refreshMainnetState
   } = useKatz();
+
+  const [refInput, setRefInput] = useState(referrerWallet || '');
+  const [bindingRef, setBindingRef] = useState(false);
+
+  useEffect(() => {
+    if (referrerWallet && !refInput) setRefInput(referrerWallet);
+  }, [referrerWallet]);
 
   const solPx = Number(prices['SOL-PERP']?.price || 0);
   const jitoPx = solPx * 1.08;
@@ -274,21 +286,112 @@ export const PortfolioView = () => {
               )}
             </div>
 
+            {/* VIP Fee Tier Card */}
+            <div className="katz-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-white flex items-center gap-2">
+                  <Award className="w-4 h-4 text-amber-400" />
+                  <span>VIP Fee Tier</span>
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold">
+                  {platformConfig?.userFeeProfile?.tier || 'Bronze'} · {platformConfig?.userFeeProfile?.pointsMultiplier || 1}x Pts
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="katz-surface rounded-xl p-2.5">
+                  <div className="text-[10px] text-zinc-500">Builder Fee</div>
+                  <div className="font-bold text-white">
+                    {platformConfig?.userFeeProfile?.effectiveBuilderFeeBps ?? platformConfig?.baseBuilderFeeBps ?? 5} bps
+                  </div>
+                </div>
+                <div className="katz-surface rounded-xl p-2.5">
+                  <div className="text-[10px] text-zinc-500">Swap Fee</div>
+                  <div className="font-bold text-white">
+                    {platformConfig?.userFeeProfile?.effectiveSwapFeeBps ?? platformConfig?.swapFeeBps ?? 20} bps
+                  </div>
+                </div>
+                <div className="katz-surface rounded-xl p-2.5">
+                  <div className="text-[10px] text-zinc-500">30d Volume</div>
+                  <div className="font-bold text-white">
+                    {formatCompactUsd(platformConfig?.userFeeProfile?.volume30d || 0)}
+                  </div>
+                </div>
+              </div>
+              {platformConfig?.userFeeProfile?.nextTier && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-zinc-400">
+                    <span>Next: {platformConfig.userFeeProfile.nextTier.name}</span>
+                    <span>Target {formatCompactUsd(platformConfig.userFeeProfile.nextTier.minVolumeUsd)}</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-400 rounded-full"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(
+                            ((platformConfig.userFeeProfile.volume30d || 0) /
+                              Math.max(1, platformConfig.userFeeProfile.nextTier.minVolumeUsd)) *
+                              100
+                          )
+                        )}%`
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => syncTraderLeaderboardStats()}
+                  className="flex-1 py-2 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
+                >
+                  Sync Tier &amp; Points
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('leaderboard')}
+                  className="px-3.5 py-2 rounded-xl katz-surface text-zinc-300 hover:text-white font-semibold cursor-pointer"
+                >
+                  Ranks →
+                </button>
+              </div>
+            </div>
+
             {/* Referral Program Card */}
             <div className="katz-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-white">Referral Program</span>
-                {referrerWallet ? (
+                {referralStats?.referrerWallet || referrerWallet ? (
                   <span className="text-emerald-400 font-semibold">
-                    Ref: {truncatePubkey(referrerWallet, 4, 4)}
+                    {platformConfig?.referralInviteeDiscountPct ?? 10}% Off Active
                   </span>
                 ) : (
-                  <span className="text-zinc-500 font-semibold">Share &amp; Earn</span>
+                  <span className="text-zinc-400 font-semibold">
+                    {platformConfig?.referralKickbackPct ?? 20}% Kickback
+                  </span>
                 )}
               </div>
               <p className="text-zinc-400">
-                Share your direct terminal link to invite traders. Your wallet address is automatically attached to shared trades and Blink links.
+                Invite traders to earn <strong className="text-zinc-200">{platformConfig?.referralKickbackPct ?? 20}% fee kickback</strong> and Season XP, while friends unlock a{' '}
+                <strong className="text-zinc-200">{platformConfig?.referralInviteeDiscountPct ?? 10}% fee discount</strong>.
               </p>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="katz-surface rounded-xl p-2.5">
+                  <div className="text-[10px] text-zinc-500">Invited</div>
+                  <div className="font-bold text-white">{referralStats?.invitedCount || 0}</div>
+                </div>
+                <div className="katz-surface rounded-xl p-2.5">
+                  <div className="text-[10px] text-zinc-500">Ref Volume</div>
+                  <div className="font-bold text-white">{formatCompactUsd(referralStats?.referredVolumeUsd || 0)}</div>
+                </div>
+                <div className="katz-surface rounded-xl p-2.5">
+                  <div className="text-[10px] text-zinc-500">Kickback</div>
+                  <div className="font-bold text-emerald-400">{formatUsd(referralStats?.kickbackEarnedUsd || 0)}</div>
+                </div>
+              </div>
+
               <div className="flex items-center gap-2">
                 <div className="flex-1 katz-surface rounded-xl px-3 py-2 text-[11px] text-zinc-300 truncate">
                   {referralLink || 'Connect wallet to generate personal ?ref= link'}
@@ -301,6 +404,38 @@ export const PortfolioView = () => {
                   Copy Link
                 </button>
               </div>
+
+              {wallet.isConnected && !referralStats?.referrerWallet && (
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    value={refInput}
+                    onChange={(e) => setRefInput(e.target.value)}
+                    placeholder="Enter referrer Solana address to bind discount..."
+                    className="flex-1 katz-input px-3 py-2 rounded-xl text-[11px] text-white placeholder-zinc-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={bindingRef || !refInput.trim()}
+                    onClick={async () => {
+                      setBindingRef(true);
+                      try {
+                        await bindReferrerWallet(refInput);
+                      } finally {
+                        setBindingRef(false);
+                      }
+                    }}
+                    className="px-3 py-2 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {bindingRef ? '...' : 'Bind Code'}
+                  </button>
+                </div>
+              )}
+              {referralStats?.referrerWallet && (
+                <div className="text-[11px] text-zinc-400">
+                  Bound Referrer: <strong className="text-zinc-200">{truncatePubkey(referralStats.referrerWallet, 6, 6)}</strong>
+                </div>
+              )}
             </div>
 
             {/* MagicBlock Ephemeral Rollup Delegation */}

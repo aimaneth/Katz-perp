@@ -4,9 +4,17 @@ import {
   getActionHeaders,
   handleActionsTradeGet,
   handleActionsTradePost,
+  handleAdminConfigPost,
+  handleAdminOverviewGet,
   handleBookGet,
   handleCandlesGet,
+  handleFeedDelete,
+  handleFeedGet,
+  handleFeedLikePost,
+  handleFeedPost,
   handleHealthGet,
+  handleLeaderboardGet,
+  handleLeaderboardSyncPost,
   handleMainnetBalancesGet,
   handleMainnetDecreasePost,
   handleMainnetHistoryGet,
@@ -21,6 +29,9 @@ import {
   handleMainnetSwiftOrderPost,
   handleMainnetTradesGet,
   handlePricesGet,
+  handlePublicConfigGet,
+  handleReferralsBindPost,
+  handleReferralsMeGet,
   handleRpcProxyOptions,
   handleRpcProxyPost,
   handleTradesGet,
@@ -162,6 +173,56 @@ async function handleApiRequest(request, env) {
       const out = await handleMainnetSwiftOrderPost(await request.json().catch(() => ({})), env);
       return jsonResponse(out.body, out.status, out.headers);
     }
+  }
+  if (pathname === '/api/config/public') {
+    const out = await handlePublicConfigGet(request.url, origin, env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/leaderboard') {
+    const out = await handleLeaderboardGet(request.url, origin, env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/leaderboard/sync' && request.method === 'POST') {
+    const out = await handleLeaderboardSyncPost(await request.json().catch(() => ({})), env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/referrals/me') {
+    const out = await handleReferralsMeGet(request.url, origin, env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/referrals/bind' && request.method === 'POST') {
+    const out = await handleReferralsBindPost(await request.json().catch(() => ({})), env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/feed') {
+    const out = await handleFeedGet(request.url, origin, env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/feed/post') {
+    if (request.method === 'POST') {
+      const out = await handleFeedPost(await request.json().catch(() => ({})), env);
+      return jsonResponse(out.body, out.status, out.headers);
+    }
+    if (request.method === 'DELETE') {
+      const out = await handleFeedDelete(await request.json().catch(() => ({})), env);
+      return jsonResponse(out.body, out.status, out.headers);
+    }
+  }
+  if (pathname === '/api/feed/delete' && request.method === 'POST') {
+    const out = await handleFeedDelete(await request.json().catch(() => ({})), env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/feed/like' && request.method === 'POST') {
+    const out = await handleFeedLikePost(await request.json().catch(() => ({})), env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/admin/overview') {
+    const out = await handleAdminOverviewGet(request.url, origin, env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/admin/config' && request.method === 'POST') {
+    const out = await handleAdminConfigPost(await request.json().catch(() => ({})), env);
+    return jsonResponse(out.body, out.status, out.headers);
   }
 
   return jsonResponse({ ok: false, error: 'Not found' }, 404);

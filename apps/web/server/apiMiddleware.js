@@ -4,9 +4,17 @@ import {
   getActionHeaders,
   handleActionsTradeGet,
   handleActionsTradePost,
+  handleAdminConfigPost,
+  handleAdminOverviewGet,
   handleBookGet,
   handleCandlesGet,
+  handleFeedDelete,
+  handleFeedGet,
+  handleFeedLikePost,
+  handleFeedPost,
   handleHealthGet,
+  handleLeaderboardGet,
+  handleLeaderboardSyncPost,
   handleMainnetBalancesGet,
   handleMainnetDecreasePost,
   handleMainnetHistoryGet,
@@ -21,6 +29,9 @@ import {
   handleMainnetSwiftOrderPost,
   handleMainnetTradesGet,
   handlePricesGet,
+  handlePublicConfigGet,
+  handleReferralsBindPost,
+  handleReferralsMeGet,
   handleRpcProxyOptions,
   handleRpcProxyPost,
   handleTradesGet,
@@ -254,6 +265,91 @@ export function katzApiVitePlugin() {
           }
           res.writeHead(200, { 'content-type': 'application/json', ...CORS_HEADERS });
           res.end(JSON.stringify(result));
+          return;
+        }
+
+        if (urlPath === '/api/config/public') {
+          const out = await handlePublicConfigGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/leaderboard') {
+          const out = await handleLeaderboardGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/leaderboard/sync' && req.method === 'POST') {
+          const out = await handleLeaderboardSyncPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/referrals/me') {
+          const out = await handleReferralsMeGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/referrals/bind' && req.method === 'POST') {
+          const out = await handleReferralsBindPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/feed') {
+          const out = await handleFeedGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/feed/post') {
+          if (req.method === 'POST') {
+            const out = await handleFeedPost(await readNodeBody(req), resolvedEnv);
+            res.writeHead(out.status, out.headers);
+            res.end(JSON.stringify(out.body));
+            return;
+          }
+          if (req.method === 'DELETE') {
+            const out = await handleFeedDelete(await readNodeBody(req), resolvedEnv);
+            res.writeHead(out.status, out.headers);
+            res.end(JSON.stringify(out.body));
+            return;
+          }
+        }
+
+        if (urlPath === '/api/feed/delete' && req.method === 'POST') {
+          const out = await handleFeedDelete(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/feed/like' && req.method === 'POST') {
+          const out = await handleFeedLikePost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/admin/overview') {
+          const out = await handleAdminOverviewGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/admin/config' && req.method === 'POST') {
+          const out = await handleAdminConfigPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
           return;
         }
 

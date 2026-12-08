@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { isDriftSupportedMarket } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
-import { formatPrice, formatPercent, formatCompactUsd } from '../../lib/format';
+import { formatPrice, formatPercent, formatCompactUsd, formatPairText } from '../../lib/format';
 import { CoinIcon } from '../ui/KatzMark';
+import { MarketPairLabel } from '../ui/MarketPairLabel';
 import { Search } from 'lucide-react';
 
 export const MarketDropdown = ({ isOpen, onClose }) => {
@@ -32,7 +33,11 @@ export const MarketDropdown = ({ isOpen, onClose }) => {
     return markets.filter((m) => {
       if (tab !== 'ALL' && m.category !== tab) return false;
       if (!q) return true;
-      return m.pair.toLowerCase().includes(q) || m.name.toLowerCase().includes(q);
+      return (
+        m.pair.toLowerCase().includes(q) ||
+        formatPairText(m).toLowerCase().includes(q) ||
+        m.name.toLowerCase().includes(q)
+      );
     });
   }, [markets, search, tab]);
 
@@ -100,7 +105,7 @@ export const MarketDropdown = ({ isOpen, onClose }) => {
                 <CoinIcon symbol={m.symbol} size="w-6 h-6" />
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-white flex items-center gap-2">
-                    <span>{m.pair}</span>
+                    <MarketPairLabel market={m} />
                     <span className="text-[10px] font-medium text-zinc-500">{maxLev}x</span>
                     {devnetOnly && <span className="text-[10px] font-medium text-zinc-600">Devnet</span>}
                   </div>

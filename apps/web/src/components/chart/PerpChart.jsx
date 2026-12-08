@@ -10,7 +10,7 @@ import {
 import { fetchMarketCandles } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
 import { calcBollingerBands, calcEMA, calcVWAP } from '../../lib/chartIndicators';
-import { formatPrice } from '../../lib/format';
+import { formatPairText, formatPrice } from '../../lib/format';
 import { CandlestickChart, LineChart as LineChartIcon, Activity, Maximize2, Minimize2, Pencil } from 'lucide-react';
 import ChartDrawingOverlay from './ChartDrawingOverlay';
 
@@ -404,7 +404,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
       {/* OHLC Readout */}
       {!compactLandscape && lastBar && (
         <div className="px-3 py-1 flex items-center gap-3 text-[11px] text-zinc-400 tabular-nums shrink-0">
-          <span className="font-bold text-zinc-200">{activeMarket?.pair}</span>
+          <span className="font-bold text-zinc-200">{formatPairText(activeMarket)}</span>
           {lastBar.open !== undefined ? (
             <>
               <span>O <strong className="text-zinc-200">{formatPrice(lastBar.open)}</strong></span>

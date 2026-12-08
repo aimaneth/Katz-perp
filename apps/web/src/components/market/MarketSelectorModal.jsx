@@ -2,8 +2,9 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { isDriftSupportedMarket } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
-import { formatPrice, formatPercent, formatCompactUsd } from '../../lib/format';
+import { formatPrice, formatPercent, formatCompactUsd, formatPairText } from '../../lib/format';
 import { CoinIcon } from '../ui/KatzMark';
+import { MarketPairLabel } from '../ui/MarketPairLabel';
 import { Search, X } from 'lucide-react';
 
 export const MarketSelectorModal = ({ isOpen, onClose }) => {
@@ -21,7 +22,13 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return markets.filter((m) => !q || m.pair.toLowerCase().includes(q) || m.name.toLowerCase().includes(q));
+    return markets.filter(
+      (m) =>
+        !q ||
+        m.pair.toLowerCase().includes(q) ||
+        formatPairText(m).toLowerCase().includes(q) ||
+        m.name.toLowerCase().includes(q)
+    );
   }, [markets, query]);
 
   if (!isOpen || typeof document === 'undefined') return null;
@@ -72,7 +79,7 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
                   <CoinIcon symbol={m.symbol} size="w-7 h-7" />
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-white flex items-center gap-2">
-                      <span>{m.pair}</span>
+                      <MarketPairLabel market={m} />
                       <span className="text-[11px] font-medium text-zinc-500">{maxLev}x</span>
                       {m.marketKind === 1 && <span className="text-[10px] text-zinc-400">Bounded [0-1]</span>}
                       {devnetOnly && <span className="text-[10px] text-zinc-600">Devnet</span>}

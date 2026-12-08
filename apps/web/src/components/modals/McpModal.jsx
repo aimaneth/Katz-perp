@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useKatz } from '../../context/KatzContext';
 import { X, Copy, Check } from 'lucide-react';
+import { formatPairText } from '../../lib/format';
 
 export const McpModal = ({ isOpen, onClose }) => {
   const { wallet, sessionKey, activeMarket, cluster, pushToast } = useKatz();
@@ -78,7 +79,7 @@ export const McpModal = ({ isOpen, onClose }) => {
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-zinc-300">Solana Action / Blink URL ({activeMarket?.pair})</span>
+            <span className="font-semibold text-zinc-300">Solana Action / Blink URL ({formatPairText(activeMarket)})</span>
             <button
               type="button"
               onClick={() => copyText('Blink URL', blinkUrl)}

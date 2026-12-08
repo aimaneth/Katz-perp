@@ -18,7 +18,10 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
     cluster,
     switchClusterMode,
     isMainnetLive,
-    clusterConfig
+    clusterConfig,
+    platformConfig,
+    canInstallPwa,
+    triggerPwaInstall
   } = useKatz();
   const { isCompactLandscape, isTabletOrUp } = useViewportLayout();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -26,8 +29,11 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
   const navItems = [
     { id: 'trade', label: 'Trade' },
     { id: 'markets', label: 'Markets' },
-    { id: 'slab', label: 'Slab & Risk' },
-    { id: 'portfolio', label: 'Portfolio' }
+    { id: 'leaderboard', label: 'Ranks' },
+    { id: 'feed', label: 'Feed' },
+    { id: 'portfolio', label: 'Portfolio' },
+    { id: 'slab', label: 'Slab' },
+    ...(platformConfig?.isAdmin ? [{ id: 'admin', label: 'Admin' }] : [])
   ];
 
   return (
@@ -252,6 +258,18 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
               >
                 Manage Multi-Collateral
               </button>
+              {canInstallPwa && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerOpen(false);
+                    triggerPwaInstall();
+                  }}
+                  className="w-full py-2 px-3 rounded-lg bg-zinc-100 text-zinc-950 font-bold text-left cursor-pointer"
+                >
+                  Install Katz App
+                </button>
+              )}
             </div>
           </div>
         </div>

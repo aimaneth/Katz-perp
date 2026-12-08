@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { bytesToBase58, sortJsonKeysRecursive } from '@katz/sdk';
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -664,6 +665,291 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
     assert.equal(senderAttempted, true);
     assert.equal(writeFallbackCalled, true);
     assert.equal(sendJson.result, '5FallbackSig111');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+async function makeSignedWallet() {
+  const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const rawPub = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+  return { kp, pubB58: bytesToBase58(rawPub) };
+}
+
+async function signAuth(walletObj, action, payload = {}) {
+  const ts = Date.now();
+  const msg = `KATZ_AUTH_V1|${action}|${walletObj.pubB58}|${ts}|${JSON.stringify(sortJsonKeysRecursive(payload))}`;
+  const sigBuf = await crypto.subtle.sign('Ed25519', walletObj.kp.privateKey, new TextEncoder().encode(msg));
+  return {
+    wallet: walletObj.pubB58,
+    action,
+    timestamp: ts,
+    signature: bytesToBase58(new Uint8Array(sigBuf)),
+    payload
+  };
+}
+
+test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals, Leaderboard & Feed', async () => {
+  const admin = await makeSignedWallet();
+  const trader = await makeSignedWallet();
+  const referrer = await makeSignedWallet();
+
+  const seenSwapUrls = [];
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/swap/v1/quote')) {
+      seenSwapUrls.push(u);
+      return Response.json({
+        inputMint: 'So11111111111111111111111111111111111111112',
+        outputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        inAmount: '100000000',
+        outAmount: '6000000',
+        otherAmountThreshold: '5900000',
+        priceImpactPct: '0.0001',
+        routePlan: [{ swapInfo: { label: 'Orca' } }]
+      });
+    }
+    if (u.includes('/account?account=')) {
+      return Response.json({
+        data: { balance: '1000', account_equity: '1150', available_to_spend: '950', available_to_withdraw: '900', total_margin_used: '200', cross_mmr: '20' }
+      });
+    }
+    if (u.includes('/positions?account=')) {
+      return Response.json({
+        data: [{ symbol: 'SOL', side: 'bid', amount: '10', entry_price: '55', liquidation_price: '40', margin: '100' }]
+      });
+    }
+    if (u.includes('/orders?account=') || u.includes('/builder_codes/approvals') || u.includes('/funding/history')) {
+      return Response.json({ data: [] });
+    }
+    if (u.includes('/trades/history')) {
+      return Response.json({
+        data: [
+          { history_id: 't1', symbol: 'SOL', side: 'open_long', amount: '100', price: '58', fee: '2.5', pnl: '120', event_type: 'fulfill_taker', created_at: Date.now() - 3600_000 }
+        ]
+      });
+    }
+    return new Response('unexpected ' + u, { status: 500 });
+  };
+
+  try {
+    const env = {
+      ASSETS: mockAssets(),
+      KATZ_CLUSTER: 'mainnet-beta',
+      KATZ_ADMIN_WALLETS: admin.pubB58,
+      KATZ_SWAP_FEE_WALLET: admin.pubB58,
+      KATZ_SWAP_FEE_BPS: '20'
+    };
+
+    // 1. Public config & admin check
+    const cfgAdmin = await (await workerMod.default.fetch(
+      new Request(`https://katz-perp.example/api/config/public?wallet=${admin.pubB58}`),
+      env
+    )).json();
+    assert.equal(cfgAdmin.ok, true);
+    assert.equal(cfgAdmin.isAdmin, true);
+    assert.equal(cfgAdmin.swapFeeBps, 20);
+
+    // 2. Non-admin & tampered signature blocked on Admin POST
+    const nonAdminBody = await signAuth(trader, 'admin_config', { swapFeeBps: 50 });
+    const nonAdminRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/admin/config', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(nonAdminBody)
+      }),
+      env
+    );
+    assert.equal(nonAdminRes.status, 403);
+
+    const badSigBody = await signAuth(admin, 'admin_config', { swapFeeBps: 35 });
+    badSigBody.signature = '2'.repeat(88);
+    const badSigRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/admin/config', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(badSigBody)
+      }),
+      env
+    );
+    assert.equal(badSigRes.status, 401);
+
+    // 3. Admin updates live swap fee to 35 bps & invitee discount to 20%
+    const okAdminBody = await signAuth(admin, 'admin_config', {
+      swapFeeBps: 35,
+      referralInviteeDiscountPct: 20,
+      announcement: 'Season 1 Trading Rewards Live'
+    });
+    const okAdminRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/admin/config', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(okAdminBody)
+      }),
+      env
+    );
+    assert.equal(okAdminRes.status, 200);
+    const okAdminJson = await okAdminRes.json();
+    assert.equal(okAdminJson.config.swapFeeBps, 35);
+
+    // Swap quote now picks up 35 bps
+    await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=USDC&amount=100000000'),
+      env
+    );
+    assert.ok(seenSwapUrls[0].includes('platformFeeBps=35'));
+
+    // 4. Bind referral & verify invitee discount (35 * 0.8 = 28 bps)
+    const selfRefRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/referrals/bind', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(await signAuth(trader, 'bind_referral', { referrerWallet: trader.pubB58 }))
+      }),
+      env
+    );
+    assert.equal(selfRefRes.status, 400);
+
+    const bindRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/referrals/bind', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(await signAuth(trader, 'bind_referral', { referrerWallet: referrer.pubB58 }))
+      }),
+      env
+    );
+    assert.equal(bindRes.status, 200);
+
+    const rebindRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/referrals/bind', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(await signAuth(trader, 'bind_referral', { referrerWallet: admin.pubB58 }))
+      }),
+      env
+    );
+    assert.equal(rebindRes.status, 409);
+
+    await workerMod.default.fetch(
+      new Request(`https://katz-perp.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=USDC&amount=100000000&taker=${trader.pubB58}`),
+      env
+    );
+    assert.ok(seenSwapUrls[1].includes('platformFeeBps=28'));
+
+    // 5. Leaderboard sync & referrer attribution
+    const syncRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/leaderboard/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ wallet: trader.pubB58, handle: 'alpha_katz' })
+      }),
+      env
+    );
+    assert.equal(syncRes.status, 200);
+    const syncJson = await syncRes.json();
+    assert.equal(syncJson.trader.handle, 'alpha_katz');
+    assert.equal(syncJson.trader.volume7d, 5800);
+    assert.ok(syncJson.trader.points > 0);
+
+    const boardJson = await (await workerMod.default.fetch(
+      new Request(`https://katz-perp.example/api/leaderboard?window=7d&sort=points&wallet=${trader.pubB58}`),
+      env
+    )).json();
+    assert.equal(boardJson.ok, true);
+    assert.equal(boardJson.me.rank, 1);
+
+    const refMe = await (await workerMod.default.fetch(
+      new Request(`https://katz-perp.example/api/referrals/me?wallet=${referrer.pubB58}`),
+      env
+    )).json();
+    assert.equal(refMe.invitedCount, 1);
+    assert.equal(refMe.referredVolumeUsd, 5800);
+
+    // 6. Feed post with verified SOL-PERP position, spoof rejection, reply, like & delete
+    const spoofPost = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/feed/post', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(
+          await signAuth(trader, 'create_post', {
+            marketId: 'ETH-PERP',
+            body: 'Fake ETH position test',
+            attachPositionMarketId: 'ETH-PERP'
+          })
+        )
+      }),
+      env
+    );
+    assert.equal(spoofPost.status, 400);
+
+    const okPostRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/feed/post', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(
+          await signAuth(trader, 'create_post', {
+            handle: 'alpha_katz',
+            marketId: 'SOL-PERP',
+            side: 'LONG',
+            leverage: 10,
+            body: 'Breakout setup on SOL/USDC PERP!',
+            attachPositionMarketId: 'SOL-PERP'
+          })
+        )
+      }),
+      env
+    );
+    assert.equal(okPostRes.status, 200);
+    const okPostJson = await okPostRes.json();
+    assert.equal(okPostJson.post.verifiedPosition.marketId, 'SOL-PERP');
+
+    const replyRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/feed/post', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(
+          await signAuth(referrer, 'create_post', {
+            marketId: 'SOL-PERP',
+            body: 'Nice verified entry!',
+            parentId: okPostJson.post.id
+          })
+        )
+      }),
+      env
+    );
+    assert.equal(replyRes.status, 200);
+
+    const likeRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/feed/like', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(await signAuth(referrer, 'like_post', { postId: okPostJson.post.id }))
+      }),
+      env
+    );
+    assert.equal(likeRes.status, 200);
+    const likeJson = await likeRes.json();
+    assert.equal(likeJson.liked, true);
+    assert.equal(likeJson.likesCount, 1);
+
+    const feedRes = await (await workerMod.default.fetch(
+      new Request(`https://katz-perp.example/api/feed?wallet=${referrer.pubB58}`),
+      env
+    )).json();
+    assert.equal(feedRes.posts.length, 1);
+    assert.equal(feedRes.posts[0].repliesCount, 1);
+    assert.equal(feedRes.posts[0].likedByMe, true);
+
+    const delRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/feed/delete', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(await signAuth(admin, 'delete_post', { postId: okPostJson.post.id }))
+      }),
+      env
+    );
+    assert.equal(delRes.status, 200);
   } finally {
     globalThis.fetch = origFetch;
   }

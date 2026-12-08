@@ -9,7 +9,7 @@ import {
   quotePropAmm
 } from '@katz/sdk';
 import { useKatz } from '../context/KatzContext';
-import { formatPrice, formatUsd, truncatePubkey } from '../lib/format';
+import { formatPairText, formatPrice, formatUsd, truncatePubkey } from '../lib/format';
 
 export const SlabRiskView = () => {
   const { activeMarket, prices, clusterConfig, onChainSync, refreshOnChainState } = useKatz();
@@ -81,7 +81,7 @@ export const SlabRiskView = () => {
               Pinocchio Slab &amp; Formal Solvency Inspector
             </h1>
             <p className="text-xs text-zinc-400">
-              Live architectural telemetry for {activeMarket?.pair} · PDA{' '}
+              Live architectural telemetry for {formatPairText(activeMarket)} · PDA{' '}
               <span className="text-zinc-200 font-semibold">{truncatePubkey(slabPda, 8, 6)}</span>
             </p>
           </div>

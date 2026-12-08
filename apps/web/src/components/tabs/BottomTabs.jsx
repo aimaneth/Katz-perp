@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useKatz } from '../../context/KatzContext';
-import { formatPrice, formatSignedUsd, formatUsd, truncatePubkey } from '../../lib/format';
+import { formatPairText, formatPrice, formatSignedUsd, formatUsd, truncatePubkey } from '../../lib/format';
+import { MarketPairLabel } from '../ui/MarketPairLabel';
 import { copyPnlCardImage, downloadPnlCardPng, renderPnlShareCard } from '../../lib/pnlCard';
 import { Copy, Download, ExternalLink, Image as ImageIcon, Share2, X } from 'lucide-react';
 
@@ -135,7 +136,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                         onClick={() => setActiveMarketId(pos.marketId)}
                         className="font-bold text-white flex items-center gap-1.5 cursor-pointer"
                       >
-                        <span>{pos.pair}</span>
+                        <MarketPairLabel market={pos.pair || pos.marketId} />
                         <span className={`text-[10px] font-extrabold ${pos.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
                           {pos.isLong ? 'LONG' : 'SHORT'} {Number(pos.leverage || 1).toFixed(1).replace(/\.0$/, '')}x
                         </span>
@@ -234,7 +235,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                             onClick={() => setActiveMarketId(pos.marketId)}
                             className="font-bold text-white hover:underline cursor-pointer"
                           >
-                            {pos.pair}
+                            <MarketPairLabel market={pos.pair || pos.marketId} />
                           </button>
                           <span className="ml-2 text-zinc-500">{Number(pos.leverage || 1).toFixed(1).replace(/\.0$/, '')}x</span>
                         </td>
@@ -338,7 +339,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                   <div key={`${o.id}-m`} className="katz-surface rounded-xl p-2.5 flex items-center justify-between gap-2 text-[11px]">
                     <div className="space-y-0.5">
                       <div className="font-bold text-white flex items-center gap-1.5">
-                        <span>{o.pair}</span>
+                        <MarketPairLabel market={o.pair || o.marketId} />
                         <span className={o.isLong ? 'text-emerald-400' : 'text-rose-400'}>
                           {o.isLong ? 'Bid' : 'Ask'} · {o.type || 'LIMIT'}
                         </span>
@@ -373,7 +374,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                   <tbody className="divide-y divide-white/[0.04]">
                     {openOrders.map((o) => (
                       <tr key={o.id}>
-                        <td className="py-2 px-2 font-bold text-white">{o.pair}</td>
+                        <td className="py-2 px-2 font-bold text-white"><MarketPairLabel market={o.pair || o.marketId} /></td>
                         <td className="py-2 px-2 text-zinc-400">{o.type || 'LIMIT'}</td>
                         <td className={`py-2 px-2 font-semibold ${o.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
                           {o.isLong ? 'Bid' : 'Ask'}
@@ -469,7 +470,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                     <td className="py-1.5 px-2 text-zinc-500">
                       {tr.ts ? new Date(tr.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
                     </td>
-                    <td className="py-1.5 px-2 font-bold text-white">{tr.pair}</td>
+                    <td className="py-1.5 px-2 font-bold text-white"><MarketPairLabel market={tr.pair || tr.marketId} /></td>
                     <td className={`py-1.5 px-2 font-semibold ${tr.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {tr.isLong ? 'Long' : 'Short'}
                     </td>
@@ -521,7 +522,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                     <td className="py-1.5 px-2 text-zinc-500">
                       {fp.ts ? new Date(fp.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
                     </td>
-                    <td className="py-1.5 px-2 font-bold text-white">{fp.pair}</td>
+                    <td className="py-1.5 px-2 font-bold text-white"><MarketPairLabel market={fp.pair || fp.marketId} /></td>
                     <td className={`py-1.5 px-2 font-semibold ${fp.fundingPaymentUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {formatSignedUsd(fp.fundingPaymentUsd)}
                     </td>
@@ -618,7 +619,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
         <div className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setTpslTarget(null)}>
           <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto katz-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <span className="font-bold text-white text-sm">Set TP / SL · {tpslTarget.pair}</span>
+              <span className="font-bold text-white text-sm">Set TP / SL · {formatPairText(tpslTarget.pair || tpslTarget.marketId)}</span>
               <button type="button" onClick={() => setTpslTarget(null)} className="text-zinc-400 hover:text-white cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
@@ -660,14 +661,14 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
         <div className="fixed inset-0 z-[105] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setPnlTarget(null)}>
           <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <span className="font-bold text-white text-sm">Share PnL Card · {pnlTarget.pair || pnlTarget.marketId}</span>
+              <span className="font-bold text-white text-sm">Share PnL Card · {formatPairText(pnlTarget.pair || pnlTarget.marketId)}</span>
               <button type="button" onClick={() => setPnlTarget(null)} className="text-zinc-400 hover:text-white cursor-pointer">
                 <X className="w-4 h-4" />
               </button>
             </div>
             <img
               src={pnlDataUrl}
-              alt={`${pnlTarget.pair || pnlTarget.marketId} PnL Share Card`}
+              alt={`${formatPairText(pnlTarget.pair || pnlTarget.marketId)} PnL Share Card`}
               className="w-full rounded-xl border border-white/[0.08]"
             />
             <div className="flex flex-wrap gap-2">
@@ -675,7 +676,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                 type="button"
                 onClick={() => {
                   downloadPnlCardPng(pnlDataUrl, `katz-${(pnlTarget.pair || 'perp').toLowerCase()}-pnl.png`);
-                  pushToast('PnL Card Downloaded', `${pnlTarget.pair || pnlTarget.marketId} PNG saved`, 'success');
+                  pushToast('PnL Card Downloaded', `${formatPairText(pnlTarget.pair || pnlTarget.marketId)} PNG saved`, 'success');
                 }}
                 className="flex-1 py-2.5 px-3 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >

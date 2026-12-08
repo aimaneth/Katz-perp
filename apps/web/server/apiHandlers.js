@@ -25,10 +25,26 @@ import {
   resolveActiveEngine,
   submitSwiftOrderPayload
 } from '@katz/sdk';
+import {
+  bindReferral,
+  createFeedPost,
+  deleteFeedPost,
+  getAdminOverview,
+  getLeaderboard,
+  getPlatformConfig,
+  getReferralDashboard,
+  isAdminWallet,
+  listFeedPosts,
+  resolveUserFeeProfile,
+  savePlatformConfig,
+  syncTraderStats,
+  toggleFeedLike,
+  verifySignedWalletAction
+} from './platformStore.js';
 
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
+  'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type,Authorization,Accept-Encoding,x-katz-cluster,x-katz-wallet,x-katz-session-key,x-katz-max-notional,x-katz-max-leverage,x-katz-allowed-markets'
 };
 
@@ -645,17 +661,18 @@ export async function handleMainnetDecreasePost(bodyJson = {}) {
   }
 }
 
-function resolveSwapFeeEnv(env = {}) {
-  const wallet = String(
-    env?.KATZ_SWAP_FEE_WALLET ||
-      env?.KATZ_BUILDER_WALLET ||
-      env?.VITE_KATZ_BUILDER_WALLET ||
-      ''
-  ).trim();
-  const rawBps = Number(env?.KATZ_SWAP_FEE_BPS ?? 0);
-  const feeBps = wallet && Number.isFinite(rawBps)
-    ? Math.min(200, Math.max(0, Math.round(rawBps)))
-    : 0;
+async function resolveSwapFeeEnv(env = {}, taker = '') {
+  const cfg = await getPlatformConfig(env);
+  const wallet = String(cfg.swapFeeWallet || '').trim();
+  let feeBps = wallet ? Math.min(200, Math.max(0, Math.round(Number(cfg.swapFeeBps || 0)))) : 0;
+  if (wallet && taker) {
+    try {
+      const profile = await resolveUserFeeProfile(env, taker);
+      feeBps = Math.min(200, Math.max(0, Math.round(Number(profile.effectiveSwapFeeBps ?? feeBps))));
+    } catch {
+      // fall back to configured base swap fee
+    }
+  }
   const apiKey = String(env?.JUPITER_API_KEY || '').trim();
   return { feeWallet: wallet, feeBps, apiKey };
 }
@@ -668,7 +685,7 @@ export async function handleMainnetSwapQuoteGet(reqUrl, origin, env = {}) {
     const amountRaw = url.searchParams.get('amount') || url.searchParams.get('amountRaw') || '';
     const slippageBps = Number(url.searchParams.get('slippageBps') || 50);
     const taker = url.searchParams.get('taker') || '';
-    const feeCfg = resolveSwapFeeEnv(env);
+    const feeCfg = await resolveSwapFeeEnv(env, taker);
     const quote = await fetchMainnetSwapQuote({
       inputMint,
       outputMint,
@@ -693,10 +710,11 @@ export async function handleMainnetSwapQuoteGet(reqUrl, origin, env = {}) {
 
 export async function handleMainnetSwapTxPost(bodyJson = {}, env = {}) {
   try {
-    const feeCfg = resolveSwapFeeEnv(env);
+    const taker = String(bodyJson?.userPublicKey || bodyJson?.walletAddress || '').trim();
+    const feeCfg = await resolveSwapFeeEnv(env, taker);
     const tx = await buildMainnetSwapTx({
       quoteResponse: bodyJson?.quoteResponse || null,
-      userPublicKey: bodyJson?.userPublicKey || bodyJson?.walletAddress || '',
+      userPublicKey: taker,
       inputMint: bodyJson?.inputMint || '',
       outputMint: bodyJson?.outputMint || '',
       amountRaw: bodyJson?.amountRaw || bodyJson?.amount || '',
@@ -986,4 +1004,275 @@ export async function handleActionsTradePost(reqUrl, origin, bodyJson = {}, env 
         : `${sideStr} $${sizeUsd} ${market.pair} (${leverage}x) on Katz (${transport.config.label})`
     }
   };
+}
+
+export async function handlePublicConfigGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const wallet = String(url.searchParams.get('wallet') || '').trim();
+    const cfg = await getPlatformConfig(env);
+    const isAdmin = wallet ? isAdminWallet(wallet, env) : false;
+    const userFeeProfile = wallet ? await resolveUserFeeProfile(env, wallet).catch(() => null) : null;
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: {
+        ok: true,
+        ...cfg,
+        isAdmin,
+        ...(userFeeProfile ? { userFeeProfile } : {})
+      }
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 500,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load public platform config' }
+    };
+  }
+}
+
+export async function handleLeaderboardGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const res = await getLeaderboard(env, {
+      window: url.searchParams.get('window') || '7d',
+      sort: url.searchParams.get('sort') || 'points',
+      wallet: url.searchParams.get('wallet') || '',
+      limit: Number(url.searchParams.get('limit') || 50)
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: res
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 500,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to fetch leaderboard' }
+    };
+  }
+}
+
+export async function handleLeaderboardSyncPost(bodyJson = {}, env = {}) {
+  try {
+    const wallet = String(bodyJson?.wallet || '').trim();
+    const handle = String(bodyJson?.handle || '').trim();
+    const trader = await syncTraderStats(env, wallet, { handle });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: true, trader }
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to sync trader stats' }
+    };
+  }
+}
+
+export async function handleReferralsMeGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const wallet = String(url.searchParams.get('wallet') || url.searchParams.get('owner') || '').trim();
+    const dash = await getReferralDashboard(env, wallet);
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: dash
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load referral stats' }
+    };
+  }
+}
+
+export async function handleReferralsBindPost(bodyJson = {}, env = {}) {
+  try {
+    const wallet = await verifySignedWalletAction({
+      wallet: bodyJson?.wallet,
+      action: 'bind_referral',
+      timestamp: bodyJson?.timestamp,
+      signature: bodyJson?.signature,
+      payload: bodyJson?.payload || {}
+    });
+    const dash = await bindReferral(env, {
+      wallet,
+      referrerWallet: bodyJson?.payload?.referrerWallet
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: dash
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to bind referral code' }
+    };
+  }
+}
+
+export async function handleFeedGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const res = await listFeedPosts(env, {
+      marketId: url.searchParams.get('market') || '',
+      parentId: url.searchParams.get('parentId') || '',
+      wallet: url.searchParams.get('wallet') || '',
+      sort: url.searchParams.get('sort') || 'latest',
+      verifiedOnly: url.searchParams.get('verifiedOnly') === '1' || url.searchParams.get('verifiedOnly') === 'true',
+      limit: Number(url.searchParams.get('limit') || 30)
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: res
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 500,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load community feed' }
+    };
+  }
+}
+
+export async function handleFeedPost(bodyJson = {}, env = {}) {
+  try {
+    const wallet = await verifySignedWalletAction({
+      wallet: bodyJson?.wallet,
+      action: 'create_post',
+      timestamp: bodyJson?.timestamp,
+      signature: bodyJson?.signature,
+      payload: bodyJson?.payload || {}
+    });
+    const res = await createFeedPost(env, {
+      wallet,
+      ...(bodyJson?.payload || {})
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: res
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to publish post' }
+    };
+  }
+}
+
+export async function handleFeedLikePost(bodyJson = {}, env = {}) {
+  try {
+    const wallet = await verifySignedWalletAction({
+      wallet: bodyJson?.wallet,
+      action: 'like_post',
+      timestamp: bodyJson?.timestamp,
+      signature: bodyJson?.signature,
+      payload: bodyJson?.payload || {}
+    });
+    const res = await toggleFeedLike(env, {
+      wallet,
+      postId: bodyJson?.payload?.postId
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: res
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to toggle like' }
+    };
+  }
+}
+
+export async function handleFeedDelete(bodyJson = {}, env = {}) {
+  try {
+    const wallet = await verifySignedWalletAction({
+      wallet: bodyJson?.wallet,
+      action: 'delete_post',
+      timestamp: bodyJson?.timestamp,
+      signature: bodyJson?.signature,
+      payload: bodyJson?.payload || {}
+    });
+    const res = await deleteFeedPost(env, {
+      wallet,
+      postId: bodyJson?.payload?.postId,
+      isAdmin: isAdminWallet(wallet, env)
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: res
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to delete post' }
+    };
+  }
+}
+
+export async function handleAdminOverviewGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const wallet = String(url.searchParams.get('wallet') || '').trim();
+    if (!isAdminWallet(wallet, env)) {
+      return {
+        status: 403,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Wallet is not authorized for platform admin access.' }
+      };
+    }
+    const overview = await getAdminOverview(env);
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: overview
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 500,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load admin overview' }
+    };
+  }
+}
+
+export async function handleAdminConfigPost(bodyJson = {}, env = {}) {
+  try {
+    const wallet = await verifySignedWalletAction({
+      wallet: bodyJson?.wallet,
+      action: 'admin_config',
+      timestamp: bodyJson?.timestamp,
+      signature: bodyJson?.signature,
+      payload: bodyJson?.payload || {}
+    });
+    const config = await savePlatformConfig(env, bodyJson?.payload || {}, wallet);
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: true, config }
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to save platform config' }
+    };
+  }
 }

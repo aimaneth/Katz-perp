@@ -1,4 +1,4 @@
-import { formatPrice, formatSignedUsd, formatUsd, truncatePubkey } from './format.js';
+import { formatPairText, formatPrice, formatSignedUsd, formatUsd, truncatePubkey } from './format.js';
 
 function drawRoundRect(ctx, x, y, w, h, r) {
   const radius = Math.min(r, w / 2, h / 2);
@@ -88,11 +88,12 @@ export function renderPnlShareCard({
   ctx.textAlign = 'left';
 
   // Market + Side / Leverage Pill
+  const displayPair = formatPairText(pair || 'SOL-PERP');
   ctx.fillStyle = '#f4f4f5';
-  ctx.font = '800 44px Inter, system-ui, -apple-system, sans-serif';
-  ctx.fillText(String(pair || 'SOL-PERP'), 92, 204);
+  ctx.font = '800 40px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText(displayPair, 92, 204);
 
-  const pillX = 92 + ctx.measureText(String(pair || 'SOL-PERP')).width + 24;
+  const pillX = 92 + ctx.measureText(displayPair).width + 24;
   const levStr = `${Number(leverage || 1).toFixed(1).replace(/\.0$/, '')}x`;
   const sideLabel = `${isLong ? 'LONG' : 'SHORT'} · ${levStr}`;
   ctx.font = '700 20px Inter, system-ui, -apple-system, sans-serif';

@@ -7,7 +7,7 @@ import { OrderEntry } from '../components/order/OrderEntry';
 import { BottomTabs } from '../components/tabs/BottomTabs';
 import { useKatz } from '../context/KatzContext';
 import { useViewportLayout } from '../hooks/useMediaQuery';
-import { formatPrice, formatPercent, formatUsd } from '../lib/format';
+import { formatPairText, formatPrice, formatPercent, formatUsd } from '../lib/format';
 
 export const TradeView = () => {
   const { activeMarket, prices, portfolioStats, livePositions, wallet, setIsConnectModalOpen } = useKatz();
@@ -131,7 +131,7 @@ export const TradeView = () => {
             </div>
             <aside className="w-[126px] shrink-0 bg-[#0b0d12]/95 p-2 flex flex-col justify-between gap-2">
               <div className="p-2 rounded-xl katz-surface space-y-0.5 tabular-nums">
-                <div className="text-[10px] text-zinc-400 truncate">{activeMarket?.pair}</div>
+                <div className="text-[10px] text-zinc-400 truncate">{formatPairText(activeMarket)}</div>
                 <div className="text-xs font-extrabold text-white">${formatPrice(livePx)}</div>
                 <div className={`text-[10px] font-bold ${chg >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                   {formatPercent(chg)}

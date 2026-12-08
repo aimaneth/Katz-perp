@@ -8,6 +8,9 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ToastContainer } from './components/ui/ToastContainer';
 
 const MarketsView = lazy(() => import('./views/MarketsView').then((m) => ({ default: m.MarketsView })));
+const LeaderboardView = lazy(() => import('./views/LeaderboardView').then((m) => ({ default: m.LeaderboardView })));
+const FeedView = lazy(() => import('./views/FeedView').then((m) => ({ default: m.FeedView })));
+const AdminView = lazy(() => import('./views/AdminView').then((m) => ({ default: m.AdminView })));
 const SlabRiskView = lazy(() => import('./views/SlabRiskView').then((m) => ({ default: m.SlabRiskView })));
 const PortfolioView = lazy(() => import('./views/PortfolioView').then((m) => ({ default: m.PortfolioView })));
 const MarketSelectorModal = lazy(() =>
@@ -36,12 +39,14 @@ function MainShell() {
     depositModalTab,
     isSessionModalOpen,
     setIsSessionModalOpen,
-    isOffline
+    isOffline,
+    platformConfig
   } = useKatz();
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMcpOpen, setIsMcpOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState('');
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -61,6 +66,18 @@ function MainShell() {
           Network connection offline — live prices &amp; order execution will resume once reconnected.
         </div>
       )}
+      {!isOffline && platformConfig?.announcement && bannerDismissed !== platformConfig.announcement && (
+        <div className="w-full px-4 py-1.5 bg-white/[0.04] border-b border-white/[0.06] text-zinc-200 text-[11px] font-medium flex items-center justify-center gap-3 shrink-0">
+          <span className="truncate">{platformConfig.announcement}</span>
+          <button
+            type="button"
+            onClick={() => setBannerDismissed(platformConfig.announcement)}
+            className="text-zinc-500 hover:text-white text-[10px] font-bold cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       <TopBar
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenMcp={() => setIsMcpOpen(true)}
@@ -78,6 +95,9 @@ function MainShell() {
             }
           >
             {activeView === 'markets' && <MarketsView />}
+            {activeView === 'leaderboard' && <LeaderboardView />}
+            {activeView === 'feed' && <FeedView />}
+            {activeView === 'admin' && <AdminView />}
             {activeView === 'slab' && <SlabRiskView />}
             {activeView === 'portfolio' && <PortfolioView />}
           </Suspense>
