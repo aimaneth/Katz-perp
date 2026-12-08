@@ -9,11 +9,13 @@ import {
   handleHealthGet,
   handleMainnetBalancesGet,
   handleMainnetDecreasePost,
+  handleMainnetHistoryGet,
   handleMainnetIncreasePost,
   handleMainnetPoolInfoGet,
   handleMainnetPositionsGet,
   handleMainnetSwapQuoteGet,
   handleMainnetSwapTxPost,
+  handleMainnetSwiftOrderPost,
   handleMainnetTradesGet,
   handlePricesGet,
   handleRpcProxyOptions,
@@ -171,6 +173,20 @@ export function katzApiVitePlugin() {
 
         if (urlPath === '/api/mainnet/swap-tx' && req.method === 'POST') {
           const out = await handleMainnetSwapTxPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/history') {
+          const out = await handleMainnetHistoryGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/swift-order' && req.method === 'POST') {
+          const out = await handleMainnetSwiftOrderPost(await readNodeBody(req), resolvedEnv);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;

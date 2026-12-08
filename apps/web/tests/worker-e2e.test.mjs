@@ -476,3 +476,108 @@ test('/api/mainnet/swap-quote and /api/mainnet/swap-tx support platform fees and
     globalThis.fetch = origFetch;
   }
 });
+
+test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallback work cleanly', async () => {
+  const origFetch = globalThis.fetch;
+  let senderAttempted = false;
+  let writeFallbackCalled = false;
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('sender.example.com')) {
+      senderAttempted = true;
+      return new Response('Sender requires Jito tip', { status: 400 });
+    }
+    if (u.includes('rpc.example.com')) {
+      writeFallbackCalled = true;
+      const rpcReq = JSON.parse(init.body);
+      return Response.json({ jsonrpc: '2.0', id: rpcReq.id, result: '5FallbackSig111' });
+    }
+    if (u.includes('data.api.drift.trade') && u.includes('/trades')) {
+      return Response.json({
+        records: [
+          { fillRecordId: 'w1', marketIndex: 0, takerOrderDirection: 'short', baseAssetAmountFilled: '2', fillPrice: '180', takerFee: '0.1', txSig: '5Tx1', ts: 1796000000 }
+        ]
+      });
+    }
+    if (u.includes('data.api.drift.trade') && u.includes('/fundingPayments')) {
+      return Response.json({ records: [{ recordId: 'fp1', marketIndex: 0, fundingPayment: '0.05', marketFundingRate: '-0.0001', ts: 1796000000 }] });
+    }
+    if (u.includes('swift.drift.trade/orders')) {
+      return Response.json({ uuid: 'swift-e2e-1' });
+    }
+    return new Response('unexpected ' + u, { status: 500 });
+  };
+
+  try {
+    const env = {
+      ASSETS: mockAssets(),
+      KATZ_CLUSTER: 'mainnet-beta',
+      HELIUS_RPC_URL: 'https://rpc.example.com',
+      HELIUS_SENDER_URL: 'https://sender.example.com/fast'
+    };
+
+    const badHist = await workerMod.default.fetch(new Request('https://katz-perp.example/api/mainnet/history'), env);
+    assert.equal(badHist.status, 400);
+
+    const histRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/history?owner=So11111111111111111111111111111111111111112'),
+      env
+    );
+    assert.equal(histRes.status, 200);
+    const histJson = await histRes.json();
+    assert.equal(histJson.ok, true);
+    assert.equal(histJson.trades.length, 1);
+    assert.equal(histJson.trades[0].pair, 'SOL-PERP');
+    assert.equal(histJson.fundingPayments.length, 1);
+
+    const badSwift = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/swift-order', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ market_index: 0 })
+      }),
+      env
+    );
+    assert.equal(badSwift.status, 400);
+
+    const okSwift = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/swift-order', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          market_type: 'perp',
+          market_index: 0,
+          message: 'abcd',
+          signature: 'AAAA',
+          taker_authority: 'So11111111111111111111111111111111111111112'
+        })
+      }),
+      env
+    );
+    assert.equal(okSwift.status, 200);
+    const swiftJson = await okSwift.json();
+    assert.equal(swiftJson.ok, true);
+    assert.equal(swiftJson.orderId, 'swift-e2e-1');
+
+    const sendRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/rpc?cluster=mainnet-beta&lane=write', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://katz-perp.example',
+          'cf-connecting-ip': '203.0.113.55'
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'sendTransaction', params: ['AQ=='] })
+      }),
+      env
+    );
+    assert.equal(sendRes.status, 200);
+    const sendJson = await sendRes.json();
+    assert.equal(senderAttempted, true);
+    assert.equal(writeFallbackCalled, true);
+    assert.equal(sendJson.result, '5FallbackSig111');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

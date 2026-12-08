@@ -26,7 +26,7 @@ function getPriceFormat(price) {
 }
 
 export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
-  const { activeMarket, prices, livePositions, theme, apiAvailable } = useKatz();
+  const { activeMarket, prices, livePositions, openOrders, theme, apiAvailable } = useKatz();
   const containerRef = useRef(null);
   const chartRef = useRef(null);
   const mainSeriesRef = useRef(null);
@@ -39,6 +39,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
   const [chartType, setChartType] = useState('candles'); // 'candles' | 'area'
   const [showIndicatorsMenu, setShowIndicatorsMenu] = useState(false);
   const [showPosLines, setShowPosLines] = useState(true);
+  const [seriesVersion, setSeriesVersion] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hoverCandle, setHoverCandle] = useState(null);
   const [indicators, setIndicators] = useState({
@@ -177,6 +178,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
       } else {
         mainSeries.setData(candles);
       }
+      setSeriesVersion((v) => v + 1);
 
       const volSeries = chart.addSeries(HistogramSeries, {
         priceFormat: { type: 'volume' },
@@ -245,7 +247,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
     } catch {}
   }, [livePx, hasLiveTick, activeMarket?.marketKind, chartType]);
 
-  // Draw Position Entry / Liq / TP / SL Price Lines
+  // Draw Position Entry / Liq / TP / SL & Resting Order Price Lines
   useEffect(() => {
     const main = mainSeriesRef.current;
     if (!main) return;
@@ -254,9 +256,6 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
     }
     priceLinesRef.current = [];
     if (!showPosLines || !activeMarket) return;
-
-    const pos = livePositions.find((p) => p.marketId === activeMarket.id);
-    if (!pos) return;
 
     const addOverlayLine = (price, color, title, style = LineStyle.Dashed) => {
       if (!price || price <= 0) return;
@@ -273,11 +272,33 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
       } catch {}
     };
 
-    addOverlayLine(pos.entryPrice, pos.isLong ? '#34d399' : '#fb7185', `Entry ${pos.isLong ? 'L' : 'S'}`, LineStyle.Solid);
-    addOverlayLine(pos.liqPrice, '#fb7185', 'Liq', LineStyle.Dotted);
-    if (pos.tpPrice > 0) addOverlayLine(pos.tpPrice, '#34d399', 'TP');
-    if (pos.slPrice > 0) addOverlayLine(pos.slPrice, '#fb7185', 'SL');
-  }, [livePositions, activeMarket?.id, showPosLines]);
+    const pos = livePositions.find((p) => p.marketId === activeMarket.id);
+    if (pos) {
+      addOverlayLine(pos.entryPrice, pos.isLong ? '#34d399' : '#fb7185', `Entry ${pos.isLong ? 'L' : 'S'}`, LineStyle.Solid);
+      addOverlayLine(pos.liqPrice, '#fb7185', 'Liq', LineStyle.Dotted);
+      if (pos.tpPrice > 0) addOverlayLine(pos.tpPrice, '#34d399', 'TP');
+      if (pos.slPrice > 0) addOverlayLine(pos.slPrice, '#fb7185', 'SL');
+    }
+
+    const marketOrders = (openOrders || []).filter((o) => o.marketId === activeMarket.id);
+    for (const o of marketOrders) {
+      const ordType = String(o.type || '').toUpperCase();
+      const px = Number(o.triggerPrice || o.price || 0);
+      if (px <= 0) continue;
+      if (ordType === 'TP') {
+        addOverlayLine(px, '#34d399', 'TP', LineStyle.Dashed);
+      } else if (ordType === 'SL') {
+        addOverlayLine(px, '#fb7185', 'SL', LineStyle.Dashed);
+      } else {
+        addOverlayLine(
+          px,
+          o.isLong ? '#60a5fa' : '#f59e0b',
+          o.isLong ? 'Limit Bid' : 'Limit Ask',
+          LineStyle.Dashed
+        );
+      }
+    }
+  }, [livePositions, openOrders, activeMarket?.id, showPosLines, seriesVersion]);
 
   const lastBar = hoverCandle || candlesRef.current[candlesRef.current.length - 1];
 

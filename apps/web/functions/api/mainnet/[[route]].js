@@ -1,11 +1,13 @@
 import {
   handleMainnetBalancesGet,
   handleMainnetDecreasePost,
+  handleMainnetHistoryGet,
   handleMainnetIncreasePost,
   handleMainnetPoolInfoGet,
   handleMainnetPositionsGet,
   handleMainnetSwapQuoteGet,
   handleMainnetSwapTxPost,
+  handleMainnetSwiftOrderPost,
   handleMainnetTradesGet
 } from '../../../server/apiHandlers.js';
 
@@ -62,6 +64,15 @@ export async function onRequest(context) {
   if (action === 'swap-tx' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     const out = await handleMainnetSwapTxPost(body, env);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+  }
+  if (action === 'history') {
+    const out = await handleMainnetHistoryGet(request.url, origin, env);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+  }
+  if (action === 'swift-order' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const out = await handleMainnetSwiftOrderPost(body, env);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
 

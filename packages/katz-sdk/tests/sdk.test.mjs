@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   ACCOUNT_VERSION,
   BOOK_ORDER_SIZE,
@@ -32,6 +35,7 @@ import {
   decodeMarketSlab,
   decodePythPriceUpdateV2,
   decodeSessionKey,
+  deriveDriftUserAccountPda,
   deriveMarginAccountPda,
   deriveMarketSlabPda,
   derivePythPriceFeedPda,
@@ -44,6 +48,7 @@ import {
   encodeWithdrawCollateral,
   estimateComputeUnits,
   evaluateCollateral,
+  fetchDriftUserHistory,
   fetchLiveOrderBook,
   fetchLiveRecentTrades,
   fetchMainnetSwapQuote,
@@ -54,7 +59,8 @@ import {
   isLiveDeployedProgram,
   quotePropAmm,
   resolveActiveEngine,
-  resolveClusterConfig
+  resolveClusterConfig,
+  submitSwiftOrderPayload
 } from '../src/index.js';
 
 test('zero-copy v2 POD sizes match crates/katz-program exactly', () => {
@@ -505,6 +511,97 @@ test('concurrent orderbook & trades race recovers from OKX stall via Hyperliquid
     const emptyTrades = await fetchLiveRecentTrades(btc, 8, { timeoutMs: 500 });
     assert.equal(emptyTrades.live, false);
     assert.equal(emptyTrades.source, 'Unavailable');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('every KATZ_MARKETS logo resolves to a real non-empty asset file on disk', () => {
+  const sdkTestDir = path.dirname(fileURLToPath(import.meta.url));
+  const publicDir = path.resolve(sdkTestDir, '../../../apps/web/public');
+  assert.equal(KATZ_MARKETS.length, 40);
+  for (const m of KATZ_MARKETS) {
+    assert.ok(m.logo && m.logo.startsWith('/tokens/'), `Missing logo path for ${m.id}`);
+    const full = path.join(publicDir, m.logo.replace(/^\//, ''));
+    assert.equal(fs.existsSync(full), true, `Missing token file ${full} for ${m.id}`);
+    const stat = fs.statSync(full);
+    assert.ok(stat.size >= 250, `Token file ${full} unexpectedly small (${stat.size}B)`);
+  }
+});
+
+test('deriveDriftUserAccountPda, fetchDriftUserHistory & submitSwiftOrderPayload work cleanly', async () => {
+  const pda0 = await deriveDriftUserAccountPda('So11111111111111111111111111111111111111112', 0);
+  const pda1 = await deriveDriftUserAccountPda('So11111111111111111111111111111111111111112', 1);
+  assert.equal(pda0, '2hiPLmNz9a7RaQb62v5GuPSWj93BW3uviCnCHbCwQ6eW');
+  assert.equal(pda1, 'DCbQzmckWDmjygoqhXFSRJK2W8EXYSQFQXbUNJvdtjUW');
+
+  await assert.rejects(
+    () => submitSwiftOrderPayload({ market_index: 0 }),
+    (err) => err?.status === 400
+  );
+
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.endsWith('/trades?limit=25')) {
+        return Response.json({
+          records: [
+            {
+              fillRecordId: 'f1',
+              marketIndex: 0,
+              takerOrderDirection: 'long',
+              baseAssetAmountFilled: '1.5',
+              quoteAssetAmountFilled: '277.5',
+              fillPrice: '185',
+              takerFee: '0.138',
+              txSig: '5SigFill111',
+              ts: 1_796_000_000
+            }
+          ]
+        });
+      }
+      if (u.endsWith('/fundingPayments?limit=25')) {
+        return Response.json({
+          records: [
+            {
+              recordId: 'fp1',
+              marketIndex: 0,
+              fundingPayment: '-0.042',
+              marketFundingRate: '0.0001',
+              txSig: '5SigFund111',
+              ts: 1_796_000_100
+            }
+          ]
+        });
+      }
+      if (u.endsWith('/orders') && init?.method === 'POST') {
+        const body = JSON.parse(init.body);
+        assert.equal(body.market_index, 0);
+        return Response.json({ uuid: 'swift-uuid-999' });
+      }
+      return new Response('not found', { status: 404 });
+    };
+
+    const hist = await fetchDriftUserHistory('So11111111111111111111111111111111111111112', { limit: 25 });
+    assert.equal(hist.ok, true);
+    assert.equal(hist.userAccount, pda0);
+    assert.equal(hist.trades.length, 1);
+    assert.equal(hist.trades[0].pair, 'SOL-PERP');
+    assert.equal(hist.trades[0].isLong, true);
+    assert.equal(hist.trades[0].sizeBase, 1.5);
+    assert.equal(hist.trades[0].explorerUrl, 'https://solscan.io/tx/5SigFill111');
+    assert.equal(hist.fundingPayments.length, 1);
+    assert.equal(hist.fundingPayments[0].fundingPaymentUsd, -0.042);
+
+    const swiftRes = await submitSwiftOrderPayload({
+      market_index: 0,
+      message: 'deadbeef',
+      signature: 'AAAA',
+      taker_authority: 'So11111111111111111111111111111111111111112'
+    });
+    assert.equal(swiftRes.ok, true);
+    assert.equal(swiftRes.orderId, 'swift-uuid-999');
   } finally {
     globalThis.fetch = origFetch;
   }

@@ -36,13 +36,46 @@ export const DRIFT_SPOT_MARKETS = {
 
 export const DRIFT_SWIFT_URL = 'https://swift.drift.trade';
 
-const DRIFT_PERP_INDEXES = DRIFT_SUPPORTED_MARKETS.map((m) => m.driftMarketIndex);
+const DEFAULT_CORE_PERP_INDEXES = [0, 1, 2];
 const DRIFT_SPOT_INDEXES = [0, 1, 6];
 const SPOT_PRECISION_MAP = {
   0: new BN(10).pow(new BN(6)),
   1: new BN(10).pow(new BN(9)),
   6: new BN(10).pow(new BN(9))
 };
+
+function resolveTxParams(client, priorityMicroLamports) {
+  const raw = Number(priorityMicroLamports ?? 0);
+  const clamped = Number.isFinite(raw) && raw > 0
+    ? Math.min(250_000, Math.max(1_000, Math.round(raw)))
+    : 5_000;
+  return {
+    computeUnits: client?.txParams?.computeUnits || 450_000,
+    computeUnitsPrice: clamped
+  };
+}
+
+async function postSwiftOrderPayload(payload) {
+  const serialized = JSON.stringify(payload);
+  try {
+    const proxyRes = await fetch('/api/mainnet/swift-order', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: serialized
+    });
+    const ct = proxyRes.headers?.get?.('content-type') || '';
+    if (proxyRes.status !== 404 && ct.includes('application/json')) {
+      return proxyRes;
+    }
+  } catch {
+    // Fall back to direct Swift endpoint when local middleware is absent
+  }
+  return fetch(`${DRIFT_SWIFT_URL}/orders`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: serialized
+  });
+}
 
 let cachedEntry = null;
 let pendingInit = null;
@@ -121,11 +154,12 @@ export function resolveBuilderConfig(env = {}) {
   };
 }
 
-function buildMainnetOracleInfos() {
+function buildMainnetOracleInfos(perpIndexes = DEFAULT_CORE_PERP_INDEXES) {
+  const allowedPerp = new Set(perpIndexes);
   const seen = new Set();
   const out = [];
   const perpList = (PerpMarkets['mainnet-beta'] || []).filter((m) =>
-    DRIFT_PERP_INDEXES.includes(m.marketIndex)
+    allowedPerp.has(m.marketIndex)
   );
   const spotList = (SpotMarkets['mainnet-beta'] || []).filter((m) =>
     DRIFT_SPOT_INDEXES.includes(m.marketIndex)
@@ -217,10 +251,48 @@ export async function resetDriftClient() {
   pendingInit = null;
 }
 
+export async function ensurePerpMarketsSubscribed(entry, marketIndexes = []) {
+  if (!entry?.client?.accountSubscriber) return;
+  const sub = entry.client.accountSubscriber;
+  const subscribed = entry.subscribedPerpIndexes || new Set();
+  const missing = Array.from(new Set(marketIndexes))
+    .map((n) => Number(n))
+    .filter((idx) => Number.isInteger(idx) && idx >= 0 && !subscribed.has(idx));
+
+  if (missing.length === 0) return;
+
+  const mainnetPerps = PerpMarkets['mainnet-beta'] || [];
+  let addedAny = false;
+  for (const idx of missing) {
+    const cfg = mainnetPerps.find((m) => m.marketIndex === idx);
+    if (!cfg) continue;
+    try {
+      if (cfg.oracle && typeof sub.addOracle === 'function') {
+        await sub.addOracle({ publicKey: cfg.oracle, source: cfg.oracleSource }).catch(() => {});
+      }
+      if (typeof sub.addPerpMarket === 'function') {
+        await sub.addPerpMarket(idx);
+      }
+      subscribed.add(idx);
+      addedAny = true;
+    } catch {
+      // ignore non-critical subscription errors for inactive markets
+    }
+  }
+  entry.subscribedPerpIndexes = subscribed;
+  if (addedAny) {
+    if (typeof sub.setPerpOracleMap === 'function') {
+      await sub.setPerpOracleMap().catch(() => {});
+    }
+    await entry.accountLoader?.load?.().catch(() => {});
+  }
+}
+
 export async function getDriftClient({
   rpcUrl,
   walletAddress,
-  ensureUserSubscribed = false
+  ensureUserSubscribed = false,
+  activeMarketIndex = 0
 }) {
   if (!walletAddress) {
     throw new Error('Connect a Solana wallet first.');
@@ -235,12 +307,19 @@ export async function getDriftClient({
     if (ensureUserSubscribed && cachedEntry.skipLoadUsers) {
       await resetDriftClient();
     } else {
+      if (Number.isInteger(Number(activeMarketIndex)) && Number(activeMarketIndex) >= 0) {
+        await ensurePerpMarketsSubscribed(cachedEntry, [Number(activeMarketIndex)]);
+      }
       return cachedEntry;
     }
   }
 
   if (pendingInit) {
-    return pendingInit;
+    const waited = await pendingInit;
+    if (Number.isInteger(Number(activeMarketIndex)) && Number(activeMarketIndex) >= 0) {
+      await ensurePerpMarketsSubscribed(waited, [Number(activeMarketIndex)]);
+    }
+    return waited;
   }
 
   pendingInit = (async () => {
@@ -258,8 +337,17 @@ export async function getDriftClient({
     const userAcctInfo = await connection.getAccountInfo(userAccountPubkey).catch(() => null);
     const userExistsOnChain = Boolean(userAcctInfo);
 
+    const initialPerpIndexes = Array.from(
+      new Set([
+        ...DEFAULT_CORE_PERP_INDEXES,
+        ...(Number.isInteger(Number(activeMarketIndex)) && Number(activeMarketIndex) >= 0
+          ? [Number(activeMarketIndex)]
+          : [])
+      ])
+    );
+
     const accountLoader = new BulkAccountLoader(connection, 'confirmed', 10_000);
-    const oracleInfos = buildMainnetOracleInfos();
+    const oracleInfos = buildMainnetOracleInfos(initialPerpIndexes);
 
     const client = new DriftClient({
       connection,
@@ -270,7 +358,7 @@ export async function getDriftClient({
       activeSubAccountId: 0,
       txVersion: 0,
       txParams: { computeUnits: 450_000, computeUnitsPrice: 5_000 },
-      perpMarketIndexes: DRIFT_PERP_INDEXES,
+      perpMarketIndexes: initialPerpIndexes,
       spotMarketIndexes: DRIFT_SPOT_INDEXES,
       oracleInfos,
       ...(userExistsOnChain
@@ -292,7 +380,8 @@ export async function getDriftClient({
       ownerPubkey,
       walletAddress,
       rpcUrl: resolvedRpc,
-      skipLoadUsers: !userExistsOnChain
+      skipLoadUsers: !userExistsOnChain,
+      subscribedPerpIndexes: new Set(initialPerpIndexes)
     };
     cachedEntry = entry;
     return entry;
@@ -383,8 +472,8 @@ function getEnumKey(enumVal) {
   return Object.keys(enumVal)[0] || '';
 }
 
-export async function fetchDriftAccountSnapshot({ rpcUrl, walletAddress }) {
-  const entry = await getDriftClient({ rpcUrl, walletAddress });
+export async function fetchDriftAccountSnapshot({ rpcUrl, walletAddress, activeMarketIndex = 0 }) {
+  const entry = await getDriftClient({ rpcUrl, walletAddress, activeMarketIndex });
   const { client, connection, ownerPubkey, programId } = entry;
 
   const builderStatus = await resolveBuilderStatus(client, connection, ownerPubkey, programId);
@@ -410,6 +499,15 @@ export async function fetchDriftAccountSnapshot({ rpcUrl, walletAddress }) {
 
   const user = client.getUser(0);
   await user.fetchAccounts().catch(() => {});
+
+  const heldIndexes = [
+    ...(user.getActivePerpPositions() || []).map((p) => Number(p.marketIndex)),
+    ...(user.getOpenOrders() || [])
+      .filter((o) => isVariant(o.marketType, 'perp'))
+      .map((o) => Number(o.marketIndex)),
+    ...(Number.isInteger(Number(activeMarketIndex)) && Number(activeMarketIndex) >= 0 ? [Number(activeMarketIndex)] : [])
+  ];
+  await ensurePerpMarketsSubscribed(entry, heldIndexes);
 
   const usdcAmt = convertToNumber(user.getTokenAmount(0), SPOT_PRECISION_MAP[0]);
   const solAmt = convertToNumber(user.getTokenAmount(1), SPOT_PRECISION_MAP[1]);
@@ -565,10 +663,12 @@ async function signAndSendInstructions({
   entry,
   instructions,
   wallet,
-  transport
+  transport,
+  priorityMicroLamports
 }) {
   const { client } = entry;
-  const tx = await client.buildTransaction(instructions, client.txParams, 0);
+  const txParams = resolveTxParams(client, priorityMicroLamports);
+  const tx = await client.buildTransaction(instructions, txParams, 0);
   const serializedTxBase64 = serializeUnsignedTxBase64(tx);
   return signAndSendSerializedBase64WithWallet({
     wallet,
@@ -583,7 +683,8 @@ export async function driftDepositCollateral({
   transport,
   asset = 'USDC',
   amount,
-  autoApproveBuilder = true
+  autoApproveBuilder = true,
+  priorityMicroLamports
 }) {
   const spotMeta = DRIFT_SPOT_MARKETS[asset];
   if (!spotMeta) {
@@ -598,6 +699,7 @@ export async function driftDepositCollateral({
   const entry = await getDriftClient({ rpcUrl, walletAddress: wallet.address });
   const { client, connection, ownerPubkey } = entry;
   const builderCfg = resolveBuilderConfig();
+  const txParams = resolveTxParams(client, priorityMicroLamports);
 
   const userTokenAccount = await client.getAssociatedTokenAccount(spotMeta.index, true);
   let ixs = [];
@@ -623,7 +725,7 @@ export async function driftDepositCollateral({
       if (builderIxs.length > 0) {
         const testIxs = [...ixs, ...builderIxs];
         // Verify atomic tx compiles within size budget before committing to it
-        await client.buildTransaction(testIxs, client.txParams, 0);
+        await client.buildTransaction(testIxs, txParams, 0);
         ixs = testIxs;
         includedBuilderApproval = true;
       }
@@ -633,7 +735,13 @@ export async function driftDepositCollateral({
     }
   }
 
-  const sent = await signAndSendInstructions({ entry, instructions: ixs, wallet, transport });
+  const sent = await signAndSendInstructions({
+    entry,
+    instructions: ixs,
+    wallet,
+    transport,
+    priorityMicroLamports
+  });
   await transport.confirmSignature(sent.signature).catch(() => {});
   await resetDriftClient();
   return { ...sent, includedBuilderApproval };
@@ -645,7 +753,8 @@ export async function driftWithdrawCollateral({
   transport,
   asset = 'USDC',
   amount,
-  reduceOnly = false
+  reduceOnly = false,
+  priorityMicroLamports
 }) {
   const spotMeta = DRIFT_SPOT_MARKETS[asset];
   if (!spotMeta) {
@@ -669,7 +778,13 @@ export async function driftWithdrawCollateral({
 
   const userTokenAccount = await client.getAssociatedTokenAccount(spotMeta.index, true);
   const ixs = await client.getWithdrawalIxs(amountBn, spotMeta.index, userTokenAccount, reduceOnly, 0);
-  const sent = await signAndSendInstructions({ entry, instructions: ixs, wallet, transport });
+  const sent = await signAndSendInstructions({
+    entry,
+    instructions: ixs,
+    wallet,
+    transport,
+    priorityMicroLamports
+  });
   await transport.confirmSignature(sent.signature).catch(() => {});
   await entry.accountLoader.load().catch(() => {});
   return sent;
@@ -678,7 +793,8 @@ export async function driftWithdrawCollateral({
 export async function driftApproveBuilder({
   rpcUrl,
   wallet,
-  transport
+  transport,
+  priorityMicroLamports
 }) {
   const builderCfg = resolveBuilderConfig();
   if (!builderCfg.configured || !builderCfg.pubkey) {
@@ -707,7 +823,13 @@ export async function driftApproveBuilder({
     return { signature: '', mode: 'Already Enabled', latencyMs: 1, alreadyApproved: true };
   }
 
-  const sent = await signAndSendInstructions({ entry, instructions: ixs, wallet, transport });
+  const sent = await signAndSendInstructions({
+    entry,
+    instructions: ixs,
+    wallet,
+    transport,
+    priorityMicroLamports
+  });
   await transport.confirmSignature(sent.signature).catch(() => {});
   await entry.accountLoader.load().catch(() => {});
   return sent;
@@ -748,7 +870,8 @@ export async function driftPlacePerpOrder({
   tif = 'GTC',
   takeProfit = null,
   stopLoss = null,
-  markPrice = 0
+  markPrice = 0,
+  priorityMicroLamports
 }) {
   if (!market || typeof market.driftMarketIndex !== 'number' || market.driftMarketIndex < 0) {
     throw new Error(`${market?.pair || 'Selected market'} is only available in Devnet mode.`);
@@ -764,12 +887,14 @@ export async function driftPlacePerpOrder({
   const entry = await getDriftClient({
     rpcUrl,
     walletAddress: wallet.address,
-    ensureUserSubscribed: true
+    ensureUserSubscribed: true,
+    activeMarketIndex: market.driftMarketIndex
   });
   const { client, connection, ownerPubkey, programId } = entry;
   if (entry.skipLoadUsers || !client.hasUser(0)) {
     throw new Error('Deposit collateral first to initialize your Cross-Margin account.');
   }
+  await ensurePerpMarketsSubscribed(entry, [market.driftMarketIndex]);
 
   const isLong = String(side || '').toUpperCase() === 'LONG';
   const direction = isLong ? PositionDirection.LONG : PositionDirection.SHORT;
@@ -849,16 +974,12 @@ export async function driftPlacePerpOrder({
 
       if (sigBytes) {
         const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        const res = await fetch(`${DRIFT_SWIFT_URL}/orders`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            market_type: 'perp',
-            market_index: market.driftMarketIndex,
-            message: hexStr,
-            signature: bytesToBase64(sigBytes),
-            taker_authority: wallet.address
-          })
+        const res = await postSwiftOrderPayload({
+          market_type: 'perp',
+          market_index: market.driftMarketIndex,
+          message: hexStr,
+          signature: bytesToBase64(sigBytes),
+          taker_authority: wallet.address
         });
 
         if (res.ok) {
@@ -866,7 +987,7 @@ export async function driftPlacePerpOrder({
           const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
           await entry.accountLoader.load().catch(() => {});
           return {
-            signature: json?.order_uuid || json?.uuid || `swift-${hexEncode(uuid).slice(0, 16)}`,
+            signature: json?.orderId || json?.order_uuid || json?.uuid || `swift-${hexEncode(uuid).slice(0, 16)}`,
             lane: 'Gasless Matcher',
             latencyMs: Math.max(1, Math.round(t1 - t0)),
             explorerUrl: null,
@@ -914,7 +1035,8 @@ export async function driftPlacePerpOrder({
     entry,
     instructions: [placeIx],
     wallet,
-    transport
+    transport,
+    priorityMicroLamports
   });
   await transport.confirmSignature(sent.signature).catch(() => {});
   await entry.accountLoader.load().catch(() => {});
@@ -925,7 +1047,8 @@ export async function driftCancelOrder({
   rpcUrl,
   wallet,
   transport,
-  orderId
+  orderId,
+  priorityMicroLamports
 }) {
   const entry = await getDriftClient({
     rpcUrl,
@@ -933,7 +1056,13 @@ export async function driftCancelOrder({
     ensureUserSubscribed: true
   });
   const ix = await entry.client.getCancelOrderIx(Number(orderId), 0);
-  const sent = await signAndSendInstructions({ entry, instructions: [ix], wallet, transport });
+  const sent = await signAndSendInstructions({
+    entry,
+    instructions: [ix],
+    wallet,
+    transport,
+    priorityMicroLamports
+  });
   await transport.confirmSignature(sent.signature).catch(() => {});
   await entry.accountLoader.load().catch(() => {});
   return sent;
@@ -943,12 +1072,14 @@ export async function driftCancelAllOrders({
   rpcUrl,
   wallet,
   transport,
-  marketIndex = null
+  marketIndex = null,
+  priorityMicroLamports
 }) {
   const entry = await getDriftClient({
     rpcUrl,
     walletAddress: wallet.address,
-    ensureUserSubscribed: true
+    ensureUserSubscribed: true,
+    ...(marketIndex !== null && marketIndex !== undefined ? { activeMarketIndex: Number(marketIndex) } : {})
   });
   const ix = await entry.client.getCancelOrdersIx(
     marketIndex !== null && marketIndex !== undefined ? MarketType.PERP : null,
@@ -956,7 +1087,13 @@ export async function driftCancelAllOrders({
     null,
     0
   );
-  const sent = await signAndSendInstructions({ entry, instructions: [ix], wallet, transport });
+  const sent = await signAndSendInstructions({
+    entry,
+    instructions: [ix],
+    wallet,
+    transport,
+    priorityMicroLamports
+  });
   await transport.confirmSignature(sent.signature).catch(() => {});
   await entry.accountLoader.load().catch(() => {});
   return sent;
@@ -969,7 +1106,8 @@ export async function driftClosePosition({
   market,
   position,
   closeRatio = 1,
-  markPrice = 0
+  markPrice = 0,
+  priorityMicroLamports
 }) {
   const ratio = Math.min(1, Math.max(0.05, Number(closeRatio || 1)));
   const closeSize = Number(position.size) * ratio;
@@ -985,7 +1123,8 @@ export async function driftClosePosition({
     limitPrice: null,
     reduceOnly: true,
     tif: 'IOC',
-    markPrice: markPrice || position.markPrice
+    markPrice: markPrice || position.markPrice,
+    priorityMicroLamports
   });
 }
 
@@ -996,7 +1135,8 @@ export async function driftUpdatePositionTpsl({
   market,
   position,
   takeProfit = null,
-  stopLoss = null
+  stopLoss = null,
+  priorityMicroLamports
 }) {
   if (!market || typeof market.driftMarketIndex !== 'number') {
     throw new Error('Market does not support on-chain TP/SL updates.');
@@ -1041,14 +1181,17 @@ export async function driftUpdatePositionTpsl({
   const entry = await getDriftClient({
     rpcUrl,
     walletAddress: wallet.address,
-    ensureUserSubscribed: true
+    ensureUserSubscribed: true,
+    activeMarketIndex: market.driftMarketIndex
   });
+  await ensurePerpMarketsSubscribed(entry, [market.driftMarketIndex]);
   const placeIx = await entry.client.getPlaceOrdersIx(triggerOrders, 0);
   const sent = await signAndSendInstructions({
     entry,
     instructions: [placeIx],
     wallet,
-    transport
+    transport,
+    priorityMicroLamports
   });
   await transport.confirmSignature(sent.signature).catch(() => {});
   await entry.accountLoader.load().catch(() => {});

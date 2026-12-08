@@ -237,6 +237,7 @@ export function KatzProvider({ children }) {
   });
   const [mainnetPositions, setMainnetPositions] = useState([]);
   const [mainnetTradeHistory, setMainnetTradeHistory] = useState([]);
+  const [mainnetFundingHistory, setMainnetFundingHistory] = useState([]);
   const [jupiterPoolInfo, setJupiterPoolInfo] = useState(null);
   const [driftAccount, setDriftAccount] = useState({
     userExists: false,
@@ -257,6 +258,7 @@ export function KatzProvider({ children }) {
     builderStatus: null
   });
   const driftLoadedRef = useRef(false);
+  const mainnetHistoryFetchedRef = useRef(0);
   const [liveOrderBook, setLiveOrderBook] = useState({
     asks: [],
     bids: [],
@@ -527,13 +529,15 @@ export function KatzProvider({ children }) {
     };
   }, [clusterConfig]);
 
-  // Sample priority fee estimate for active market Slab PDA
+  // Sample priority fee estimate for active market Slab PDA or Mainnet execution program every 20s
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    const sampleFee = async () => {
       try {
-        const [slabPda] = await deriveMarketSlabPda(clusterConfig.katzCoreProgramId, activeMarket.marketId);
-        const est = await transportRef.current.getPriorityFeeEstimate([slabPda], priorityTier);
+        const accounts = isMainnetDrift
+          ? ['dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH']
+          : [await deriveMarketSlabPda(clusterConfig.katzCoreProgramId, activeMarket.marketId).then((r) => r[0])];
+        const est = await transportRef.current.getPriorityFeeEstimate(accounts, priorityTier);
         if (!cancelled) {
           setNetworkStats((s) => ({
             ...s,
@@ -542,11 +546,14 @@ export function KatzProvider({ children }) {
           }));
         }
       } catch {}
-    })();
+    };
+    sampleFee();
+    const timer = setInterval(sampleFee, 20_000);
     return () => {
       cancelled = true;
+      clearInterval(timer);
     };
-  }, [activeMarket.marketId, clusterConfig, priorityTier]);
+  }, [activeMarket.marketId, clusterConfig, priorityTier, isMainnetDrift]);
 
   // Poll live L2 Order Book & Recent Trades (/api/book & /api/trades -> direct browser fallback)
   useEffect(() => {
@@ -654,6 +661,8 @@ export function KatzProvider({ children }) {
         setMainnetBalances({ usdc: 0, sol: 0, jitosol: 0, fetchedAt: 0, loading: false });
         setMainnetPositions([]);
         setMainnetTradeHistory([]);
+        setMainnetFundingHistory([]);
+        mainnetHistoryFetchedRef.current = 0;
         setDriftAccount({
           userExists: false,
           loading: false,
@@ -692,18 +701,26 @@ export function KatzProvider({ children }) {
             const drift = await import('../lib/driftEngine');
             return drift.fetchDriftAccountSnapshot({
               rpcUrl: getBrowserMainnetRpcUrl(),
-              walletAddress: wallet.address
+              walletAddress: wallet.address,
+              activeMarketIndex: activeMarket?.driftMarketIndex ?? 0
             });
           })().catch(() => null)
         : Promise.resolve(null);
 
+      let driftHistData = null;
+      const shouldFetchDriftHist =
+        isMainnetDrift &&
+        shouldTryApi('mainnet') &&
+        Date.now() - mainnetHistoryFetchedRef.current >= 15_000;
+
       if (shouldTryApi('mainnet')) {
-        const [balRes, posRes, trRes] = await Promise.all([
+        const [balRes, posRes, trRes, dhRes] = await Promise.all([
           fetch(`/api/mainnet/balances?${qs}&cluster=mainnet-beta`).catch(() => null),
           isMainnetJupiter ? fetch(`/api/mainnet/positions?${qs}`).catch(() => null) : Promise.resolve(null),
-          isMainnetJupiter ? fetch(`/api/mainnet/trades?${qs}`).catch(() => null) : Promise.resolve(null)
+          isMainnetJupiter ? fetch(`/api/mainnet/trades?${qs}`).catch(() => null) : Promise.resolve(null),
+          shouldFetchDriftHist ? fetch(`/api/mainnet/history?owner=${encodeURIComponent(wallet.address)}&limit=50`).catch(() => null) : Promise.resolve(null)
         ]);
-        const any404 = [balRes, posRes, trRes].some((r) => r && (r.status === 404 || !(r.headers?.get?.('content-type') || '').includes('application/json')));
+        const any404 = [balRes, posRes, trRes, dhRes].some((r) => r && (r.status === 404 || !(r.headers?.get?.('content-type') || '').includes('application/json')));
         if (any404) markApiDown('mainnet');
         if (balRes?.ok && (balRes.headers?.get?.('content-type') || '').includes('application/json')) {
           const bj = await balRes.json();
@@ -716,6 +733,13 @@ export function KatzProvider({ children }) {
         if (trRes?.ok && (trRes.headers?.get?.('content-type') || '').includes('application/json')) {
           const tj = await trRes.json();
           if (tj?.ok && Array.isArray(tj.trades)) trList = tj.trades;
+        }
+        if (dhRes?.ok && (dhRes.headers?.get?.('content-type') || '').includes('application/json')) {
+          const hj = await dhRes.json();
+          if (hj?.ok) {
+            driftHistData = hj;
+            mainnetHistoryFetchedRef.current = Date.now();
+          }
         }
       }
 
@@ -745,6 +769,10 @@ export function KatzProvider({ children }) {
       }
       if (Array.isArray(posList)) setMainnetPositions(posList);
       if (Array.isArray(trList)) setMainnetTradeHistory(trList);
+      if (driftHistData) {
+        if (Array.isArray(driftHistData.trades)) setMainnetTradeHistory(driftHistData.trades);
+        if (Array.isArray(driftHistData.fundingPayments)) setMainnetFundingHistory(driftHistData.fundingPayments);
+      }
       if (driftSnap) {
         setDriftAccount({
           ...driftSnap,
@@ -1430,7 +1458,8 @@ export function KatzProvider({ children }) {
             wallet,
             transport: transportRef.current,
             asset: assetSymbol,
-            amount: cleanAmt
+            amount: cleanAmt,
+            priorityMicroLamports: networkStats.priorityMicroLamports
           });
           setExecutionLog((prev) => [
             {
@@ -1538,7 +1567,8 @@ export function KatzProvider({ children }) {
             wallet,
             transport: transportRef.current,
             asset: assetSymbol,
-            amount: cleanAmt
+            amount: cleanAmt,
+            priorityMicroLamports: networkStats.priorityMicroLamports
           });
           setExecutionLog((prev) => [
             {
@@ -1625,7 +1655,8 @@ export function KatzProvider({ children }) {
       const sent = await drift.driftApproveBuilder({
         rpcUrl: getBrowserMainnetRpcUrl(),
         wallet,
-        transport: transportRef.current
+        transport: transportRef.current,
+        priorityMicroLamports: networkStats.priorityMicroLamports
       });
       if (sent.signature) {
         setExecutionLog((prev) => [
@@ -1864,7 +1895,8 @@ export function KatzProvider({ children }) {
             tif,
             takeProfit: tpPrice ? Number(tpPrice) : null,
             stopLoss: slPrice ? Number(slPrice) : null,
-            markPrice: mark
+            markPrice: mark,
+            priorityMicroLamports: networkStats.priorityMicroLamports
           });
           setExecutionLog((prev) => [
             {
@@ -1889,6 +1921,7 @@ export function KatzProvider({ children }) {
             sent.swift ? 'Gasless Mainnet order routed' : 'Confirmed on Solana Mainnet',
             'success'
           );
+          mainnetHistoryFetchedRef.current = 0;
           await refreshMainnetState();
           setTimeout(refreshMainnetState, 2000);
           return true;
@@ -2309,7 +2342,8 @@ export function KatzProvider({ children }) {
             rpcUrl: getBrowserMainnetRpcUrl(),
             wallet,
             transport: transportRef.current,
-            orderId: order.orderId ?? order.id
+            orderId: order.orderId ?? order.id,
+            priorityMicroLamports: networkStats.priorityMicroLamports
           });
           setExecutionLog((prev) => [
             {
@@ -2397,7 +2431,8 @@ export function KatzProvider({ children }) {
           rpcUrl: getBrowserMainnetRpcUrl(),
           wallet,
           transport: transportRef.current,
-          marketIndex: null
+          marketIndex: null,
+          priorityMicroLamports: networkStats.priorityMicroLamports
         });
         setExecutionLog((prev) => [
           {
@@ -2488,7 +2523,8 @@ export function KatzProvider({ children }) {
             market,
             position: pos,
             closeRatio: ratio,
-            markPrice: Number(prices[market.id]?.price || pos.markPrice || 0)
+            markPrice: Number(prices[market.id]?.price || pos.markPrice || 0),
+            priorityMicroLamports: networkStats.priorityMicroLamports
           });
           const pctLabel = ratio < 0.99 ? `${Math.round(ratio * 100)}% ` : '';
           setExecutionLog((prev) => [
@@ -2510,6 +2546,7 @@ export function KatzProvider({ children }) {
             ...prev.slice(0, 49)
           ]);
           pushToast(`${pctLabel}Position Closed`, `${pos.pair || pos.marketId}`, 'success');
+          mainnetHistoryFetchedRef.current = 0;
           await refreshMainnetState();
           setTimeout(refreshMainnetState, 2000);
           return true;
@@ -2599,7 +2636,85 @@ export function KatzProvider({ children }) {
         reduceOnly: true
       });
     },
-    [isMainnetDrift, markets, activeMarket, prices, getBrowserMainnetRpcUrl, isMainnetJupiter, wallet, networkStats.slot, pushToast, refreshMainnetState, trackMainnetConfirmation, shouldTryApi, markApiDown, placeOrder]
+    [isMainnetDrift, markets, activeMarket, prices, getBrowserMainnetRpcUrl, isMainnetJupiter, wallet, networkStats.slot, networkStats.priorityMicroLamports, pushToast, refreshMainnetState, trackMainnetConfirmation, shouldTryApi, markApiDown, placeOrder]
+  );
+
+  const reversePosition = useCallback(
+    async (pos) => {
+      if (!pos) return false;
+      const flipSize = Number(pos.size || pos.sizeBase || 0) * 2;
+      if (!Number.isFinite(flipSize) || flipSize <= 0) return false;
+      const targetLong = !pos.isLong;
+
+      if (isMainnetDrift) {
+        if (!wallet.isConnected || wallet.type !== 'extension') {
+          setIsConnectModalOpen(true);
+          return false;
+        }
+        try {
+          const market = markets.find((m) => m.id === pos.marketId) || activeMarket;
+          driftLoadedRef.current = true;
+          const drift = await import('../lib/driftEngine');
+          const sent = await drift.driftPlacePerpOrder({
+            rpcUrl: getBrowserMainnetRpcUrl(),
+            wallet,
+            transport: transportRef.current,
+            market,
+            side: targetLong ? 'LONG' : 'SHORT',
+            orderType: 'MARKET',
+            sizeBase: flipSize,
+            limitPrice: null,
+            reduceOnly: false,
+            tif: 'IOC',
+            markPrice: Number(prices[market.id]?.price || pos.markPrice || 0),
+            priorityMicroLamports: networkStats.priorityMicroLamports
+          });
+          setExecutionLog((prev) => [
+            {
+              id: sent.signature,
+              instruction: 'ReversePosition',
+              market: pos.pair || pos.marketId,
+              side: targetLong ? 'FLIP LONG' : 'FLIP SHORT',
+              lane: sent.lane || 'Katz Mainnet',
+              mode: sent.mode || 'Confirmed Mainnet Tx',
+              cu: 0,
+              slot: networkStats.slot,
+              latencyMs: sent.latencyMs || 350,
+              bytes: 0,
+              signature: sent.signature,
+              explorerUrl: sent.explorerUrl,
+              time: Date.now()
+            },
+            ...prev.slice(0, 49)
+          ]);
+          pushToast(
+            `Reversed ${pos.pair || pos.marketId}`,
+            `Flipped to ${targetLong ? 'Long' : 'Short'}`,
+            'success'
+          );
+          mainnetHistoryFetchedRef.current = 0;
+          await refreshMainnetState();
+          setTimeout(refreshMainnetState, 2000);
+          return true;
+        } catch (err) {
+          pushToast('Reverse Failed', err?.message || 'Transaction rejected', 'error');
+          return false;
+        }
+      }
+
+      if (isMainnetJupiter) return false;
+
+      return placeOrder({
+        marketId: pos.marketId,
+        isLong: targetLong,
+        orderType: 'Market',
+        sizeBase: flipSize,
+        leverage: pos.leverage,
+        isCross: pos.isCross,
+        reduceOnly: false
+      });
+    },
+    [isMainnetDrift, isMainnetJupiter, markets, activeMarket, prices, wallet, getBrowserMainnetRpcUrl, networkStats.slot, networkStats.priorityMicroLamports, pushToast, refreshMainnetState, placeOrder]
   );
 
   const updatePositionTpsl = useCallback(
@@ -2625,7 +2740,8 @@ export function KatzProvider({ children }) {
             market,
             position: pos,
             takeProfit: tpPrice ? Number(tpPrice) : null,
-            stopLoss: slPrice ? Number(slPrice) : null
+            stopLoss: slPrice ? Number(slPrice) : null,
+            priorityMicroLamports: networkStats.priorityMicroLamports
           });
           setExecutionLog((prev) => [
             {
@@ -2825,8 +2941,9 @@ export function KatzProvider({ children }) {
     livePositions,
     portfolioStats,
     openOrders: effectiveOpenOrders,
-    tradeHistory: isMainnetJupiter ? mainnetTradeHistory : tradeHistory,
+    tradeHistory: isMainnetJupiter || isMainnetDrift ? (mainnetTradeHistory.length ? mainnetTradeHistory : tradeHistory) : tradeHistory,
     fundingHistory,
+    mainnetFundingHistory,
     executionLog,
     activeMarketLeverage,
     updateMarketLeverage,
@@ -2834,6 +2951,7 @@ export function KatzProvider({ children }) {
     cancelOrder,
     cancelAllOrders,
     closePosition,
+    reversePosition,
     updatePositionTpsl,
     deploySlabMarket,
     isConnectModalOpen,

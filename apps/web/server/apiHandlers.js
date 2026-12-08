@@ -4,6 +4,7 @@ import {
   buildJupiterDecreaseTx,
   buildJupiterIncreaseTx,
   buildMainnetSwapTx,
+  fetchDriftUserHistory,
   fetchGlobalTickerStats,
   fetchJupiterPoolInfo,
   fetchJupiterPositions,
@@ -17,7 +18,8 @@ import {
   fetchSolanaWalletBalances,
   findMarket,
   isLiveDeployedProgram,
-  resolveActiveEngine
+  resolveActiveEngine,
+  submitSwiftOrderPayload
 } from '@katz/sdk';
 
 export const CORS_HEADERS = {
@@ -435,6 +437,34 @@ export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}
         ? cfg.writeRpcUrl
         : cfg.readRpcUrl;
 
+  if (cluster === 'mainnet-beta' && method === 'sendTransaction' && cfg.heliusSenderUrl) {
+    try {
+      const senderRes = await fetch(cfg.heliusSenderUrl, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: bodyJson.id ?? 1,
+          method,
+          params: bodyJson.params ?? []
+        }),
+        signal: AbortSignal.timeout(2500)
+      });
+      if (senderRes.ok) {
+        const senderJson = await senderRes.json().catch(() => null);
+        if (senderJson && !senderJson.error && senderJson.result) {
+          return {
+            status: 200,
+            headers: rpcHeaders,
+            body: senderJson
+          };
+        }
+      }
+    } catch {
+      // Fallback transparently to writeRpcUrl below
+    }
+  }
+
   try {
     const upstream = await fetch(targetUrl, {
       method: 'POST',
@@ -683,6 +713,59 @@ export async function handleMainnetSwapTxPost(bodyJson = {}, env = {}) {
   }
 }
 
+export async function handleMainnetHistoryGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const owner = (url.searchParams.get('owner') || url.searchParams.get('wallet') || '').trim();
+    const userAccount = (url.searchParams.get('userAccount') || '').trim();
+    const subAccountId = Number(url.searchParams.get('subAccountId') || 0);
+    const limit = Number(url.searchParams.get('limit') || 50);
+    if (!owner && !userAccount) {
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Missing owner or userAccount query parameter.' }
+      };
+    }
+    const history = await fetchDriftUserHistory(owner || userAccount, {
+      userAccount: userAccount || undefined,
+      subAccountId,
+      limit,
+      dataApiUrl: env?.DRIFT_DATA_API_URL
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: history
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load Mainnet history' }
+    };
+  }
+}
+
+export async function handleMainnetSwiftOrderPost(bodyJson = {}, env = {}) {
+  try {
+    const res = await submitSwiftOrderPayload(bodyJson, {
+      swiftUrl: env?.DRIFT_SWIFT_URL
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: res
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 502,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Swift order submission failed' }
+    };
+  }
+}
+
 export async function handleActionsTradeGet(reqUrl, origin, env = {}) {
   const url = new URL(reqUrl, origin);
   const mQuery = url.searchParams.get('market') || 'SOL-PERP';
@@ -705,7 +788,7 @@ export async function handleActionsTradeGet(reqUrl, origin, env = {}) {
   const basePost = `${origin}/api/actions/trade?market=${encodeURIComponent(market.id)}`;
   const isCopyTrade = ref.length >= 8;
   const shortRef = isCopyTrade ? `${ref.slice(0, 4)}...${ref.slice(-4)}` : '';
-  const iconPath = market.logo?.endsWith('.png') ? market.logo : '/tokens/sol.png';
+  const iconPath = /\.(png|jpe?g|webp)$/i.test(market.logo || '') ? market.logo : '/tokens/sol.png';
 
   return {
     status: 200,

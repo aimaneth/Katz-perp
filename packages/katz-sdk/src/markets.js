@@ -6,6 +6,17 @@
  * live Mainnet perpetual venues.
  */
 
+const LOGO_EXT_OVERRIDES = {
+  ARB: 'jpg',
+  TIA: 'jpg',
+  TAO: 'jpg',
+  RAY: 'jpg',
+  PEPE: 'jpg',
+  POPCAT: 'jpg',
+  MOODENG: 'jpg',
+  GOAT: 'jpg'
+};
+
 function driftPerp({
   id,
   marketId,
@@ -31,6 +42,7 @@ function driftPerp({
   const maxLev = Math.min(50, Math.max(10, driftMaxLeverage));
   const imrBps = Math.round(10_000 / maxLev);
   const mmrBps = Math.round(imrBps / 2);
+  const logoExt = LOGO_EXT_OVERRIDES[symbol] || 'png';
   return {
     id,
     marketId,
@@ -49,7 +61,7 @@ function driftPerp({
     driftMarketIndex,
     driftMaxLeverage: maxLev,
     ...(driftBaseScale !== 1 ? { driftBaseScale } : {}),
-    logo: `/tokens/${symbol.toLowerCase()}.png`,
+    logo: `/tokens/${symbol.toLowerCase()}.${logoExt}`,
     maxLeverage: maxLev,
     imrBps,
     mmrBps,

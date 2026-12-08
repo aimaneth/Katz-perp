@@ -91,6 +91,20 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     }
   }, [selectedLimitPrice, setSelectedLimitPrice, isMainnetJupiter]);
 
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target;
+      const tag = el?.tagName?.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+      const key = String(e.key || '').toLowerCase();
+      if (key === 'b') setIsLong(true);
+      if (key === 's') setIsLong(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const pData = prices[activeMarket?.id] || {};
   const markPrice = Number(pData.price || (activeMarket?.marketKind === 1 ? activeMarket.initialPrice : 0));
   const oraclePrice = Number(pData.oraclePrice || markPrice);

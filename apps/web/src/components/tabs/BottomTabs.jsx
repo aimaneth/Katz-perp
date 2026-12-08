@@ -8,11 +8,13 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
     livePositions,
     openOrders,
     tradeHistory,
+    mainnetFundingHistory,
     executionLog,
     collateral,
     collateralValuation,
     prices,
     closePosition,
+    reversePosition,
     cancelOrder,
     cancelAllOrders,
     updatePositionTpsl,
@@ -51,6 +53,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
         { id: 'orders', label: `Open Orders (${openOrders.length})` },
         { id: 'collateral', label: isMainnetDrift ? 'Cross-Margin Collateral' : 'Collateral' },
         { id: 'history', label: 'Trade History' },
+        ...(isMainnetDrift ? [{ id: 'funding', label: 'Funding' }] : []),
         { id: 'onchain', label: `On-Chain Log (${executionLog.length})` }
       ];
 
@@ -180,6 +183,16 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                       >
                         Close
                       </button>
+                      {!isMainnetJupiter && (
+                        <button
+                          type="button"
+                          onClick={() => reversePosition(pos)}
+                          className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.14] text-zinc-200 hover:text-white cursor-pointer"
+                          title="Close & open opposite side (2x market flip)"
+                        >
+                          Reverse
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -287,17 +300,22 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
             <table className="w-full text-left text-[11px]">
               <thead>
                 <tr className="text-zinc-500 font-medium">
+                  <th className="py-1.5 px-2">Time</th>
                   <th className="py-1.5 px-2">Market</th>
                   <th className="py-1.5 px-2">Side</th>
                   <th className="py-1.5 px-2">Size</th>
                   <th className="py-1.5 px-2">Exec Price</th>
                   <th className="py-1.5 px-2">Fee</th>
                   <th className="py-1.5 px-2">Lane</th>
+                  <th className="py-1.5 px-2 text-right">Tx</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.04]">
                 {tradeHistory.map((tr) => (
-                  <tr key={tr.id}>
+                  <tr key={tr.id} className="hover:bg-white/[0.02]">
+                    <td className="py-1.5 px-2 text-zinc-500">
+                      {tr.ts ? new Date(tr.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                    </td>
                     <td className="py-1.5 px-2 font-bold text-white">{tr.pair}</td>
                     <td className={`py-1.5 px-2 font-semibold ${tr.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {tr.isLong ? 'Long' : 'Short'}
@@ -305,7 +323,73 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                     <td className="py-1.5 px-2 text-zinc-200">{Number(tr.sizeBase || 0).toFixed(3)}</td>
                     <td className="py-1.5 px-2 text-zinc-200">${formatPrice(Number(tr.price || 0))}</td>
                     <td className="py-1.5 px-2 text-zinc-400">{formatUsd(Number(tr.feeUsd || 0))}</td>
-                    <td className="py-1.5 px-2 text-zinc-400">{tr.lane}</td>
+                    <td className="py-1.5 px-2 text-zinc-400">{tr.lane || tr.role || 'Mainnet'}</td>
+                    <td className="py-1.5 px-2 text-right">
+                      {tr.explorerUrl ? (
+                        <a
+                          href={tr.explorerUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-zinc-300 hover:text-white"
+                        >
+                          <span>{truncatePubkey(tr.txSig, 4, 4)}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span className="text-zinc-500">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+        )}
+
+        {tab === 'funding' && (
+          !mainnetFundingHistory || mainnetFundingHistory.length === 0 ? (
+            <div className="h-full flex items-center justify-center text-zinc-500 text-xs">
+              No funding payments recorded yet.
+            </div>
+          ) : (
+            <table className="w-full text-left text-[11px]">
+              <thead>
+                <tr className="text-zinc-500 font-medium">
+                  <th className="py-1.5 px-2">Time</th>
+                  <th className="py-1.5 px-2">Market</th>
+                  <th className="py-1.5 px-2">Payment (USD)</th>
+                  <th className="py-1.5 px-2">Rate</th>
+                  <th className="py-1.5 px-2 text-right">Tx</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.04]">
+                {mainnetFundingHistory.map((fp) => (
+                  <tr key={fp.id} className="hover:bg-white/[0.02]">
+                    <td className="py-1.5 px-2 text-zinc-500">
+                      {fp.ts ? new Date(fp.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                    </td>
+                    <td className="py-1.5 px-2 font-bold text-white">{fp.pair}</td>
+                    <td className={`py-1.5 px-2 font-semibold ${fp.fundingPaymentUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {formatSignedUsd(fp.fundingPaymentUsd)}
+                    </td>
+                    <td className="py-1.5 px-2 text-zinc-400">
+                      {Number.isFinite(fp.marketFundingRate) ? `${(fp.marketFundingRate * 100).toFixed(4)}%` : '—'}
+                    </td>
+                    <td className="py-1.5 px-2 text-right">
+                      {fp.explorerUrl ? (
+                        <a
+                          href={fp.explorerUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-zinc-300 hover:text-white"
+                        >
+                          <span>{truncatePubkey(fp.txSig, 4, 4)}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span className="text-zinc-500">—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

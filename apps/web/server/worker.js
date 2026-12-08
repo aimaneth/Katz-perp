@@ -9,11 +9,13 @@ import {
   handleHealthGet,
   handleMainnetBalancesGet,
   handleMainnetDecreasePost,
+  handleMainnetHistoryGet,
   handleMainnetIncreasePost,
   handleMainnetPoolInfoGet,
   handleMainnetPositionsGet,
   handleMainnetSwapQuoteGet,
   handleMainnetSwapTxPost,
+  handleMainnetSwiftOrderPost,
   handleMainnetTradesGet,
   handlePricesGet,
   handleRpcProxyOptions,
@@ -131,6 +133,14 @@ async function handleApiRequest(request, env) {
     }
     if (action === 'swap-tx' && request.method === 'POST') {
       const out = await handleMainnetSwapTxPost(await request.json().catch(() => ({})), env);
+      return jsonResponse(out.body, out.status, out.headers);
+    }
+    if (action === 'history') {
+      const out = await handleMainnetHistoryGet(request.url, origin, env);
+      return jsonResponse(out.body, out.status, out.headers);
+    }
+    if (action === 'swift-order' && request.method === 'POST') {
+      const out = await handleMainnetSwiftOrderPost(await request.json().catch(() => ({})), env);
       return jsonResponse(out.body, out.status, out.headers);
     }
   }
