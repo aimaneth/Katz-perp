@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   ACCOUNT_VERSION,
   BOOK_ORDER_SIZE,
+  DRIFT_SUPPORTED_MARKETS,
   ENGINE_MODES,
   JUPITER_PERPS_PROGRAM_ID,
   KATZ_MARKETS,
@@ -18,7 +19,9 @@ import {
   SESSION_MAGIC,
   SLAB_MAGIC,
   SOL_PYTH_FEED_ID,
+  SWAP_COLLATERAL_TOKENS,
   base58ToBytes,
+  buildMainnetSwapTx,
   buildSessionAuthMessage,
   bytesToBase58,
   comparePerpExecution,
@@ -43,7 +46,10 @@ import {
   evaluateCollateral,
   fetchLiveOrderBook,
   fetchLiveRecentTrades,
+  fetchMainnetSwapQuote,
   findMarket,
+  getDriftMarketByIndex,
+  isDriftSupportedMarket,
   isJupiterSupportedMarket,
   isLiveDeployedProgram,
   quotePropAmm,
@@ -271,7 +277,8 @@ test('math parity: haircut, weighted collateral, Prop-AMM spread, widget', () =>
   assert.ok(qVol.execPrice > qTight.execPrice);
 
   assert.ok(estimateComputeUnits({ orderType: 'Market' }) < 35_000);
-  assert.equal(KATZ_MARKETS.length, 10);
+  assert.equal(KATZ_MARKETS.length, 40);
+  assert.equal(DRIFT_SUPPORTED_MARKETS.length, 38);
 
   const widget = createKatzWidget({ cluster: 'devnet', market: 'SOL-PERP' });
   assert.equal(widget.market.id, 'SOL-PERP');
@@ -302,12 +309,28 @@ test('math parity: haircut, weighted collateral, Prop-AMM spread, widget', () =>
   assert.equal(mh.isLiquidatable, true);
 });
 
-test('dual-mode engine resolution & Jupiter Perps market support', async () => {
+test('dual-mode engine resolution, Drift markets & collateral swap quotes', async () => {
   assert.equal(JUPITER_PERPS_PROGRAM_ID, 'PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu');
   assert.equal(resolveActiveEngine('devnet', {}), ENGINE_MODES.KATZ_SLAB);
   assert.equal(resolveActiveEngine('devnet', { VITE_MAINNET_ENGINE: 'jupiter-perps' }), ENGINE_MODES.KATZ_SLAB);
-  assert.equal(resolveActiveEngine('mainnet-beta', {}), ENGINE_MODES.JUPITER_PERPS);
+  assert.equal(resolveActiveEngine('mainnet-beta', {}), ENGINE_MODES.DRIFT_PERPS);
+  assert.equal(resolveActiveEngine('mainnet-beta', { VITE_MAINNET_ENGINE: 'jupiter-perps' }), ENGINE_MODES.JUPITER_PERPS);
   assert.equal(resolveActiveEngine('mainnet-beta', { VITE_MAINNET_ENGINE: 'katz-slab' }), ENGINE_MODES.KATZ_SLAB);
+
+  const ids = new Set(KATZ_MARKETS.map((m) => m.id));
+  const marketIds = new Set(KATZ_MARKETS.map((m) => m.marketId));
+  const driftIdxs = new Set(DRIFT_SUPPORTED_MARKETS.map((m) => m.driftMarketIndex));
+  assert.equal(ids.size, 40);
+  assert.equal(marketIds.size, 40);
+  assert.equal(driftIdxs.size, 38);
+  for (const m of DRIFT_SUPPORTED_MARKETS) {
+    assert.match(String(m.pythFeedId || ''), /^[0-9a-f]{64}$/i, `${m.id} must have 64-hex pythFeedId`);
+  }
+  assert.equal(getDriftMarketByIndex(0)?.id, 'SOL-PERP');
+  assert.equal(getDriftMarketByIndex(4)?.driftBaseScale, 1_000_000);
+  assert.equal(getDriftMarketByIndex(10)?.driftBaseScale, 1_000_000);
+  assert.equal(isDriftSupportedMarket(findMarket('HYPE-PERP')), true);
+  assert.equal(isDriftSupportedMarket(findMarket('SOL-300-DEC')), false);
 
   assert.equal(isJupiterSupportedMarket(findMarket('SOL-PERP')), true);
   assert.equal(isJupiterSupportedMarket(findMarket('BTC-PERP')), true);
@@ -318,6 +341,81 @@ test('dual-mode engine resolution & Jupiter Perps market support', async () => {
   const boundedBook = await fetchLiveOrderBook(findMarket('FED-CUT-DEC'), 8, { midPrice: 0.78 });
   assert.equal(boundedBook.source, 'Katz Prop-AMM');
   assert.ok(boundedBook.asks.length > 0 && boundedBook.bids.length > 0);
+
+  let seenSwapUrl = '';
+  let seenSwapBody = null;
+  const mockFetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('/swap/v1/quote')) {
+      seenSwapUrl = u;
+      return Response.json({
+        inputMint: SWAP_COLLATERAL_TOKENS.SOL.mint,
+        outputMint: SWAP_COLLATERAL_TOKENS.USDC.mint,
+        inAmount: '100000000',
+        outAmount: '18500000',
+        otherAmountThreshold: '18407500',
+        priceImpactPct: '0.0001',
+        platformFee: { feeBps: 20 },
+        routePlan: [{ swapInfo: { label: 'Orca' } }]
+      });
+    }
+    if (u.includes('/swap/v1/swap')) {
+      seenSwapBody = JSON.parse(init.body);
+      return Response.json({ swapTransaction: 'AQAAAAAAAA==', lastValidBlockHeight: 123456 });
+    }
+    if (u.includes('/swap/v2/order')) {
+      seenSwapUrl = u;
+      return Response.json({
+        inputMint: SWAP_COLLATERAL_TOKENS.SOL.mint,
+        outputMint: SWAP_COLLATERAL_TOKENS.USDC.mint,
+        inAmount: '100000000',
+        outAmount: '18450000',
+        otherAmountThreshold: '18357000',
+        priceImpactPct: '0.0002',
+        transaction: 'V2TXBASE64=='
+      });
+    }
+    return new Response('unexpected', { status: 500 });
+  };
+
+  const feeWallet = '11111111111111111111111111111111';
+  const qV1 = await fetchMainnetSwapQuote({
+    inputMint: 'SOL',
+    outputMint: 'USDC',
+    amountRaw: '100000000',
+    feeWallet,
+    feeBps: 20,
+    fetchImpl: mockFetch
+  });
+  assert.equal(qV1.mode, 'v1');
+  assert.equal(qV1.feeBps, 20);
+  assert.ok(seenSwapUrl.includes('platformFeeBps=20'));
+  assert.ok(qV1.feeAccount);
+
+  const txV1 = await buildMainnetSwapTx({
+    quoteResponse: qV1,
+    userPublicKey: feeWallet,
+    feeWallet,
+    feeBps: 20,
+    fetchImpl: mockFetch
+  });
+  assert.equal(txV1.swapTransaction, 'AQAAAAAAAA==');
+  assert.equal(seenSwapBody.feeAccount, qV1.feeAccount);
+
+  const qV2 = await fetchMainnetSwapQuote({
+    inputMint: 'SOL',
+    outputMint: 'USDC',
+    amountRaw: '100000000',
+    taker: feeWallet,
+    feeWallet,
+    feeBps: 50,
+    apiKey: 'test-key',
+    fetchImpl: mockFetch
+  });
+  assert.equal(qV2.mode, 'v2');
+  assert.equal(qV2.feeBps, 50);
+  assert.ok(seenSwapUrl.includes('referralFee=50'));
+  assert.equal(qV2.transaction, 'V2TXBASE64==');
 });
 
 test('KatzTransport.confirmSignature polls until confirmed, reverted, or timed out', async () => {

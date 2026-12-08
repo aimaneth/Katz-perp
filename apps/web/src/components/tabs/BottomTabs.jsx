@@ -19,6 +19,8 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
     copyPositionBlink,
     setActiveMarketId,
     openDepositModal,
+    mainnetBalances,
+    isMainnetDrift,
     isMainnetJupiter,
     refreshMainnetState
   } = useKatz();
@@ -47,7 +49,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
     : [
         { id: 'positions', label: `Positions (${livePositions.length})` },
         { id: 'orders', label: `Open Orders (${openOrders.length})` },
-        { id: 'collateral', label: 'Collateral' },
+        { id: 'collateral', label: isMainnetDrift ? 'Cross-Margin Collateral' : 'Collateral' },
         { id: 'history', label: 'Trade History' },
         { id: 'onchain', label: `On-Chain Log (${executionLog.length})` }
       ];
@@ -151,9 +153,29 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                           TP/SL
                         </button>
                       )}
+                      {isMainnetDrift && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => closePosition(pos, 0.25)}
+                            className="px-1.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
+                            title="Close 25% of position"
+                          >
+                            25%
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => closePosition(pos, 0.5)}
+                            className="px-1.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
+                            title="Close 50% of position"
+                          >
+                            50%
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
-                        onClick={() => closePosition(pos)}
+                        onClick={() => closePosition(pos, 1)}
                         className="px-2 py-1 rounded bg-white/[0.1] hover:bg-white/[0.2] text-white font-semibold cursor-pointer"
                       >
                         Close
@@ -169,16 +191,17 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
         {tab === 'orders' && (
           openOrders.length === 0 ? (
             <div className="h-full flex items-center justify-center text-zinc-500 text-xs">
-              No resting orders on Slab.
+              No resting orders.
             </div>
           ) : (
             <table className="w-full text-left text-[11px]">
               <thead>
                 <tr className="text-zinc-500 font-medium">
                   <th className="py-1.5 px-2">Market</th>
+                  <th className="py-1.5 px-2">Type</th>
                   <th className="py-1.5 px-2">Side</th>
                   <th className="py-1.5 px-2">Size</th>
-                  <th className="py-1.5 px-2">Limit Price</th>
+                  <th className="py-1.5 px-2">Price / Trigger</th>
                   <th className="py-1.5 px-2">TIF</th>
                   <th className="py-1.5 px-2 text-right">Action</th>
                 </tr>
@@ -187,12 +210,13 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                 {openOrders.map((o) => (
                   <tr key={o.id}>
                     <td className="py-2 px-2 font-bold text-white">{o.pair}</td>
+                    <td className="py-2 px-2 text-zinc-400">{o.type || 'LIMIT'}</td>
                     <td className={`py-2 px-2 font-semibold ${o.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {o.isLong ? 'Bid' : 'Ask'}
                     </td>
-                    <td className="py-2 px-2 text-zinc-200">{o.sizeBase}</td>
-                    <td className="py-2 px-2 text-zinc-200">${formatPrice(o.price)}</td>
-                    <td className="py-2 px-2 text-zinc-400">{o.tif.toUpperCase()}</td>
+                    <td className="py-2 px-2 text-zinc-200">{Number(o.sizeBase || 0).toFixed(3)}</td>
+                    <td className="py-2 px-2 text-zinc-200">${formatPrice(o.triggerPrice || o.price || 0)}</td>
+                    <td className="py-2 px-2 text-zinc-400">{String(o.tif || 'GTC').toUpperCase()}</td>
                     <td className="py-2 px-2 text-right">
                       <button
                         type="button"
@@ -215,7 +239,8 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
               <thead>
                 <tr className="text-zinc-500 font-medium">
                   <th className="py-1.5 px-2">Asset</th>
-                  <th className="py-1.5 px-2">{isMainnetJupiter ? 'Wallet Balance' : 'Balance'}</th>
+                  <th className="py-1.5 px-2">{isMainnetJupiter ? 'Wallet Balance' : isMainnetDrift ? 'Deposited' : 'Balance'}</th>
+                  {isMainnetDrift && <th className="py-1.5 px-2">Wallet Spot</th>}
                   <th className="py-1.5 px-2">{isMainnetJupiter ? 'Mark Price' : 'Oracle Value'}</th>
                   {!isMainnetJupiter && <th className="py-1.5 px-2">Risk Weight</th>}
                   <th className="py-1.5 px-2">{isMainnetJupiter ? 'USD Value' : 'Margin Power'}</th>
@@ -224,13 +249,14 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
               </thead>
               <tbody className="divide-y divide-white/[0.04]">
                 {[
-                  { sym: 'USDC', bal: collateral.usdc, unitPx: 1, raw: collateral.usdc, w: '100%', weighted: collateralValuation.usdcUsd },
-                  { sym: 'SOL', bal: collateral.sol, unitPx: solPx, raw: collateral.sol * solPx, w: '85%', weighted: collateralValuation.solWeightedUsd },
-                  { sym: 'jitoSOL', bal: collateral.jitosol, unitPx: jitoPx, raw: collateral.jitosol * jitoPx, w: '80%', weighted: collateralValuation.jitosolWeightedUsd }
+                  { sym: 'USDC', bal: collateral.usdc, spot: mainnetBalances.usdc, unitPx: 1, raw: collateral.usdc, w: '100%', weighted: collateralValuation.usdcUsd },
+                  { sym: 'SOL', bal: collateral.sol, spot: mainnetBalances.sol, unitPx: solPx, raw: collateral.sol * solPx, w: '85%', weighted: collateralValuation.solWeightedUsd },
+                  { sym: 'jitoSOL', bal: collateral.jitosol, spot: mainnetBalances.jitosol, unitPx: jitoPx, raw: collateral.jitosol * jitoPx, w: '80%', weighted: collateralValuation.jitosolWeightedUsd }
                 ].map((c) => (
                   <tr key={c.sym}>
                     <td className="py-2 px-2 font-bold text-white">{c.sym}</td>
-                    <td className="py-2 px-2 text-zinc-200">{c.bal.toFixed(isMainnetJupiter ? 4 : 2)}</td>
+                    <td className="py-2 px-2 text-zinc-200">{c.bal.toFixed(isMainnetJupiter || isMainnetDrift ? 4 : 2)}</td>
+                    {isMainnetDrift && <td className="py-2 px-2 text-zinc-400">{c.spot.toFixed(4)}</td>}
                     <td className="py-2 px-2 text-zinc-300">
                       {isMainnetJupiter ? (c.unitPx > 0 ? `$${formatPrice(c.unitPx)}` : '—') : formatUsd(c.raw)}
                     </td>
@@ -244,7 +270,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                         onClick={() => (isMainnetJupiter ? refreshMainnetState() : openDepositModal('deposit'))}
                         className="px-2 py-1 rounded bg-white/[0.07] hover:bg-white/[0.14] text-zinc-200 cursor-pointer"
                       >
-                        {isMainnetJupiter ? 'Refresh Wallet' : 'Deposit / Withdraw'}
+                        {isMainnetJupiter ? 'Refresh Wallet' : isMainnetDrift ? 'Deposit / Swap' : 'Deposit / Withdraw'}
                       </button>
                     </td>
                   </tr>
@@ -290,7 +316,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
         {tab === 'onchain' && (
           executionLog.length === 0 ? (
             <div className="h-full flex items-center justify-center text-zinc-500 text-xs">
-              {isMainnetJupiter
+              {isMainnetJupiter || isMainnetDrift
                 ? 'Place a Mainnet trade to inspect confirmed Solana transactions and Solscan proofs.'
                 : 'Execute an order, deposit, or SessionKey authorization to inspect Pinocchio instruction logs.'}
             </div>
@@ -314,7 +340,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                     <td className="py-1.5 px-2 font-bold text-zinc-100">{log.instruction}</td>
                     <td className="py-1.5 px-2 text-zinc-300">{log.market} · {log.side}</td>
                     <td className="py-1.5 px-2 text-zinc-400">{log.lane}</td>
-                    <td className={`py-1.5 px-2 font-medium ${log.mode?.startsWith('Confirmed') ? 'text-emerald-400' : 'text-zinc-400'}`}>
+                    <td className={`py-1.5 px-2 font-medium ${log.mode?.startsWith('Confirmed') || log.mode?.startsWith('Gasless') ? 'text-emerald-400' : 'text-zinc-400'}`}>
                       {log.mode || 'Local Pinocchio Dry-Run'}
                     </td>
                     <td className="py-1.5 px-2 text-zinc-200">

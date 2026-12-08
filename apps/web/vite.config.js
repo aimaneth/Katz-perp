@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { nodePolyfills } from 'vite-plugin-node-polyfills';
 
 function katzLazyDevApiPlugin() {
   let savedConfig = null;
@@ -36,13 +37,34 @@ function katzLazyDevApiPlugin() {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), katzLazyDevApiPlugin()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    katzLazyDevApiPlugin(),
+    nodePolyfills({
+      globals: { Buffer: true, process: true, global: true },
+      protocolImports: true,
+    }),
+  ],
   envDir: '../..',
   optimizeDeps: {
     exclude: ['@katz/sdk', '@katz/mcp']
   },
   build: {
     target: 'es2022',
-    sourcemap: false
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (
+            id.includes('@drift-labs/sdk') ||
+            id.includes('@solana/web3.js') ||
+            id.includes('@coral-xyz/anchor')
+          ) {
+            return 'drift-vendor';
+          }
+        },
+      },
+    },
   }
 });

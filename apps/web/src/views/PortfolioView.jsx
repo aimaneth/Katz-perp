@@ -19,6 +19,10 @@ export const PortfolioView = () => {
     toggleEphemeralDelegation,
     openDepositModal,
     livePositions,
+    mainnetBalances,
+    driftAccount,
+    approveMainnetBuilder,
+    isMainnetDrift,
     isMainnetJupiter,
     clusterConfig,
     refreshMainnetState
@@ -34,7 +38,11 @@ export const PortfolioView = () => {
         <div className="katz-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="text-xs text-zinc-500">
-              {isMainnetJupiter ? 'Solana Mainnet Wallet' : `Solana Cross-Margin Account (${clusterConfig.shortLabel})`}
+              {isMainnetJupiter
+                ? 'Solana Mainnet Wallet'
+                : isMainnetDrift
+                  ? 'Solana Cross-Margin Account (Mainnet · Live)'
+                  : `Solana Cross-Margin Account (${clusterConfig.shortLabel})`}
             </div>
             <div className="text-lg font-extrabold text-white tabular-nums">
               {wallet.isConnected ? truncatePubkey(wallet.address, 8, 8) : 'Not Connected'}
@@ -50,7 +58,7 @@ export const PortfolioView = () => {
                   onClick={() => (isMainnetJupiter ? refreshMainnetState() : openDepositModal('deposit'))}
                   className="px-4 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs cursor-pointer"
                 >
-                  {isMainnetJupiter ? 'Refresh Balances' : 'Deposit / Withdraw'}
+                  {isMainnetJupiter ? 'Refresh Balances' : isMainnetDrift ? 'Deposit / Withdraw / Swap' : 'Deposit / Withdraw'}
                 </button>
                 <button
                   type="button"
@@ -130,19 +138,23 @@ export const PortfolioView = () => {
             </div>
             <div className="space-y-2">
               {[
-                { sym: 'USDC', amt: collateral.usdc, raw: collateral.usdc, w: '100%', val: collateralValuation.usdcUsd },
-                { sym: 'SOL', amt: collateral.sol, raw: collateral.sol * solPx, w: '85%', val: collateralValuation.solWeightedUsd, px: solPx },
-                { sym: 'jitoSOL', amt: collateral.jitosol, raw: collateral.jitosol * jitoPx, w: '80%', val: collateralValuation.jitosolWeightedUsd, px: jitoPx }
+                { sym: 'USDC', amt: collateral.usdc, spot: mainnetBalances.usdc, raw: collateral.usdc, w: '100%', val: collateralValuation.usdcUsd },
+                { sym: 'SOL', amt: collateral.sol, spot: mainnetBalances.sol, raw: collateral.sol * solPx, w: '85%', val: collateralValuation.solWeightedUsd, px: solPx },
+                { sym: 'jitoSOL', amt: collateral.jitosol, spot: mainnetBalances.jitosol, raw: collateral.jitosol * jitoPx, w: '80%', val: collateralValuation.jitosolWeightedUsd, px: jitoPx }
               ].map((row) => (
                 <div key={row.sym} className="katz-surface rounded-xl p-3 flex items-center justify-between">
                   <div>
                     <div className="font-bold text-white">{row.sym}</div>
                     <div className="text-[11px] text-zinc-500">
-                      {isMainnetJupiter ? 'Mainnet Spot Balance' : `Risk Weight: ${row.w}`}
+                      {isMainnetJupiter
+                        ? 'Mainnet Spot Balance'
+                        : isMainnetDrift
+                          ? `Wallet Spot: ${row.spot.toFixed(4)} · Weight: ${row.w}`
+                          : `Risk Weight: ${row.w}`}
                     </div>
                   </div>
                   <div className="text-right">
-                    <div className="font-bold text-zinc-100">{row.amt.toFixed(isMainnetJupiter ? 4 : 2)} {row.sym}</div>
+                    <div className="font-bold text-zinc-100">{row.amt.toFixed(isMainnetJupiter || isMainnetDrift ? 4 : 2)} {row.sym}</div>
                     <div className="text-[11px] text-zinc-400">
                       {isMainnetJupiter ? formatUsd(row.raw) : `${formatUsd(row.val)} margin power`}
                     </div>
@@ -164,11 +176,23 @@ export const PortfolioView = () => {
                   {sessionKey.active ? 'Authorized' : 'Inactive'}
                 </span>
               </div>
-              {isMainnetJupiter ? (
-                <p className="text-zinc-400">
-                  Trade-only SessionKey PDAs run on <strong className="text-zinc-200">Devnet · Beta</strong> (Katz
-                  Slab). Mainnet orders are signed individually by your connected browser wallet.
-                </p>
+              {isMainnetJupiter || isMainnetDrift ? (
+                <div className="space-y-2.5">
+                  <p className="text-zinc-400">
+                    {isMainnetDrift
+                      ? 'Cross-Margin orders settle via zero-gas signed messages or atomic on-chain settlement directly under your wallet authority.'
+                      : <>Trade-only SessionKey PDAs run on <strong className="text-zinc-200">Devnet · Beta</strong> (Katz Slab). Mainnet orders are signed individually by your connected browser wallet.</>}
+                  </p>
+                  {isMainnetDrift && driftAccount.userExists && driftAccount.builderStatus?.configured && !driftAccount.builderStatus?.builderApproved && (
+                    <button
+                      type="button"
+                      onClick={approveMainnetBuilder}
+                      className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer"
+                    >
+                      Enable Gasless Mainnet Orders
+                    </button>
+                  )}
+                </div>
               ) : sessionKey.active ? (
                 <div className="space-y-2">
                   <div className="katz-surface rounded-xl p-3 space-y-1 text-[11px]">
@@ -225,11 +249,11 @@ export const PortfolioView = () => {
                 </span>
               </div>
               <p className="text-zinc-400">
-                {isMainnetJupiter
+                {isMainnetJupiter || isMainnetDrift
                   ? 'MagicBlock Ephemeral Rollup delegation runs on Devnet · Beta (Katz Slab) and unlocks on Mainnet once native Slab mode is enabled.'
                   : <>Delegate MarginAccount PDA to MagicBlock ER (<code className="text-zinc-300">DELeGGv...SaeSh</code>) for gasless sub-50ms matching, then commit atomically back to Solana L1.</>}
               </p>
-              {!isMainnetJupiter && (
+              {!isMainnetJupiter && !isMainnetDrift && (
                 <button
                   type="button"
                   onClick={toggleEphemeralDelegation}

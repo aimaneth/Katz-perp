@@ -9,6 +9,7 @@ import {
   buildHybridOrderBook,
   buildJupiterDecreaseTx,
   buildJupiterIncreaseTx,
+  buildMainnetSwapTx,
   computeHaircutRatio,
   computePositionPnl,
   createReferenceVenueSnapshots,
@@ -24,12 +25,15 @@ import {
   fetchJupiterTrades,
   fetchLiveOrderBook,
   fetchLiveRecentTrades,
+  fetchMainnetSwapQuote,
   fetchMainnetVenueSnapshots,
   fetchSolanaWalletBalances,
+  isDriftSupportedMarket,
   isJupiterSupportedMarket,
   isLiveDeployedProgram,
   quotePropAmm,
   resolveActiveEngine,
+  resolveSwapToken,
   subscribePythPrices
 } from '@katz/sdk';
 import {
@@ -97,7 +101,9 @@ export function KatzProvider({ children }) {
   const [clusterConfig, setClusterConfig] = useState(() => transportRef.current.config);
   const activeEngine = useMemo(() => resolveActiveEngine(cluster, import.meta.env), [cluster]);
   const isMainnetLive = cluster === 'mainnet-beta';
+  const isMainnetDrift = isMainnetLive && activeEngine === ENGINE_MODES.DRIFT_PERPS;
   const isMainnetJupiter = isMainnetLive && activeEngine === ENGINE_MODES.JUPITER_PERPS;
+  const isMainnetExternal = isMainnetDrift || isMainnetJupiter;
 
   // Circuit breaker when /api/* returns 404 (e.g. un-restarted Vite dev server) -> use CORS-open browser SDK fallbacks
   const apiBackoffUntilRef = useRef({});
@@ -232,6 +238,25 @@ export function KatzProvider({ children }) {
   const [mainnetPositions, setMainnetPositions] = useState([]);
   const [mainnetTradeHistory, setMainnetTradeHistory] = useState([]);
   const [jupiterPoolInfo, setJupiterPoolInfo] = useState(null);
+  const [driftAccount, setDriftAccount] = useState({
+    userExists: false,
+    loading: false,
+    fetchedAt: 0,
+    collateral: { USDC: 0, SOL: 0, jitoSOL: 0 },
+    margin: {
+      equity: 0,
+      availableBalance: 0,
+      initialMarginRequirement: 0,
+      maintenanceMarginRequirement: 0,
+      unrealizedPnl: 0,
+      leverage: 0,
+      marginRatio: 1
+    },
+    positions: [],
+    openOrders: [],
+    builderStatus: null
+  });
+  const driftLoadedRef = useRef(false);
   const [liveOrderBook, setLiveOrderBook] = useState({
     asks: [],
     bids: [],
@@ -629,6 +654,28 @@ export function KatzProvider({ children }) {
         setMainnetBalances({ usdc: 0, sol: 0, jitosol: 0, fetchedAt: 0, loading: false });
         setMainnetPositions([]);
         setMainnetTradeHistory([]);
+        setDriftAccount({
+          userExists: false,
+          loading: false,
+          fetchedAt: 0,
+          collateral: { USDC: 0, SOL: 0, jitoSOL: 0 },
+          margin: {
+            equity: 0,
+            availableBalance: 0,
+            initialMarginRequirement: 0,
+            maintenanceMarginRequirement: 0,
+            unrealizedPnl: 0,
+            leverage: 0,
+            marginRatio: 1
+          },
+          positions: [],
+          openOrders: [],
+          builderStatus: null
+        });
+        if (driftLoadedRef.current) {
+          driftLoadedRef.current = false;
+          import('../lib/driftEngine').then((m) => m.resetDriftClient()).catch(() => {});
+        }
       }
       return;
     }
@@ -638,6 +685,17 @@ export function KatzProvider({ children }) {
       let balData = null;
       let posList = null;
       let trList = null;
+
+      const driftTask = isMainnetDrift
+        ? (async () => {
+            driftLoadedRef.current = true;
+            const drift = await import('../lib/driftEngine');
+            return drift.fetchDriftAccountSnapshot({
+              rpcUrl: getBrowserMainnetRpcUrl(),
+              walletAddress: wallet.address
+            });
+          })().catch(() => null)
+        : Promise.resolve(null);
 
       if (shouldTryApi('mainnet')) {
         const [balRes, posRes, trRes] = await Promise.all([
@@ -674,6 +732,8 @@ export function KatzProvider({ children }) {
         trList = await fetchJupiterTrades(wallet.address).catch(() => null);
       }
 
+      const driftSnap = await driftTask;
+
       if (balData) {
         setMainnetBalances({
           usdc: Number(balData.usdc || 0),
@@ -685,11 +745,19 @@ export function KatzProvider({ children }) {
       }
       if (Array.isArray(posList)) setMainnetPositions(posList);
       if (Array.isArray(trList)) setMainnetTradeHistory(trList);
+      if (driftSnap) {
+        setDriftAccount({
+          ...driftSnap,
+          loading: false,
+          fetchedAt: Date.now()
+        });
+      }
     } catch {
       // keep existing live Mainnet telemetry
     }
   }, [
     isMainnetLive,
+    isMainnetDrift,
     isMainnetJupiter,
     activeMarket,
     wallet.isConnected,
@@ -754,7 +822,10 @@ export function KatzProvider({ children }) {
       if (next === cluster) return;
       setCluster(next);
       setSelectedLimitPrice(null);
-      if (next === 'mainnet-beta' && resolveActiveEngine('mainnet-beta', import.meta.env) === ENGINE_MODES.JUPITER_PERPS && !isJupiterSupportedMarket(activeMarket)) {
+      const targetEngine = resolveActiveEngine(next, import.meta.env);
+      if (next === 'mainnet-beta' && targetEngine === ENGINE_MODES.DRIFT_PERPS && !isDriftSupportedMarket(activeMarket)) {
+        setActiveMarketId('SOL-PERP');
+      } else if (next === 'mainnet-beta' && targetEngine === ENGINE_MODES.JUPITER_PERPS && !isJupiterSupportedMarket(activeMarket)) {
         setActiveMarketId('SOL-PERP');
       }
       if (next === 'mainnet-beta' && wallet.isConnected && wallet.type === 'local-devnet') {
@@ -834,12 +905,18 @@ export function KatzProvider({ children }) {
     };
   }, [activeMarket, activePrice, activeConf, activePriceData.netInventoryBase, groupingMultiplier, liveOrderBook]);
 
-  // Multi-collateral valuation & portfolio margin metrics (separated cleanly: Mainnet wallet vs Devnet demo)
+  // Multi-collateral valuation & portfolio margin metrics (separated cleanly: Mainnet Cross-Margin vs Mainnet Wallet vs Devnet)
   const solPx = Number(prices['SOL-PERP']?.price || 0);
   const jitoPx = solPx * 1.08;
-  const effectiveCollateral = isMainnetLive
-    ? { usdc: mainnetBalances.usdc, sol: mainnetBalances.sol, jitosol: mainnetBalances.jitosol }
-    : collateral;
+  const effectiveCollateral = isMainnetDrift
+    ? {
+        usdc: Number(driftAccount.collateral?.USDC || 0),
+        sol: Number(driftAccount.collateral?.SOL || 0),
+        jitosol: Number(driftAccount.collateral?.jitoSOL || 0)
+      }
+    : isMainnetLive
+      ? { usdc: mainnetBalances.usdc, sol: mainnetBalances.sol, jitosol: mainnetBalances.jitosol }
+      : collateral;
 
   const collateralValuation = useMemo(
     () => evaluateCollateral(effectiveCollateral, { solPrice: solPx, jitosolPrice: jitoPx }),
@@ -847,6 +924,35 @@ export function KatzProvider({ children }) {
   );
 
   const livePositions = useMemo(() => {
+    if (isMainnetDrift) {
+      return (driftAccount.positions || []).map((pos) => {
+        const m = markets.find((mk) => mk.id === pos.marketId) || activeMarket;
+        const mark = Number(prices[m.id]?.price || pos.markPrice || pos.entryPrice || 0);
+        const isLong = String(pos.side).toUpperCase() !== 'SHORT';
+        const sizeBase = Number(pos.size || 0);
+        const sizeSigned = isLong ? sizeBase : -sizeBase;
+        const livePnl = pos.entryPrice > 0 && mark > 0
+          ? computePositionPnl(sizeSigned, pos.entryPrice, mark)
+          : Number(pos.unrealizedPnl || 0);
+        const notionalUsd = mark > 0 ? sizeBase * mark : Number(pos.notionalUsd || 0);
+        const marginUsed = Number(pos.marginUsd || (pos.leverage > 0 ? notionalUsd / pos.leverage : 0));
+        return {
+          ...pos,
+          positionId: pos.id,
+          pair: m.pair,
+          isLong,
+          sizeBase,
+          markPrice: mark,
+          notionalUsd,
+          marginUsed,
+          unrealizedPnl: livePnl,
+          roePct: marginUsed > 0 ? (livePnl / marginUsed) * 100 : 0,
+          liqPrice: Number(pos.liqPrice || 0),
+          isCross: true
+        };
+      });
+    }
+
     if (isMainnetJupiter) {
       return mainnetPositions.map((pos) => {
         const m = markets.find((mk) => mk.id === pos.marketId) || activeMarket;
@@ -895,12 +1001,31 @@ export function KatzProvider({ children }) {
         liqPrice
       };
     });
-  }, [isMainnetJupiter, mainnetPositions, positions, markets, prices, activeMarket, collateralValuation.weightedUsd]);
+  }, [isMainnetDrift, driftAccount.positions, isMainnetJupiter, mainnetPositions, positions, markets, prices, activeMarket, collateralValuation.weightedUsd]);
 
   const portfolioStats = useMemo(() => {
     const unrealizedPnl = livePositions.reduce((s, p) => s + p.unrealizedPnl, 0);
     const totalNotional = livePositions.reduce((s, p) => s + p.notionalUsd, 0);
     const totalMarginUsed = livePositions.reduce((s, p) => s + p.marginUsed, 0);
+
+    if (isMainnetDrift) {
+      const equity = driftAccount.userExists ? Number(driftAccount.margin?.equity || 0) : 0;
+      const availableBalance = driftAccount.userExists ? Number(driftAccount.margin?.availableBalance || 0) : 0;
+      const mmr = Number(driftAccount.margin?.maintenanceMarginRequirement || 0);
+      const marginRatio = mmr > 0 ? (equity / mmr) * 100 : 100;
+      return {
+        rawCollateralUsd: collateralValuation.rawUsd,
+        weightedCollateralUsd: equity,
+        unrealizedPnl: livePositions.length > 0 ? unrealizedPnl : Number(driftAccount.margin?.unrealizedPnl || 0),
+        equity,
+        availableBalance,
+        totalNotional,
+        totalMarginUsed: Number(driftAccount.margin?.initialMarginRequirement || totalMarginUsed),
+        marginRatio,
+        leverage: Number(driftAccount.margin?.leverage || 0)
+      };
+    }
+
     const equity = collateralValuation.weightedUsd + unrealizedPnl;
     const availableBalance = Math.max(0, equity - totalMarginUsed);
     const maintMargin = livePositions.reduce((s, p) => {
@@ -918,7 +1043,7 @@ export function KatzProvider({ children }) {
       totalMarginUsed,
       marginRatio
     };
-  }, [livePositions, collateralValuation, markets, isMainnetLive]);
+  }, [isMainnetDrift, driftAccount, livePositions, collateralValuation, markets, isMainnetLive]);
 
   const activeMarketLeverage = useMemo(() => {
     const saved = leverageByMarket[activeMarket.id];
@@ -1285,11 +1410,62 @@ export function KatzProvider({ children }) {
     }
   }, [wallet, isDelegatedEr, clusterConfig.katzCoreProgramId, networkStats.slot, executeInstructionWithMode, pushToast]);
 
-  // Devnet Collateral Faucet / Deposit / Withdraw
+  // Collateral Deposit / Withdraw (Mainnet Cross-Margin Live or Devnet Slab Faucet)
   const depositCollateral = useCallback(
     async (assetSymbol, amount) => {
       const cleanAmt = Number(amount || 0);
-      if (cleanAmt <= 0) return false;
+      if (!Number.isFinite(cleanAmt) || cleanAmt <= 0) return false;
+
+      if (isMainnetDrift) {
+        if (!wallet.isConnected || wallet.type !== 'extension') {
+          pushToast('Mainnet Wallet Required', 'Connect Solflare, Phantom, or Backpack to deposit collateral.', 'error');
+          setIsConnectModalOpen(true);
+          return false;
+        }
+        try {
+          driftLoadedRef.current = true;
+          const drift = await import('../lib/driftEngine');
+          const sent = await drift.driftDepositCollateral({
+            rpcUrl: getBrowserMainnetRpcUrl(),
+            wallet,
+            transport: transportRef.current,
+            asset: assetSymbol,
+            amount: cleanAmt
+          });
+          setExecutionLog((prev) => [
+            {
+              id: sent.signature,
+              instruction: 'DepositCrossMargin',
+              market: assetSymbol,
+              side: `+${cleanAmt}`,
+              lane: 'Katz Mainnet',
+              mode: sent.mode || 'Confirmed Mainnet Tx',
+              cu: 0,
+              slot: networkStats.slot,
+              latencyMs: sent.latencyMs || 450,
+              bytes: 0,
+              signature: sent.signature,
+              explorerUrl: sent.explorerUrl,
+              time: Date.now()
+            },
+            ...prev.slice(0, 49)
+          ]);
+          pushToast(
+            `Deposited ${cleanAmt} ${assetSymbol}`,
+            sent.includedBuilderApproval
+              ? 'Cross-Margin funded & gasless execution enabled'
+              : 'Cross-Margin collateral updated on Solana',
+            'success'
+          );
+          await refreshMainnetState();
+          setTimeout(refreshMainnetState, 2500);
+          return true;
+        } catch (err) {
+          pushToast('Mainnet Deposit Failed', err?.message || 'Transaction rejected', 'error');
+          return false;
+        }
+      }
+
       const key = assetSymbol === 'SOL' ? 'sol' : assetSymbol === 'jitoSOL' ? 'jitosol' : 'usdc';
       const assetKind = key === 'usdc' ? 0 : key === 'sol' ? 1 : 2;
       try {
@@ -1340,12 +1516,58 @@ export function KatzProvider({ children }) {
         return false;
       }
     },
-    [wallet, activeMarket.marketId, networkStats.slot, executeInstructionWithMode, pushToast]
+    [isMainnetDrift, wallet, getBrowserMainnetRpcUrl, activeMarket.marketId, clusterConfig.katzCoreProgramId, networkStats.slot, executeInstructionWithMode, pushToast, refreshMainnetState]
   );
 
   const withdrawCollateral = useCallback(
     async (assetSymbol, amount) => {
       const cleanAmt = Number(amount || 0);
+      if (!Number.isFinite(cleanAmt) || cleanAmt <= 0) return false;
+
+      if (isMainnetDrift) {
+        if (!wallet.isConnected || wallet.type !== 'extension') {
+          pushToast('Mainnet Wallet Required', 'Connect Solflare, Phantom, or Backpack to withdraw.', 'error');
+          setIsConnectModalOpen(true);
+          return false;
+        }
+        try {
+          driftLoadedRef.current = true;
+          const drift = await import('../lib/driftEngine');
+          const sent = await drift.driftWithdrawCollateral({
+            rpcUrl: getBrowserMainnetRpcUrl(),
+            wallet,
+            transport: transportRef.current,
+            asset: assetSymbol,
+            amount: cleanAmt
+          });
+          setExecutionLog((prev) => [
+            {
+              id: sent.signature,
+              instruction: 'WithdrawCrossMargin',
+              market: assetSymbol,
+              side: `-${cleanAmt}`,
+              lane: 'Katz Mainnet',
+              mode: sent.mode || 'Confirmed Mainnet Tx',
+              cu: 0,
+              slot: networkStats.slot,
+              latencyMs: sent.latencyMs || 450,
+              bytes: 0,
+              signature: sent.signature,
+              explorerUrl: sent.explorerUrl,
+              time: Date.now()
+            },
+            ...prev.slice(0, 49)
+          ]);
+          pushToast(`Withdrew ${cleanAmt} ${assetSymbol}`, 'Returned to connected Mainnet wallet', 'success');
+          await refreshMainnetState();
+          setTimeout(refreshMainnetState, 2500);
+          return true;
+        } catch (err) {
+          pushToast('Mainnet Withdraw Failed', err?.message || 'Transaction rejected', 'error');
+          return false;
+        }
+      }
+
       const key = assetSymbol === 'SOL' ? 'sol' : assetSymbol === 'jitoSOL' ? 'jitosol' : 'usdc';
       if (cleanAmt <= 0 || cleanAmt > collateral[key]) {
         pushToast('Insufficient Collateral', `Available ${assetSymbol}: ${collateral[key]}`, 'error');
@@ -1388,7 +1610,182 @@ export function KatzProvider({ children }) {
         return false;
       }
     },
-    [collateral, wallet, activeMarket.marketId, networkStats.slot, executeInstructionWithMode, pushToast]
+    [isMainnetDrift, collateral, wallet, getBrowserMainnetRpcUrl, activeMarket.marketId, networkStats.slot, executeInstructionWithMode, pushToast, refreshMainnetState]
+  );
+
+  const approveMainnetBuilder = useCallback(async () => {
+    if (!isMainnetDrift) return false;
+    if (!wallet.isConnected || wallet.type !== 'extension') {
+      setIsConnectModalOpen(true);
+      return false;
+    }
+    try {
+      driftLoadedRef.current = true;
+      const drift = await import('../lib/driftEngine');
+      const sent = await drift.driftApproveBuilder({
+        rpcUrl: getBrowserMainnetRpcUrl(),
+        wallet,
+        transport: transportRef.current
+      });
+      if (sent.signature) {
+        setExecutionLog((prev) => [
+          {
+            id: sent.signature,
+            instruction: 'EnableGaslessOrders',
+            market: 'CROSS_MARGIN',
+            side: 'ACTIVE',
+            lane: 'Katz Mainnet',
+            mode: sent.mode || 'Confirmed Mainnet Tx',
+            cu: 0,
+            slot: networkStats.slot,
+            latencyMs: sent.latencyMs || 400,
+            bytes: 0,
+            signature: sent.signature,
+            explorerUrl: sent.explorerUrl,
+            time: Date.now()
+          },
+          ...prev.slice(0, 49)
+        ]);
+      }
+      pushToast('Gasless Orders Enabled', 'Zero-gas signature order routing is active', 'success');
+      await refreshMainnetState();
+      return true;
+    } catch (err) {
+      pushToast('Activation Failed', err?.message || 'Transaction rejected', 'error');
+      return false;
+    }
+  }, [isMainnetDrift, wallet, getBrowserMainnetRpcUrl, networkStats.slot, pushToast, refreshMainnetState]);
+
+  const fetchSwapQuote = useCallback(
+    async ({ fromAsset, toAsset, amount, slippageBps = 50 }) => {
+      const inTok = resolveSwapToken(fromAsset);
+      const outTok = resolveSwapToken(toAsset);
+      if (!inTok || !outTok || inTok.mint === outTok.mint) {
+        throw new Error('Select two different collateral assets');
+      }
+      const s = String(amount ?? '').trim();
+      if (!/^\d+(\.\d+)?$/.test(s)) {
+        throw new Error('Enter a valid swap amount');
+      }
+      const [w, f = ''] = s.split('.');
+      const frac = f.slice(0, inTok.decimals).padEnd(inTok.decimals, '0');
+      const amountRaw = `${w}${frac}`.replace(/^0+(?=\d)/, '') || '0';
+      if (amountRaw === '0') {
+        throw new Error('Swap amount must be greater than zero');
+      }
+
+      if (shouldTryApi('mainnet')) {
+        const params = new URLSearchParams({
+          inputMint: inTok.mint,
+          outputMint: outTok.mint,
+          amount: amountRaw,
+          slippageBps: String(slippageBps)
+        });
+        if (wallet.address) params.set('taker', wallet.address);
+        const res = await fetch(`/api/mainnet/swap-quote?${params.toString()}`).catch(() => null);
+        const ct = res?.headers?.get?.('content-type') || '';
+        if (res?.status === 404 || (res && !ct.includes('application/json'))) {
+          markApiDown('mainnet');
+        } else if (res) {
+          const j = await res.json();
+          if (!res.ok || !j?.ok) throw new Error(j?.error || 'Swap quote failed');
+          markApiUp('mainnet');
+          return j;
+        }
+      }
+
+      return fetchMainnetSwapQuote({
+        inputMint: inTok.mint,
+        outputMint: outTok.mint,
+        amountRaw,
+        slippageBps
+      });
+    },
+    [wallet.address, shouldTryApi, markApiDown, markApiUp]
+  );
+
+  const executeCollateralSwap = useCallback(
+    async ({ fromAsset, toAsset, amount, quote = null, slippageBps = 50 }) => {
+      if (!wallet.isConnected || wallet.type !== 'extension') {
+        pushToast('Mainnet Wallet Required', 'Connect Solflare, Phantom, or Backpack to swap collateral.', 'error');
+        setIsConnectModalOpen(true);
+        return false;
+      }
+      const inTok = resolveSwapToken(fromAsset);
+      const outTok = resolveSwapToken(toAsset);
+      if (!inTok || !outTok || inTok.mint === outTok.mint) {
+        pushToast('Invalid Swap Pair', 'Select two distinct assets', 'error');
+        return false;
+      }
+
+      try {
+        const activeQuote = quote || (await fetchSwapQuote({ fromAsset, toAsset, amount, slippageBps }));
+        let txRes = null;
+        if (shouldTryApi('mainnet')) {
+          const res = await fetch('/api/mainnet/swap-tx', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userPublicKey: wallet.address,
+              quoteResponse: activeQuote.rawQuote || activeQuote,
+              inputMint: activeQuote.inputMint,
+              outputMint: activeQuote.outputMint,
+              amountRaw: activeQuote.inAmount,
+              slippageBps
+            })
+          }).catch(() => null);
+          const ct = res?.headers?.get?.('content-type') || '';
+          if (res?.status === 404 || (res && !ct.includes('application/json'))) {
+            markApiDown('mainnet');
+          } else if (res) {
+            const j = await res.json();
+            if (!res.ok || !j?.ok) throw new Error(j?.error || 'Failed to build swap transaction');
+            txRes = j;
+          }
+        }
+        if (!txRes) {
+          txRes = await buildMainnetSwapTx({
+            quoteResponse: activeQuote.rawQuote || activeQuote,
+            userPublicKey: wallet.address,
+            inputMint: activeQuote.inputMint,
+            outputMint: activeQuote.outputMint,
+            amountRaw: activeQuote.inAmount,
+            slippageBps
+          });
+        }
+
+        const sent = await signAndSendSerializedBase64WithWallet({
+          wallet,
+          transport: transportRef.current,
+          serializedTxBase64: txRes.swapTransaction
+        });
+        setExecutionLog((prev) => [
+          {
+            id: sent.signature,
+            instruction: 'CollateralSwap',
+            market: `${inTok.symbol}→${outTok.symbol}`,
+            side: `${amount} ${inTok.symbol}`,
+            lane: 'Katz Mainnet',
+            mode: 'Submitted (Confirming...)',
+            cu: 0,
+            slot: networkStats.slot,
+            latencyMs: sent.latencyMs,
+            bytes: txRes.swapTransaction?.length || 0,
+            signature: sent.signature,
+            explorerUrl: sent.explorerUrl,
+            time: Date.now()
+          },
+          ...prev.slice(0, 49)
+        ]);
+        pushToast('Collateral Swap Submitted', `${inTok.symbol} → ${outTok.symbol} confirming on Solana...`, 'info');
+        trackMainnetConfirmation(sent.signature, 'Swap');
+        return true;
+      } catch (err) {
+        pushToast('Collateral Swap Failed', err?.message || 'Transaction rejected', 'error');
+        return false;
+      }
+    },
+    [wallet, fetchSwapQuote, shouldTryApi, markApiDown, networkStats.slot, pushToast, trackMainnetConfirmation]
   );
 
   // Place Order (Mainnet -> Jupiter Perps Live; Devnet -> Pinocchio Slab / MagicBlock ER)
@@ -1425,6 +1822,80 @@ export function KatzProvider({ children }) {
       if (!Number.isFinite(mark) || mark <= 0) {
         pushToast('Waiting for Live Oracle', 'Live market price feed is syncing.', 'error');
         return false;
+      }
+
+      if (isMainnetDrift) {
+        if (wallet.type !== 'extension') {
+          pushToast('Mainnet Wallet Required', 'Connect Solflare, Phantom, or Backpack to trade Mainnet.', 'error');
+          setIsConnectModalOpen(true);
+          return false;
+        }
+        if (!isDriftSupportedMarket(market)) {
+          pushToast(
+            'Available on Devnet · Beta',
+            `${market.pair} is a bounded outcome market on Devnet · Beta. Select any continuous perp on Mainnet.`,
+            'error'
+          );
+          return false;
+        }
+        if (!driftAccount.userExists || (driftAccount.margin?.availableBalance <= 0 && !reduceOnly)) {
+          pushToast(
+            'Cross-Margin Deposit Required',
+            'Deposit USDC, SOL, or jitoSOL into your Mainnet Cross-Margin account to start trading.',
+            'info'
+          );
+          setDepositModalTab('deposit');
+          setIsDepositModalOpen(true);
+          return false;
+        }
+        try {
+          driftLoadedRef.current = true;
+          const drift = await import('../lib/driftEngine');
+          const sent = await drift.driftPlacePerpOrder({
+            rpcUrl: getBrowserMainnetRpcUrl(),
+            wallet,
+            transport: transportRef.current,
+            market,
+            side: isLong ? 'LONG' : 'SHORT',
+            orderType,
+            sizeBase: cleanSize,
+            limitPrice: limitPrice ? Number(limitPrice) : null,
+            reduceOnly,
+            tif,
+            takeProfit: tpPrice ? Number(tpPrice) : null,
+            stopLoss: slPrice ? Number(slPrice) : null,
+            markPrice: mark
+          });
+          setExecutionLog((prev) => [
+            {
+              id: sent.signature,
+              instruction: orderType === 'Limit' ? 'PlaceLimitOrder' : 'PlaceMarketOrder',
+              market: market.pair,
+              side: isLong ? 'LONG' : 'SHORT',
+              lane: sent.lane || 'Katz Mainnet',
+              mode: sent.mode || 'Confirmed Mainnet Tx',
+              cu: 0,
+              slot: networkStats.slot,
+              latencyMs: sent.latencyMs || 350,
+              bytes: 0,
+              signature: sent.signature,
+              explorerUrl: sent.explorerUrl,
+              time: Date.now()
+            },
+            ...prev.slice(0, 49)
+          ]);
+          pushToast(
+            `${isLong ? 'Long' : 'Short'} ${market.pair} Submitted`,
+            sent.swift ? 'Gasless Mainnet order routed' : 'Confirmed on Solana Mainnet',
+            'success'
+          );
+          await refreshMainnetState();
+          setTimeout(refreshMainnetState, 2000);
+          return true;
+        } catch (err) {
+          pushToast('Mainnet Order Failed', err?.message || 'Transaction rejected', 'error');
+          return false;
+        }
       }
 
       if (isMainnetJupiter) {
@@ -1805,6 +2276,10 @@ export function KatzProvider({ children }) {
       networkStats.slot,
       clusterConfig.writeProvider,
       executeInstructionWithMode,
+      isMainnetDrift,
+      driftAccount.userExists,
+      driftAccount.margin?.availableBalance,
+      getBrowserMainnetRpcUrl,
       isMainnetJupiter,
       mainnetBalances.fetchedAt,
       mainnetBalances.sol,
@@ -1822,6 +2297,45 @@ export function KatzProvider({ children }) {
     async (order) => {
       if (!order) return;
       const m = markets.find((mk) => mk.id === order.marketId) || activeMarket;
+      if (isMainnetDrift) {
+        if (!wallet.isConnected || wallet.type !== 'extension') {
+          setIsConnectModalOpen(true);
+          return;
+        }
+        try {
+          driftLoadedRef.current = true;
+          const drift = await import('../lib/driftEngine');
+          const sent = await drift.driftCancelOrder({
+            rpcUrl: getBrowserMainnetRpcUrl(),
+            wallet,
+            transport: transportRef.current,
+            orderId: order.orderId ?? order.id
+          });
+          setExecutionLog((prev) => [
+            {
+              id: sent.signature,
+              instruction: 'CancelOrder',
+              market: m.pair,
+              side: `#${order.id}`,
+              lane: 'Katz Mainnet',
+              mode: sent.mode || 'Confirmed Mainnet Tx',
+              cu: 0,
+              slot: networkStats.slot,
+              latencyMs: sent.latencyMs || 350,
+              bytes: 0,
+              signature: sent.signature,
+              explorerUrl: sent.explorerUrl,
+              time: Date.now()
+            },
+            ...prev.slice(0, 49)
+          ]);
+          pushToast('Order Cancelled', `${m.pair} #${order.id}`, 'success');
+          await refreshMainnetState();
+        } catch (err) {
+          pushToast('Cancel Failed', err?.message || 'Transaction rejected', 'error');
+        }
+        return;
+      }
       try {
         if (wallet.isConnected) {
           const ix = await transportRef.current.buildCancelOrderIx({
@@ -1867,10 +2381,49 @@ export function KatzProvider({ children }) {
         pushToast('Cancel Failed', err?.message || 'Transaction rejected', 'error');
       }
     },
-    [markets, activeMarket, wallet, sessionKey, executionLane, isDelegatedEr, networkStats.slot, executeInstructionWithMode, pushToast]
+    [isMainnetDrift, getBrowserMainnetRpcUrl, refreshMainnetState, markets, activeMarket, wallet, sessionKey, executionLane, isDelegatedEr, networkStats.slot, executeInstructionWithMode, pushToast]
   );
 
   const cancelAllOrders = useCallback(async () => {
+    if (isMainnetDrift) {
+      if (!wallet.isConnected || wallet.type !== 'extension') {
+        setIsConnectModalOpen(true);
+        return;
+      }
+      try {
+        driftLoadedRef.current = true;
+        const drift = await import('../lib/driftEngine');
+        const sent = await drift.driftCancelAllOrders({
+          rpcUrl: getBrowserMainnetRpcUrl(),
+          wallet,
+          transport: transportRef.current,
+          marketIndex: null
+        });
+        setExecutionLog((prev) => [
+          {
+            id: sent.signature,
+            instruction: 'CancelAllOrders',
+            market: 'ALL_MARKETS',
+            side: 'ALL',
+            lane: 'Katz Mainnet',
+            mode: sent.mode || 'Confirmed Mainnet Tx',
+            cu: 0,
+            slot: networkStats.slot,
+            latencyMs: sent.latencyMs || 350,
+            bytes: 0,
+            signature: sent.signature,
+            explorerUrl: sent.explorerUrl,
+            time: Date.now()
+          },
+          ...prev.slice(0, 49)
+        ]);
+        pushToast('All Orders Cancelled', 'Mainnet open orders cleared', 'success');
+        await refreshMainnetState();
+      } catch (err) {
+        pushToast('Cancel All Failed', err?.message || 'Transaction rejected', 'error');
+      }
+      return;
+    }
     try {
       if (wallet.isConnected && openOrders.length > 0) {
         const ix = await transportRef.current.buildCancelAllOrdersIx({
@@ -1914,11 +2467,57 @@ export function KatzProvider({ children }) {
     } catch (err) {
       pushToast('Cancel All Failed', err?.message || 'Transaction rejected', 'error');
     }
-  }, [wallet, openOrders.length, sessionKey, activeMarket, executionLane, isDelegatedEr, networkStats.slot, executeInstructionWithMode, pushToast]);
+  }, [isMainnetDrift, getBrowserMainnetRpcUrl, refreshMainnetState, wallet, openOrders.length, sessionKey, activeMarket, executionLane, isDelegatedEr, networkStats.slot, executeInstructionWithMode, pushToast]);
 
   const closePosition = useCallback(
-    async (pos) => {
+    async (pos, ratio = 1) => {
       if (!pos) return false;
+      if (isMainnetDrift) {
+        if (!wallet.isConnected || wallet.type !== 'extension') {
+          setIsConnectModalOpen(true);
+          return false;
+        }
+        try {
+          const market = markets.find((m) => m.id === pos.marketId) || activeMarket;
+          driftLoadedRef.current = true;
+          const drift = await import('../lib/driftEngine');
+          const sent = await drift.driftClosePosition({
+            rpcUrl: getBrowserMainnetRpcUrl(),
+            wallet,
+            transport: transportRef.current,
+            market,
+            position: pos,
+            closeRatio: ratio,
+            markPrice: Number(prices[market.id]?.price || pos.markPrice || 0)
+          });
+          const pctLabel = ratio < 0.99 ? `${Math.round(ratio * 100)}% ` : '';
+          setExecutionLog((prev) => [
+            {
+              id: sent.signature,
+              instruction: 'CloseCrossMarginPosition',
+              market: pos.pair || pos.marketId,
+              side: `${pctLabel}CLOSE`,
+              lane: sent.lane || 'Katz Mainnet',
+              mode: sent.mode || 'Confirmed Mainnet Tx',
+              cu: 0,
+              slot: networkStats.slot,
+              latencyMs: sent.latencyMs || 350,
+              bytes: 0,
+              signature: sent.signature,
+              explorerUrl: sent.explorerUrl,
+              time: Date.now()
+            },
+            ...prev.slice(0, 49)
+          ]);
+          pushToast(`${pctLabel}Position Closed`, `${pos.pair || pos.marketId}`, 'success');
+          await refreshMainnetState();
+          setTimeout(refreshMainnetState, 2000);
+          return true;
+        } catch (err) {
+          pushToast('Mainnet Close Failed', err?.message || 'Transaction rejected', 'error');
+          return false;
+        }
+      }
       if (isMainnetJupiter && pos.positionPubkey) {
         if (!wallet.isConnected || wallet.type !== 'extension') {
           setIsConnectModalOpen(true);
@@ -2000,17 +2599,71 @@ export function KatzProvider({ children }) {
         reduceOnly: true
       });
     },
-    [isMainnetJupiter, wallet, networkStats.slot, pushToast, refreshMainnetState, trackMainnetConfirmation, shouldTryApi, markApiDown, placeOrder]
+    [isMainnetDrift, markets, activeMarket, prices, getBrowserMainnetRpcUrl, isMainnetJupiter, wallet, networkStats.slot, pushToast, refreshMainnetState, trackMainnetConfirmation, shouldTryApi, markApiDown, placeOrder]
   );
 
-  const updatePositionTpsl = useCallback((marketId, tpPrice, slPrice) => {
-    setPositions((prev) =>
-      prev.map((p) =>
-        p.marketId === marketId ? { ...p, tpPrice: Number(tpPrice || 0), slPrice: Number(slPrice || 0) } : p
-      )
-    );
-    pushToast('TP / SL Updated', `${marketId}`, 'success');
-  }, [pushToast]);
+  const updatePositionTpsl = useCallback(
+    async (marketId, tpPrice, slPrice) => {
+      if (isMainnetDrift) {
+        if (!wallet.isConnected || wallet.type !== 'extension') {
+          setIsConnectModalOpen(true);
+          return false;
+        }
+        const market = markets.find((m) => m.id === marketId) || activeMarket;
+        const pos = livePositions.find((p) => p.marketId === marketId);
+        if (!pos) {
+          pushToast('No Position Found', `No open position in ${marketId}`, 'error');
+          return false;
+        }
+        try {
+          driftLoadedRef.current = true;
+          const drift = await import('../lib/driftEngine');
+          const sent = await drift.driftUpdatePositionTpsl({
+            rpcUrl: getBrowserMainnetRpcUrl(),
+            wallet,
+            transport: transportRef.current,
+            market,
+            position: pos,
+            takeProfit: tpPrice ? Number(tpPrice) : null,
+            stopLoss: slPrice ? Number(slPrice) : null
+          });
+          setExecutionLog((prev) => [
+            {
+              id: sent.signature,
+              instruction: 'SetPositionTPSL',
+              market: market.pair,
+              side: 'TP/SL',
+              lane: 'Katz Mainnet',
+              mode: sent.mode || 'Confirmed Mainnet Tx',
+              cu: 0,
+              slot: networkStats.slot,
+              latencyMs: sent.latencyMs || 350,
+              bytes: 0,
+              signature: sent.signature,
+              explorerUrl: sent.explorerUrl,
+              time: Date.now()
+            },
+            ...prev.slice(0, 49)
+          ]);
+          pushToast('TP / SL Trigger Orders Placed', `${market.pair}`, 'success');
+          await refreshMainnetState();
+          return true;
+        } catch (err) {
+          pushToast('TP / SL Failed', err?.message || 'Transaction rejected', 'error');
+          return false;
+        }
+      }
+
+      setPositions((prev) =>
+        prev.map((p) =>
+          p.marketId === marketId ? { ...p, tpPrice: Number(tpPrice || 0), slPrice: Number(slPrice || 0) } : p
+        )
+      );
+      pushToast('TP / SL Updated', `${marketId}`, 'success');
+      return true;
+    },
+    [isMainnetDrift, wallet, markets, activeMarket, livePositions, getBrowserMainnetRpcUrl, networkStats.slot, pushToast, refreshMainnetState]
+  );
 
   // Permissionless Deploy Isolated Slab Market (Continuous OR Bounded [0, 1])
   const deploySlabMarket = useCallback(
@@ -2103,6 +2756,20 @@ export function KatzProvider({ children }) {
     [markets, wallet, networkStats.slot, executeInstructionWithMode, pushToast]
   );
 
+  const effectiveOpenOrders = useMemo(() => {
+    if (isMainnetDrift) {
+      return (driftAccount.openOrders || []).map((o) => ({
+        ...o,
+        isLong: o.side === 'LONG',
+        sizeBase: Number(o.size || 0),
+        tif: o.postOnly ? 'ALO' : o.type === 'TP' || o.type === 'SL' ? o.type : 'GTC',
+        price: Number(o.price || o.triggerPrice || 0)
+      }));
+    }
+    if (isMainnetJupiter) return [];
+    return openOrders;
+  }, [isMainnetDrift, driftAccount.openOrders, isMainnetJupiter, openOrders]);
+
   const value = {
     cluster,
     setCluster: switchClusterMode,
@@ -2111,7 +2778,13 @@ export function KatzProvider({ children }) {
     apiAvailable,
     activeEngine,
     isMainnetLive,
+    isMainnetDrift,
     isMainnetJupiter,
+    isMainnetExternal,
+    driftAccount,
+    approveMainnetBuilder,
+    fetchSwapQuote,
+    executeCollateralSwap,
     jupiterPoolInfo,
     mainnetBalances,
     refreshMainnetState,
@@ -2151,7 +2824,7 @@ export function KatzProvider({ children }) {
     positions,
     livePositions,
     portfolioStats,
-    openOrders: isMainnetJupiter ? [] : openOrders,
+    openOrders: effectiveOpenOrders,
     tradeHistory: isMainnetJupiter ? mainnetTradeHistory : tradeHistory,
     fundingHistory,
     executionLog,

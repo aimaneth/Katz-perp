@@ -12,6 +12,8 @@ import {
   handleMainnetIncreasePost,
   handleMainnetPoolInfoGet,
   handleMainnetPositionsGet,
+  handleMainnetSwapQuoteGet,
+  handleMainnetSwapTxPost,
   handleMainnetTradesGet,
   handlePricesGet,
   handleRpcProxyOptions,
@@ -155,6 +157,20 @@ export function katzApiVitePlugin() {
 
         if (urlPath === '/api/mainnet/decrease' && req.method === 'POST') {
           const out = await handleMainnetDecreasePost(await readNodeBody(req));
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/swap-quote') {
+          const out = await handleMainnetSwapQuoteGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/mainnet/swap-tx' && req.method === 'POST') {
+          const out = await handleMainnetSwapTxPost(await readNodeBody(req), resolvedEnv);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;

@@ -12,6 +12,8 @@ import {
   handleMainnetIncreasePost,
   handleMainnetPoolInfoGet,
   handleMainnetPositionsGet,
+  handleMainnetSwapQuoteGet,
+  handleMainnetSwapTxPost,
   handleMainnetTradesGet,
   handlePricesGet,
   handleRpcProxyOptions,
@@ -121,6 +123,14 @@ async function handleApiRequest(request, env) {
     }
     if (action === 'decrease' && request.method === 'POST') {
       const out = await handleMainnetDecreasePost(await request.json().catch(() => ({})));
+      return jsonResponse(out.body, out.status, out.headers);
+    }
+    if (action === 'swap-quote') {
+      const out = await handleMainnetSwapQuoteGet(request.url, origin, env);
+      return jsonResponse(out.body, out.status, out.headers);
+    }
+    if (action === 'swap-tx' && request.method === 'POST') {
+      const out = await handleMainnetSwapTxPost(await request.json().catch(() => ({})), env);
       return jsonResponse(out.body, out.status, out.headers);
     }
   }

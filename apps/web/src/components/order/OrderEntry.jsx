@@ -3,6 +3,7 @@ import {
   comparePerpExecution,
   estimateComputeUnits,
   estimateLiquidationPrice,
+  isDriftSupportedMarket,
   isJupiterSupportedMarket,
   quotePropAmm
 } from '@katz/sdk';
@@ -32,7 +33,10 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     networkStats,
     selectedLimitPrice,
     setSelectedLimitPrice,
+    isMainnetDrift,
     isMainnetJupiter,
+    driftAccount,
+    openDepositModal,
     switchClusterMode,
     jupiterPoolInfo,
     mainnetBalances
@@ -56,9 +60,14 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
   const [submitting, setSubmitting] = useState(false);
 
   const isJupMarket = isJupiterSupportedMarket(activeMarket);
-  const maxLev = isMainnetJupiter && isJupMarket
-    ? (activeMarket?.jupiterMaxLeverage || 100)
-    : (activeMarket?.maxLeverage || 50);
+  const isDriftMarket = isDriftSupportedMarket(activeMarket);
+  const isMainnetEngine = isMainnetDrift || isMainnetJupiter;
+  const isMainnetSupported = isMainnetDrift ? isDriftMarket : isJupMarket;
+  const maxLev = isMainnetDrift && isDriftMarket
+    ? (activeMarket?.driftMaxLeverage || activeMarket?.maxLeverage || 20)
+    : isMainnetJupiter && isJupMarket
+      ? (activeMarket?.jupiterMaxLeverage || 100)
+      : (activeMarket?.maxLeverage || 50);
 
   useEffect(() => {
     if (isSheet) setIsLong(initialSide);
@@ -114,14 +123,14 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
 
   const estLiqPrice = useMemo(() => {
     if (sizeBase <= 0 || refPrice <= 0) return 0;
-    const col = isMainnetJupiter || !activeMarketLeverage.isCross ? marginReq : portfolioStats.availableBalance;
+    const col = isMainnetJupiter || (!isMainnetDrift && !activeMarketLeverage.isCross) ? marginReq : portfolioStats.availableBalance;
     return estimateLiquidationPrice({
       sizeSigned: isLong ? sizeBase : -sizeBase,
       entryPrice: refPrice,
       collateralUsd: col,
       mmrBps: activeMarket?.mmrBps || 250
     });
-  }, [sizeBase, refPrice, isMainnetJupiter, activeMarketLeverage.isCross, portfolioStats.availableBalance, marginReq, isLong, activeMarket?.mmrBps]);
+  }, [sizeBase, refPrice, isMainnetJupiter, isMainnetDrift, activeMarketLeverage.isCross, portfolioStats.availableBalance, marginReq, isLong, activeMarket?.mmrBps]);
 
   const estCu = estimateComputeUnits({
     orderType,
@@ -200,16 +209,16 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     >
       {/* Top Controls: Engine / Margin Mode / Leverage / Session */}
       <div className="p-3 space-y-2.5 bg-white/[0.015] relative">
-        {isMainnetJupiter ? (
+        {isMainnetEngine ? (
           <div className="flex items-center justify-between gap-2">
             <div className="h-8 px-2.5 rounded-lg katz-surface text-[11px] font-semibold text-zinc-200 flex items-center gap-2 flex-1 min-w-0">
-              <span className="text-zinc-500">Engine</span>
-              <span className="truncate">Katz Mainnet</span>
+              <span className="text-zinc-500">{isMainnetDrift ? 'Cross' : 'Engine'}</span>
+              <span className="truncate">{isMainnetDrift ? 'Katz Cross-Margin' : 'Katz Mainnet'}</span>
             </div>
             <button
               type="button"
               onClick={() => setShowLevModal((v) => !v)}
-              disabled={!isJupMarket}
+              disabled={!isMainnetSupported}
               className="h-8 px-3 rounded-lg katz-surface text-zinc-100 hover:text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer tabular-nums disabled:opacity-50"
             >
               <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
@@ -315,13 +324,14 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
         )}
       </div>
 
-      {isMainnetJupiter && !isJupMarket ? (
+      {isMainnetEngine && !isMainnetSupported ? (
         <div className="flex-1 p-3.5 flex flex-col justify-between space-y-4">
           <div className="katz-surface rounded-xl p-3.5 space-y-2.5">
             <div className="text-xs font-bold text-white">{activeMarket?.pair} is on Devnet · Beta</div>
             <p className="text-[11px] leading-relaxed text-zinc-400">
-              Mainnet Live currently supports SOL-PERP, BTC-PERP, and ETH-PERP up to 100x. Switch to Devnet · Beta to
-              trade all 10 markets including ecosystem tokens and [0, $1.00] outcome perps.
+              {isMainnetDrift
+                ? 'Mainnet Live supports 38 continuous perpetual markets. Switch to Devnet · Beta to trade [0, $1.00] bounded outcome contracts.'
+                : 'Mainnet Live currently supports SOL-PERP, BTC-PERP, and ETH-PERP up to 100x. Switch to Devnet · Beta to trade bounded [0, $1.00] outcome perps.'}
             </p>
             <div className="grid grid-cols-1 gap-2 pt-1">
               <button
@@ -344,7 +354,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
       ) : (
       /* Form Body */
       <form onSubmit={onSubmit} className="flex-1 overflow-y-auto thin-scrollbar p-3 space-y-3">
-        {/* Market / Limit Tabs (or Pay With Collateral on Mainnet Jupiter) */}
+        {/* Market / Limit Tabs (or Pay With Collateral in Wallet-Pay Mode) */}
         {isMainnetJupiter ? (
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <span className="text-zinc-500">Pay Collateral With</span>
@@ -408,7 +418,13 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
         {/* Available & Position */}
         <div className="space-y-1 text-[11px] tabular-nums">
           <div className="flex items-center justify-between text-zinc-400">
-            <span>{isMainnetJupiter ? `Wallet ${collateralAsset}` : 'Available Weighted Margin'}</span>
+            <span>
+              {isMainnetJupiter
+                ? `Wallet ${collateralAsset}`
+                : isMainnetDrift
+                  ? 'Available Cross-Margin'
+                  : 'Available Weighted Margin'}
+            </span>
             <span className="font-bold text-zinc-100">
               {isMainnetJupiter
                 ? collateralAsset === 'SOL'
@@ -597,6 +613,16 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
           </div>
         )}
 
+        {isMainnetDrift && wallet.isConnected && (!driftAccount.userExists || portfolioStats.availableBalance <= 0) && !reduceOnly && (
+          <button
+            type="button"
+            onClick={() => openDepositModal('deposit')}
+            className="w-full py-2.5 rounded-xl katz-surface border border-white/[0.1] hover:bg-white/[0.08] text-zinc-100 font-bold text-xs cursor-pointer transition-colors"
+          >
+            Deposit Collateral to Trade
+          </button>
+        )}
+
         {/* Primary Submit Button */}
         <button
           type="submit"
@@ -612,10 +638,10 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
           {!wallet.isConnected
             ? 'Connect Wallet to Trade'
             : submitting
-              ? isMainnetJupiter
+              ? isMainnetEngine
                 ? 'Submitting Mainnet Order...'
                 : 'Routing via Pinocchio...'
-              : `${isLong ? 'Long' : 'Short'} ${activeMarket?.pair}${isMainnetJupiter ? ' (Mainnet)' : ''}`}
+              : `${isLong ? 'Long' : 'Short'} ${activeMarket?.pair}${isMainnetEngine ? ' (Mainnet)' : ''}`}
         </button>
 
         {/* Pre-Trade Solana Telemetry */}
@@ -649,6 +675,19 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                 </span>
               </div>
             </>
+          ) : isMainnetDrift ? (
+            <>
+              <div className="flex justify-between">
+                <span>Order Routing</span>
+                <span className="text-zinc-200 font-semibold">
+                  {driftAccount.builderStatus?.builderApproved && limitTif !== 'Alo' ? 'Gasless + Cross-Margin' : 'On-Chain Cross-Margin'}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Taker / Maker Est.</span>
+                <span className="text-zinc-200 font-semibold">~0.03% – 0.10%</span>
+              </div>
+            </>
           ) : (
             <>
               <div className="flex justify-between">
@@ -668,7 +707,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
         </div>
 
         {/* Execution Benchmark Comparison (Devnet Beta only) */}
-        {!isMainnetJupiter && venueCompare && (
+        {!isMainnetEngine && venueCompare && (
           <div className="katz-surface rounded-xl p-2.5 space-y-1.5 text-[10px] tabular-nums">
             <div className="flex items-center justify-between text-zinc-400">
               <span className="font-semibold text-zinc-200">
@@ -678,7 +717,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
             </div>
             <div className="space-y-1">
               {venueCompare.venues
-                .filter((v) => v.id !== 'jupiter')
+                .filter((v) => v.id !== 'jupiter' && v.id !== 'drift')
                 .map((v) => (
                 <div key={v.id} className="flex items-center justify-between">
                   <span className={v.venue === venueCompare.bestVenue ? 'text-white font-bold' : 'text-zinc-400'}>
@@ -692,9 +731,9 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               ))}
             </div>
             <div className="flex items-center justify-between pt-1 border-t border-white/[0.04] text-zinc-400">
-              <span>Best Route: <strong className="text-zinc-200">{venueCompare.bestVenue === 'Jupiter Perps' ? 'Katz Slab' : venueCompare.bestVenue}</strong></span>
+              <span>Best Route: <strong className="text-zinc-200">{venueCompare.bestVenue === 'Katz Slab' ? 'Katz Slab' : 'Ext Benchmark'}</strong></span>
               <span className="text-zinc-300">
-                {venueCompare.katzVsDriftUsd > 0 ? `Katz saves $${venueCompare.katzVsDriftUsd.toFixed(2)} vs Drift` : 'Live quote'}
+                {venueCompare.katzVsDriftUsd > 0 ? `Katz saves $${venueCompare.katzVsDriftUsd.toFixed(2)} vs benchmark` : 'Live quote'}
               </span>
             </div>
           </div>

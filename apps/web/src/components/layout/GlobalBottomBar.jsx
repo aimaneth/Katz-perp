@@ -5,7 +5,8 @@ import { useViewportLayout } from '../../hooks/useMediaQuery';
 import { truncatePubkey } from '../../lib/format';
 
 export const GlobalBottomBar = () => {
-  const { cluster, setCluster, clusterConfig, networkStats, markets, isMainnetJupiter } = useKatz();
+  const { cluster, setCluster, clusterConfig, networkStats, markets, isMainnetDrift, isMainnetJupiter } = useKatz();
+  const isMainnetEngine = isMainnetDrift || isMainnetJupiter;
   const { isTabletOrUp } = useViewportLayout();
 
   if (!isTabletOrUp) return null;
@@ -43,8 +44,8 @@ export const GlobalBottomBar = () => {
         <span className="text-zinc-700 hidden xl:inline">·</span>
 
         <span className="hidden xl:inline shrink-0">
-          {isMainnetJupiter ? (
-            <>Engine <strong className="text-zinc-300 font-semibold">Katz Mainnet</strong></>
+          {isMainnetEngine ? (
+            <>Engine <strong className="text-zinc-300 font-semibold">{isMainnetDrift ? 'Katz Cross-Margin' : 'Katz Mainnet'}</strong></>
           ) : (
             <>Slabs <strong className="text-zinc-300 font-semibold">{markets.length}</strong></>
           )}
@@ -52,7 +53,7 @@ export const GlobalBottomBar = () => {
       </div>
 
       <div className="flex items-center gap-3 shrink-0">
-        {!isMainnetJupiter && isLiveDeployedProgram(clusterConfig.katzCoreProgramId) ? (
+        {!isMainnetEngine && isLiveDeployedProgram(clusterConfig.katzCoreProgramId) ? (
           <a
             href={getSolscanAccountUrl(clusterConfig.katzCoreProgramId, cluster)}
             target="_blank"
@@ -64,7 +65,7 @@ export const GlobalBottomBar = () => {
           </a>
         ) : (
           <span className="hidden sm:inline text-zinc-500">
-            {isMainnetJupiter ? 'Mainnet Settlement' : 'Devnet Sandbox'}
+            {isMainnetEngine ? 'Mainnet Settlement' : 'Devnet Sandbox'}
           </span>
         )}
 

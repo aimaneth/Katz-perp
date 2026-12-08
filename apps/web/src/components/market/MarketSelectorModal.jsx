@@ -1,12 +1,13 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { isDriftSupportedMarket } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
 import { formatPrice, formatPercent, formatCompactUsd } from '../../lib/format';
 import { CoinIcon } from '../ui/KatzMark';
 import { Search, X } from 'lucide-react';
 
 export const MarketSelectorModal = ({ isOpen, onClose }) => {
-  const { markets, prices, setActiveMarketId, setActiveView, isMainnetJupiter } = useKatz();
+  const { markets, prices, setActiveMarketId, setActiveView, isMainnetDrift, isMainnetJupiter } = useKatz();
   const [query, setQuery] = useState('');
 
   useEffect(() => {
@@ -50,8 +51,12 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
             const p = prices[m.id] || {};
             const hasChg = p.change24h !== null && p.change24h !== undefined;
             const chg = hasChg ? Number(p.change24h) : null;
-            const maxLev = isMainnetJupiter && m.jupiterSupported ? (m.jupiterMaxLeverage || 100) : m.maxLeverage;
-            const devnetOnly = isMainnetJupiter && !m.jupiterSupported;
+            const maxLev = isMainnetDrift && isDriftSupportedMarket(m)
+              ? (m.driftMaxLeverage || m.maxLeverage)
+              : isMainnetJupiter && m.jupiterSupported
+                ? (m.jupiterMaxLeverage || 100)
+                : m.maxLeverage;
+            const devnetOnly = (isMainnetDrift && !isDriftSupportedMarket(m)) || (isMainnetJupiter && !m.jupiterSupported);
             return (
               <button
                 key={m.id}

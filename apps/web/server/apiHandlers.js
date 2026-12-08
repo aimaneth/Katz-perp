@@ -3,12 +3,14 @@ import {
   KatzTransport,
   buildJupiterDecreaseTx,
   buildJupiterIncreaseTx,
+  buildMainnetSwapTx,
   fetchGlobalTickerStats,
   fetchJupiterPoolInfo,
   fetchJupiterPositions,
   fetchJupiterTrades,
   fetchLiveOrderBook,
   fetchLiveRecentTrades,
+  fetchMainnetSwapQuote,
   fetchMainnetVenueSnapshots,
   fetchMarketCandlesWithSource,
   fetchPythLatestPrices,
@@ -48,6 +50,13 @@ const ALLOWED_RPC_METHODS = new Set([
   'getRecentPrioritizationFees',
   'getPriorityFeeEstimate',
   'getSignatureStatuses',
+  'getMinimumBalanceForRentExemption',
+  'getParsedAccountInfo',
+  'getFeeForMessage',
+  'getEpochInfo',
+  'getBlockHeight',
+  'getTokenAccountBalance',
+  'getVersion',
   'simulateTransaction',
   'sendTransaction'
 ]);
@@ -378,7 +387,7 @@ export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}
     getHeader(reqHeaders, 'cf-connecting-ip') ||
     getHeader(reqHeaders, 'x-forwarded-for').split(',')[0].trim() ||
     'local';
-  if (!checkRpcRateLimit(clientIp, 90, 10_000)) {
+  if (!checkRpcRateLimit(clientIp, 180, 10_000)) {
     return {
       status: 429,
       headers: { ...rpcHeaders, 'Retry-After': '10' },
@@ -597,6 +606,79 @@ export async function handleMainnetDecreasePost(bodyJson = {}) {
       status: err?.status || 400,
       headers: { 'content-type': 'application/json', ...CORS_HEADERS },
       body: { ok: false, error: err?.message || 'Mainnet decrease request failed' }
+    };
+  }
+}
+
+function resolveSwapFeeEnv(env = {}) {
+  const wallet = String(
+    env?.KATZ_SWAP_FEE_WALLET ||
+      env?.KATZ_BUILDER_WALLET ||
+      env?.VITE_KATZ_BUILDER_WALLET ||
+      ''
+  ).trim();
+  const rawBps = Number(env?.KATZ_SWAP_FEE_BPS ?? 0);
+  const feeBps = wallet && Number.isFinite(rawBps)
+    ? Math.min(200, Math.max(0, Math.round(rawBps)))
+    : 0;
+  const apiKey = String(env?.JUPITER_API_KEY || '').trim();
+  return { feeWallet: wallet, feeBps, apiKey };
+}
+
+export async function handleMainnetSwapQuoteGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const inputMint = url.searchParams.get('inputMint') || url.searchParams.get('from') || '';
+    const outputMint = url.searchParams.get('outputMint') || url.searchParams.get('to') || '';
+    const amountRaw = url.searchParams.get('amount') || url.searchParams.get('amountRaw') || '';
+    const slippageBps = Number(url.searchParams.get('slippageBps') || 50);
+    const taker = url.searchParams.get('taker') || '';
+    const feeCfg = resolveSwapFeeEnv(env);
+    const quote = await fetchMainnetSwapQuote({
+      inputMint,
+      outputMint,
+      amountRaw,
+      slippageBps,
+      taker,
+      ...feeCfg
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: quote
+    };
+  } catch (err) {
+    return {
+      status: 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Swap quote request failed' }
+    };
+  }
+}
+
+export async function handleMainnetSwapTxPost(bodyJson = {}, env = {}) {
+  try {
+    const feeCfg = resolveSwapFeeEnv(env);
+    const tx = await buildMainnetSwapTx({
+      quoteResponse: bodyJson?.quoteResponse || null,
+      userPublicKey: bodyJson?.userPublicKey || bodyJson?.walletAddress || '',
+      inputMint: bodyJson?.inputMint || '',
+      outputMint: bodyJson?.outputMint || '',
+      amountRaw: bodyJson?.amountRaw || bodyJson?.amount || '',
+      slippageBps: Number(bodyJson?.slippageBps || 50),
+      priorityLamports: bodyJson?.priorityLamports ?? 'auto',
+      ...feeCfg
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: tx
+    };
+  } catch (err) {
+    return {
+      status: 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Swap transaction build failed' }
     };
   }
 }

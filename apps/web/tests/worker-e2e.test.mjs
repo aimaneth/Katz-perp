@@ -26,6 +26,7 @@ test('bundles server/worker.js cleanly under Cloudflare workerd conditions with 
   bundledBytes = code.length;
   assert.ok(bundledBytes > 50_000);
   assert.doesNotMatch(code, /\bfrom\s+['"](fs\/promises|path|events|ws|net|tls)['"]/);
+  assert.doesNotMatch(code, /@drift-labs\/sdk|initializeRevenueShare|drift-vendor/);
   workerMod = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
   assert.equal(typeof workerMod.default?.fetch, 'function');
 });
@@ -43,7 +44,7 @@ test('GET /api/health and SPA fallback delegate cleanly through Worker fetch', a
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
   assert.equal(healthJson.cluster, 'mainnet-beta');
-  assert.equal(healthJson.marketsCount, 10);
+  assert.equal(healthJson.marketsCount, 40);
 
   const spaRes = await workerMod.default.fetch(new Request('https://katz-perp.example/portfolio'), env);
   assert.equal(spaRes.status, 200);
@@ -293,10 +294,27 @@ test('OPTIONS & POST /api/rpc enforce strict origin, method/program allowlist, C
     );
     assert.equal(foreignGpa.status, 403);
 
-    // 7) Per-IP rate limiter triggers 429 after 90 requests
+    // 6b) Newly allowed read-only RPC methods needed by browser cross-margin SDK work
+    for (const mName of ['getMinimumBalanceForRentExemption', 'getFeeForMessage', 'getEpochInfo', 'getParsedAccountInfo']) {
+      const mRes = await workerMod.default.fetch(
+        new Request('https://katz-perp.example/api/rpc', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: 'https://katz-perp.example',
+            'cf-connecting-ip': '203.0.113.14'
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: mName, method: mName, params: [] })
+        }),
+        env
+      );
+      assert.equal(mRes.status, 200, `${mName} should be allowed`);
+    }
+
+    // 7) Per-IP rate limiter triggers 429 after 180 requests
     let lastStatus = 200;
     let retryAfter = null;
-    for (let i = 0; i < 91; i++) {
+    for (let i = 0; i < 181; i++) {
       const r = await workerMod.default.fetch(
         new Request('https://katz-perp.example/api/rpc', {
           method: 'POST',
@@ -383,6 +401,77 @@ test('/api/mainnet/* routes handle empty wallets, validation errors, and mocked 
       env
     );
     assert.equal(badDec.status, 400);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('/api/mainnet/swap-quote and /api/mainnet/swap-tx support platform fees and validation', async () => {
+  const origFetch = globalThis.fetch;
+  let capturedSwapBody = null;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('/swap/v1/quote')) {
+      return Response.json({
+        inputMint: 'So11111111111111111111111111111111111111112',
+        outputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        inAmount: '100000000',
+        outAmount: '18500000',
+        otherAmountThreshold: '18407500',
+        priceImpactPct: '0.0001',
+        platformFee: { feeBps: 20 },
+        routePlan: [{ swapInfo: { label: 'Raydium' } }]
+      });
+    }
+    if (u.includes('/swap/v1/swap')) {
+      capturedSwapBody = JSON.parse(init.body);
+      return Response.json({ swapTransaction: 'AQSWAPTX==', lastValidBlockHeight: 999 });
+    }
+    return new Response('unexpected ' + u, { status: 500 });
+  };
+
+  try {
+    const feeWallet = '11111111111111111111111111111111';
+    const env = {
+      ASSETS: mockAssets(),
+      KATZ_SWAP_FEE_WALLET: feeWallet,
+      KATZ_SWAP_FEE_BPS: '20'
+    };
+
+    const badSwap = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=SOL&amount=1000000'),
+      env
+    );
+    assert.equal(badSwap.status, 400);
+
+    const quoteRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=USDC&amount=100000000'),
+      env
+    );
+    assert.equal(quoteRes.status, 200);
+    const quoteJson = await quoteRes.json();
+    assert.equal(quoteJson.ok, true);
+    assert.equal(quoteJson.feeBps, 20);
+    assert.ok(quoteJson.feeAccount);
+
+    const txRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/swap-tx', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          userPublicKey: feeWallet,
+          quoteResponse: quoteJson.rawQuote,
+          outputMint: 'USDC'
+        })
+      }),
+      env
+    );
+    assert.equal(txRes.status, 200);
+    const txJson = await txRes.json();
+    assert.equal(txJson.ok, true);
+    assert.equal(txJson.swapTransaction, 'AQSWAPTX==');
+    assert.equal(txJson.feeBps, 20);
+    assert.equal(capturedSwapBody.feeAccount, quoteJson.feeAccount);
   } finally {
     globalThis.fetch = origFetch;
   }

@@ -1,11 +1,12 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { isDriftSupportedMarket } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
 import { formatPrice, formatPercent, formatCompactUsd } from '../../lib/format';
 import { CoinIcon } from '../ui/KatzMark';
 import { Search } from 'lucide-react';
 
 export const MarketDropdown = ({ isOpen, onClose }) => {
-  const { markets, prices, activeMarketId, setActiveMarketId, setActiveView, isMainnetJupiter } = useKatz();
+  const { markets, prices, activeMarketId, setActiveMarketId, setActiveView, isMainnetDrift, isMainnetJupiter } = useKatz();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState('ALL');
   const wrapRef = useRef(null);
@@ -54,17 +55,17 @@ export const MarketDropdown = ({ isOpen, onClose }) => {
         />
       </div>
 
-      <div className="flex items-center gap-1 text-[11px]">
-        {['ALL', 'SOLANA', 'MAJORS', 'OUTCOME'].map((k) => (
+      <div className="flex items-center gap-1 text-[11px] overflow-x-auto no-scrollbar">
+        {['ALL', 'SOLANA', 'MAJORS', 'MEMES', 'ALTS', 'OUTCOME'].map((k) => (
           <button
             key={k}
             type="button"
             onClick={() => setTab(k)}
-            className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+            className={`px-2 py-1 rounded-md font-semibold cursor-pointer whitespace-nowrap transition-colors ${
               tab === k ? 'bg-white/[0.1] text-white' : 'text-zinc-500 hover:text-zinc-200'
             }`}
           >
-            {k === 'ALL' ? 'All' : k === 'OUTCOME' ? 'Bounded [0-1]' : k.charAt(0) + k.slice(1).toLowerCase()}
+            {k === 'ALL' ? 'All' : k === 'OUTCOME' ? '[0-1]' : k.charAt(0) + k.slice(1).toLowerCase()}
           </button>
         ))}
       </div>
@@ -76,8 +77,12 @@ export const MarketDropdown = ({ isOpen, onClose }) => {
           const hasChg = p.change24h !== null && p.change24h !== undefined;
           const chg = hasChg ? Number(p.change24h) : null;
           const active = m.id === activeMarketId;
-          const maxLev = isMainnetJupiter && m.jupiterSupported ? m.jupiterMaxLeverage || 100 : m.maxLeverage;
-          const devnetOnly = isMainnetJupiter && !m.jupiterSupported;
+          const maxLev = isMainnetDrift && isDriftSupportedMarket(m)
+            ? (m.driftMaxLeverage || m.maxLeverage)
+            : isMainnetJupiter && m.jupiterSupported
+              ? (m.jupiterMaxLeverage || 100)
+              : m.maxLeverage;
+          const devnetOnly = (isMainnetDrift && !isDriftSupportedMarket(m)) || (isMainnetJupiter && !m.jupiterSupported);
           return (
             <button
               key={m.id}

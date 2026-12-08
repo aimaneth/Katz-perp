@@ -2,8 +2,8 @@
 
 **Katz** is a dual-mode perpetual futures protocol and monochrome trading workstation built natively for Solana using **Pinocchio (`#![no_std]`)**, **Isolated Sharded Slabs**, **Prop-AMM CPI matching**, **Percolator Haircut Ratio $H$ solvency**, **Trade-Only `SessionKey` PDAs + `secp256r1` passkeys**, and **MagicBlock Ephemeral Rollups**.
 
-- **Devnet · Beta**: Runs Katz's native zero-copy Pinocchio Slab & Prop-AMM engine across 10 markets (continuous majors, ecosystem tokens, and `[0, $1.00]` bounded outcome perps).
-- **Mainnet · Live**: Routes live Mainnet perpetual trades immediately with `$0` self-seeded LP, switching seamlessly to Katz's native Mainnet Slab engine via `VITE_MAINNET_ENGINE=katz-slab`.
+- **Devnet · Beta**: Runs Katz's native zero-copy Pinocchio Slab & Prop-AMM engine across 40 markets (38 continuous perpetuals plus 2 `[0, $1.00]` bounded outcome perps).
+- **Mainnet · Live**: Runs real Mainnet cross-margin trading across **38 perpetual markets** with **Deposit / Withdraw**, **Limit / Reduce-Only / TP-SL / Partial Close**, **Gasless Signed Orders**, **1-Click Collateral Swap** (`SOL ↔ USDC ↔ jitoSOL`), and on-chain **Builder & Swap Fee** revenue, switching seamlessly to Katz's native Mainnet Slab engine via `VITE_MAINNET_ENGINE=katz-slab`.
 
 ## Repository Structure
 
@@ -59,9 +59,12 @@ node scripts/init-slabs.mjs
 - `/api/book` & `/api/trades` — Concurrent OKX SWAP + Hyperliquid L2 depth and live trade tape
 - `/api/candles` — Live OHLCV candlesticks
 - `/api/rpc` — Origin-restricted & rate-limited Solana JSON-RPC proxy (keeps `HELIUS_API_KEY` server-side only)
-- `/api/mainnet/*` — Mainnet pool liquidity, balances, positions, trades & v0 tx builders
+- `/api/mainnet/*` — Mainnet balances, 1-click collateral swap quotes/txs (`swap-quote`, `swap-tx`), pool liquidity & positions
 - `/api/actions/trade` — Solana Actions / Blinks (`GET` action metadata + `POST` base64 transaction builder)
 - `/api/mcp` — Streamable HTTP MCP server for Claude, Cursor, and Antigravity
+
+### Revenue & Fee Setup (Builder Codes + Swap Fees)
+Run `node scripts/setup-builder-fee.mjs --help` to initialize your on-chain `RevenueShare` account and USDC swap fee ATA (`--init`), check lifetime/claimable fee balances (`--status`), and withdraw earned fees (`--claim`).
 
 ## Hosting on Cloudflare (Workers Static Assets or Pages)
 

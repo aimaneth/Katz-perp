@@ -1,4 +1,5 @@
 import React, { useState, useEffect, memo } from 'react';
+import { isDriftSupportedMarket } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
 import { formatPrice, formatPercent, formatCompactUsd } from '../../lib/format';
 import { MarketDropdown } from './MarketDropdown';
@@ -13,7 +14,7 @@ function getHourlyFundingCountdown() {
 }
 
 export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = false }) => {
-  const { activeMarket, prices, isMainnetJupiter, jupiterPoolInfo } = useKatz();
+  const { activeMarket, prices, isMainnetDrift, isMainnetJupiter, jupiterPoolInfo } = useKatz();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [countdown, setCountdown] = useState(getHourlyFundingCountdown);
 
@@ -34,9 +35,11 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
   const isUp = (change ?? 0) >= 0;
   const fundingPct = ((p.fundingRate1h || 0) * 100).toFixed(4);
   const haircut = Number(p.haircutRatio ?? 1).toFixed(4);
-  const displayMaxLev = isMainnetJupiter && activeMarket.jupiterSupported
-    ? (activeMarket.jupiterMaxLeverage || 100)
-    : activeMarket.maxLeverage;
+  const displayMaxLev = isMainnetDrift && isDriftSupportedMarket(activeMarket)
+    ? (activeMarket.driftMaxLeverage || activeMarket.maxLeverage)
+    : isMainnetJupiter && activeMarket.jupiterSupported
+      ? (activeMarket.jupiterMaxLeverage || 100)
+      : activeMarket.maxLeverage;
 
   if (edgeToEdge && compactLandscape) {
     return (
@@ -133,7 +136,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
           </div>
 
           <div className="flex flex-col shrink-0">
-            <span className="text-zinc-500 text-[10px]">{isMainnetJupiter ? 'Funding (1h)' : 'Crankless Funding (1h)'}</span>
+            <span className="text-zinc-500 text-[10px]">{isMainnetJupiter || isMainnetDrift ? 'Funding (1h)' : 'Crankless Funding (1h)'}</span>
             <div className="flex items-center gap-2 font-semibold text-sm">
               <span className={Number(fundingPct) >= 0 ? 'text-zinc-200' : 'text-rose-400'}>
                 {Number(fundingPct) >= 0 ? `+${fundingPct}%` : `${fundingPct}%`}
@@ -148,6 +151,11 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
               <span className="font-semibold text-zinc-200 text-sm">
                 {jupiterPoolInfo ? formatCompactUsd(jupiterPoolInfo.longAvailableLiquidity) : '—'}
               </span>
+            </div>
+          ) : isMainnetDrift ? (
+            <div className="flex flex-col shrink-0" title="Mainnet Cross-Margin Settlement">
+              <span className="text-zinc-500 text-[10px]">Margin Mode</span>
+              <span className="font-semibold text-zinc-200 text-sm">Cross-Margin</span>
             </div>
           ) : (
             <div className="flex flex-col shrink-0" title="Percolator Haircut Solvency Ratio H (1.0000 = 100% backed)">

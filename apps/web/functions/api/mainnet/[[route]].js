@@ -4,6 +4,8 @@ import {
   handleMainnetIncreasePost,
   handleMainnetPoolInfoGet,
   handleMainnetPositionsGet,
+  handleMainnetSwapQuoteGet,
+  handleMainnetSwapTxPost,
   handleMainnetTradesGet
 } from '../../../server/apiHandlers.js';
 
@@ -51,6 +53,15 @@ export async function onRequest(context) {
   if (action === 'decrease' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     const out = await handleMainnetDecreasePost(body);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+  }
+  if (action === 'swap-quote') {
+    const out = await handleMainnetSwapQuoteGet(request.url, origin, env);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+  }
+  if (action === 'swap-tx' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const out = await handleMainnetSwapTxPost(body, env);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
 

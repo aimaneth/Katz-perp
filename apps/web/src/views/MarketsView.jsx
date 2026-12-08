@@ -1,12 +1,13 @@
 import React, { useState, useMemo } from 'react';
-import { MARKET_SLAB_SIZE } from '@katz/sdk';
+import { MARKET_SLAB_SIZE, isDriftSupportedMarket } from '@katz/sdk';
 import { useKatz } from '../context/KatzContext';
 import { formatPrice, formatPercent, formatCompactUsd } from '../lib/format';
 import { CoinIcon } from '../components/ui/KatzMark';
 import { Search, Plus, X } from 'lucide-react';
 
 export const MarketsView = () => {
-  const { markets, prices, venueSnapshots, setActiveMarketId, setActiveView, deploySlabMarket, isMainnetJupiter } = useKatz();
+  const { markets, prices, venueSnapshots, setActiveMarketId, setActiveView, deploySlabMarket, isMainnetDrift, isMainnetJupiter } = useKatz();
+  const isMainnetEngine = isMainnetDrift || isMainnetJupiter;
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('ALL');
   const [showDeployModal, setShowDeployModal] = useState(false);
@@ -88,11 +89,13 @@ export const MarketsView = () => {
 
         {/* Filter Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             {[
               { id: 'ALL', label: 'All Slabs' },
               { id: 'SOLANA', label: 'Solana Ecosystem' },
               { id: 'MAJORS', label: 'Majors' },
+              { id: 'MEMES', label: 'Memes' },
+              { id: 'ALTS', label: 'Alts' },
               { id: 'OUTCOME', label: 'Bounded [0, 1] Events' }
             ].map((c) => (
               <button
@@ -134,7 +137,7 @@ export const MarketsView = () => {
                   <th className="py-3 px-4">24h Volume</th>
                   <th className="py-3 px-4">Open Interest</th>
                   <th className="py-3 px-4">1h Funding</th>
-                  <th className="py-3 px-4 text-right">{isMainnetJupiter ? 'Execution' : 'Haircut H'}</th>
+                  <th className="py-3 px-4 text-right">{isMainnetEngine ? 'Execution' : 'Haircut H'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.04]">
@@ -145,8 +148,13 @@ export const MarketsView = () => {
                   const hasChg = p.change24h !== null && p.change24h !== undefined;
                   const chg = hasChg ? Number(p.change24h) : null;
                   const fund = ((p.fundingRate1h || 0) * 100).toFixed(4);
-                  const driftFund = venueSnapshots?.drift?.[m.id]?.funding1hPct;
-                  const maxLev = isMainnetJupiter && m.jupiterSupported ? (m.jupiterMaxLeverage || 100) : m.maxLeverage;
+                  const refFund = venueSnapshots?.drift?.[m.id]?.funding1hPct;
+                  const supportedMainnet = isMainnetDrift ? isDriftSupportedMarket(m) : Boolean(m.jupiterSupported);
+                  const maxLev = isMainnetDrift && supportedMainnet
+                    ? (m.driftMaxLeverage || m.maxLeverage)
+                    : isMainnetJupiter && m.jupiterSupported
+                      ? (m.jupiterMaxLeverage || 100)
+                      : m.maxLeverage;
                   return (
                     <tr
                       key={m.id}
@@ -166,8 +174,8 @@ export const MarketsView = () => {
                         </div>
                       </td>
                       <td className="py-3 px-4 text-zinc-400">
-                        {isMainnetJupiter
-                          ? m.jupiterSupported
+                        {isMainnetEngine
+                          ? supportedMainnet
                             ? `Mainnet Live · ${maxLev}x`
                             : `Devnet Beta · ${maxLev}x`
                           : `${m.marketKind === 1 ? 'Bounded [0-1]' : 'Continuous'} · ${maxLev}x`}
@@ -189,13 +197,13 @@ export const MarketsView = () => {
                       <td className="py-3 px-4 text-zinc-300">{formatCompactUsd(p.openInterestUsd)}</td>
                       <td className={`py-3 px-4 ${Number(fund) >= 0 ? 'text-zinc-200' : 'text-rose-400'}`}>
                         <div>{Number(fund) >= 0 ? `+${fund}%` : `${fund}%`}</div>
-                        {!isMainnetJupiter && driftFund !== undefined && (
-                          <div className="text-[10px] text-zinc-500">Drift {driftFund >= 0 ? `+${driftFund.toFixed(4)}%` : `${driftFund.toFixed(4)}%`}</div>
+                        {!isMainnetEngine && refFund !== undefined && (
+                          <div className="text-[10px] text-zinc-500">Benchmark {refFund >= 0 ? `+${refFund.toFixed(4)}%` : `${refFund.toFixed(4)}%`}</div>
                         )}
                       </td>
                       <td className="py-3 px-4 text-right font-semibold text-zinc-200">
-                        {isMainnetJupiter
-                          ? m.jupiterSupported
+                        {isMainnetEngine
+                          ? supportedMainnet
                             ? `Live ${maxLev}x`
                             : 'Devnet'
                           : Number(p.haircutRatio ?? 1).toFixed(4)}

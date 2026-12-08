@@ -10,6 +10,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
     setCluster,
     clusterConfig,
     activeEngine,
+    isMainnetDrift,
     isMainnetJupiter,
     rpcOverrides,
     setRpcOverrides,
@@ -154,11 +155,13 @@ export const SettingsModal = ({ isOpen, onClose }) => {
             <div>
               Active Execution Engine:{' '}
               <strong className="text-zinc-200">
-                {isMainnetJupiter
-                  ? 'Katz Mainnet Engine (Live Perpetual Liquidity)'
-                  : activeEngine === 'katz-slab' && cluster === 'mainnet-beta'
-                    ? 'Katz Pinocchio Slab (Mainnet Native)'
-                    : 'Katz Pinocchio Slab (Devnet · Beta)'}
+                {isMainnetDrift
+                  ? 'Katz Cross-Margin Engine (Live Mainnet Liquidity)'
+                  : isMainnetJupiter
+                    ? 'Katz Mainnet Engine (Live Perpetual Liquidity)'
+                    : activeEngine === 'katz-slab' && cluster === 'mainnet-beta'
+                      ? 'Katz Pinocchio Slab (Mainnet Native)'
+                      : 'Katz Pinocchio Slab (Devnet · Beta)'}
               </strong>
             </div>
             <div>
