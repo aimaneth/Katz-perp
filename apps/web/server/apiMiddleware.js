@@ -1,6 +1,7 @@
 import { handleMcpRequest } from '@katz/mcp';
 import {
   CORS_HEADERS,
+  getActionHeaders,
   handleActionsTradeGet,
   handleActionsTradePost,
   handleBookGet,
@@ -13,6 +14,7 @@ import {
   handleMainnetPositionsGet,
   handleMainnetTradesGet,
   handlePricesGet,
+  handleRpcProxyOptions,
   handleRpcProxyPost,
   handleTradesGet,
   handleVenuesGet
@@ -53,14 +55,25 @@ export function katzApiVitePlugin() {
       const urlPath = (req.url || '').split('?')[0];
       if (!urlPath.startsWith('/api/')) return next();
 
+      const host = req.headers.host || 'localhost:5173';
+      const origin = `http://${host}`;
+
       if (req.method === 'OPTIONS') {
+        if (urlPath === '/api/rpc') {
+          const out = handleRpcProxyOptions(req.url, origin, resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(out.body === null ? undefined : JSON.stringify(out.body));
+          return;
+        }
+        if (urlPath === '/api/actions/trade') {
+          res.writeHead(204, getActionHeaders(resolvedEnv));
+          res.end();
+          return;
+        }
         res.writeHead(204, CORS_HEADERS);
         res.end();
         return;
       }
-
-      const host = req.headers.host || 'localhost:5173';
-      const origin = `http://${host}`;
 
       try {
         if (urlPath === '/api/health') {
@@ -99,7 +112,7 @@ export function katzApiVitePlugin() {
         }
 
         if (urlPath === '/api/rpc' && req.method === 'POST') {
-          const out = await handleRpcProxyPost(req.url, origin, await readNodeBody(req), resolvedEnv);
+          const out = await handleRpcProxyPost(req.url, origin, await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
@@ -158,7 +171,7 @@ export function katzApiVitePlugin() {
           const out =
             req.method === 'POST'
               ? await handleActionsTradePost(req.url, origin, await readNodeBody(req), resolvedEnv)
-              : await handleActionsTradeGet(req.url, origin);
+              : await handleActionsTradeGet(req.url, origin, resolvedEnv);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
@@ -177,7 +190,7 @@ export function katzApiVitePlugin() {
             return;
           }
           const rpcBody = await readNodeBody(req);
-          const result = await handleMcpRequest(rpcBody, { headers: req.headers, origin });
+          const result = await handleMcpRequest(rpcBody, { headers: req.headers, origin, env: resolvedEnv });
           if (result === null) {
             res.writeHead(202, CORS_HEADERS);
             res.end();

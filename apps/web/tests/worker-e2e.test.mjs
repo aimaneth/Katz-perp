@@ -1,0 +1,389 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild');
+const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+let workerMod;
+let bundledBytes = 0;
+
+test('bundles server/worker.js cleanly under Cloudflare workerd conditions with zero Node built-ins', async () => {
+  const result = await esbuild.build({
+    entryPoints: [path.join(webDir, 'server', 'worker.js')],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'neutral',
+    mainFields: ['browser', 'module', 'main'],
+    conditions: ['workerd', 'worker', 'module', 'import']
+  });
+  assert.equal(result.errors.length, 0);
+  const code = result.outputFiles[0].text;
+  bundledBytes = code.length;
+  assert.ok(bundledBytes > 50_000);
+  assert.doesNotMatch(code, /\bfrom\s+['"](fs\/promises|path|events|ws|net|tls)['"]/);
+  workerMod = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  assert.equal(typeof workerMod.default?.fetch, 'function');
+});
+
+function mockAssets(label = 'SPA') {
+  return {
+    fetch: async (req) => new Response(`${label}:${new URL(req.url).pathname}`, { status: 200 })
+  };
+}
+
+test('GET /api/health and SPA fallback delegate cleanly through Worker fetch', async () => {
+  const env = { ASSETS: mockAssets('DIST'), KATZ_CLUSTER: 'mainnet-beta' };
+  const healthRes = await workerMod.default.fetch(new Request('https://katz-perp.example/api/health'), env);
+  assert.equal(healthRes.status, 200);
+  const healthJson = await healthRes.json();
+  assert.equal(healthJson.ok, true);
+  assert.equal(healthJson.cluster, 'mainnet-beta');
+  assert.equal(healthJson.marketsCount, 10);
+
+  const spaRes = await workerMod.default.fetch(new Request('https://katz-perp.example/portfolio'), env);
+  assert.equal(spaRes.status, 200);
+  assert.equal(await spaRes.text(), 'DIST:/portfolio');
+
+  const missingRes = await workerMod.default.fetch(new Request('https://katz-perp.example/api/nope'), env);
+  assert.equal(missingRes.status, 404);
+});
+
+test('GET & POST /api/mcp forward Cloudflare env guardrails', async () => {
+  const env = {
+    ASSETS: mockAssets(),
+    KATZ_CLUSTER: 'mainnet-beta',
+    KATZ_MAX_NOTIONAL_USD: '150',
+    KATZ_MAX_LEVERAGE: '5',
+    KATZ_ALLOWED_MARKETS: 'SOL-PERP'
+  };
+  const infoRes = await workerMod.default.fetch(new Request('https://katz-perp.example/api/mcp'), env);
+  assert.equal(infoRes.status, 200);
+  const info = await infoRes.json();
+  assert.equal(info.name, 'katz-perps-mcp');
+
+  const initRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' })
+    }),
+    env
+  );
+  assert.equal(initRes.status, 200);
+  const initJson = await initRes.json();
+  assert.equal(initJson.result.serverInfo.name, 'katz-perps-mcp');
+
+  const blockedRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'katz_place_order', arguments: { market: 'SOL-PERP', side: 'LONG', sizeUsd: 500, leverage: 2 } }
+      })
+    }),
+    env
+  );
+  assert.equal(blockedRes.status, 200);
+  const blockedJson = await blockedRes.json();
+  assert.equal(blockedJson.result.isError, true);
+  assert.ok(blockedJson.result.content[0].text.includes('maxNotionalUsd'));
+});
+
+test('GET & POST /api/actions/trade return PNG icons, dynamic chain IDs, and compiled tx base64', async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('hermes.pyth.network')) {
+      return Response.json({
+        parsed: [{ id: 'ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d', price: { price: '18500000000', conf: '5000000', expo: -8, publish_time: Math.floor(Date.now() / 1000) } }]
+      });
+    }
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (body.method === 'getLatestBlockhash') {
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { context: { slot: 100 }, value: { blockhash: '11111111111111111111111111111111', lastValidBlockHeight: 500 } }
+      });
+    }
+    return new Response('unexpected upstream ' + u, { status: 500 });
+  };
+
+  try {
+    const devGet = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/actions/trade?market=SOL-PERP'),
+      { ASSETS: mockAssets(), KATZ_CLUSTER: 'devnet' }
+    );
+    assert.equal(devGet.status, 200);
+    assert.equal(devGet.headers.get('X-Blockchain-Ids'), 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1');
+    const devAction = await devGet.json();
+    assert.equal(devAction.icon, 'https://katz-perp.example/tokens/sol.png');
+
+    const mainGet = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/actions/trade?market=BTC-PERP'),
+      { ASSETS: mockAssets(), KATZ_CLUSTER: 'mainnet-beta' }
+    );
+    assert.equal(mainGet.status, 200);
+    assert.equal(mainGet.headers.get('X-Blockchain-Ids'), 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp');
+    const mainAction = await mainGet.json();
+    assert.equal(mainAction.icon, 'https://katz-perp.example/tokens/btc.png');
+
+    const badPost = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/actions/trade?market=SOL-PERP', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({})
+      }),
+      { ASSETS: mockAssets(), KATZ_CLUSTER: 'devnet' }
+    );
+    assert.equal(badPost.status, 400);
+
+    const okPost = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/actions/trade?market=SOL-PERP&side=LONG&sizeUsd=100&leverage=5', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ account: '11111111111111111111111111111111' })
+      }),
+      { ASSETS: mockAssets(), KATZ_CLUSTER: 'devnet' }
+    );
+    assert.equal(okPost.status, 200);
+    const txPayload = await okPost.json();
+    assert.equal(typeof txPayload.transaction, 'string');
+    assert.ok(txPayload.transaction.length > 50);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('OPTIONS & POST /api/rpc enforce strict origin, method/program allowlist, CORS reflection, and rate limit', async () => {
+  const origFetch = globalThis.fetch;
+  let capturedUpstreamUrl = '';
+  globalThis.fetch = async (url, init) => {
+    capturedUpstreamUrl = String(url);
+    const body = init?.body ? JSON.parse(init.body) : {};
+    return Response.json({ jsonrpc: '2.0', id: body.id, result: 424242 });
+  };
+
+  try {
+    const env = {
+      ASSETS: mockAssets(),
+      HELIUS_API_KEY: 'secret-test-key',
+      KATZ_ALLOWED_ORIGINS: 'https://custom.katz.trade'
+    };
+
+    // 1) Cross-origin OPTIONS & POST blocked (403, never ACAO: *)
+    const evilOpt = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/rpc', {
+        method: 'OPTIONS',
+        headers: { origin: 'https://evil.example' }
+      }),
+      env
+    );
+    assert.equal(evilOpt.status, 403);
+    assert.equal(evilOpt.headers.get('Access-Control-Allow-Origin'), null);
+
+    const evilPost = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/rpc', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://evil.example', 'cf-connecting-ip': '203.0.113.1' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSlot' })
+      }),
+      env
+    );
+    assert.equal(evilPost.status, 403);
+    assert.equal(evilPost.headers.get('Access-Control-Allow-Origin'), null);
+
+    // 2) Missing Origin & Referer on non-local host blocked (403)
+    const curlPost = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/rpc', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.2' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSlot' })
+      }),
+      env
+    );
+    assert.equal(curlPost.status, 403);
+
+    // 3) Same-origin preflight & POST allowed with exact reflected origin (never *)
+    const okOpt = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/rpc', {
+        method: 'OPTIONS',
+        headers: { origin: 'https://katz-perp.example' }
+      }),
+      env
+    );
+    assert.equal(okOpt.status, 204);
+    assert.equal(okOpt.headers.get('Access-Control-Allow-Origin'), 'https://katz-perp.example');
+    assert.equal(okOpt.headers.get('Vary'), 'Origin');
+
+    const okPost = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/rpc?cluster=mainnet-beta', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://katz-perp.example',
+          'cf-connecting-ip': '203.0.113.10'
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'getSlot' })
+      }),
+      env
+    );
+    assert.equal(okPost.status, 200);
+    assert.equal(okPost.headers.get('Access-Control-Allow-Origin'), 'https://katz-perp.example');
+    assert.notEqual(okPost.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.equal((await okPost.json()).result, 424242);
+    assert.ok(capturedUpstreamUrl.includes('secret-test-key'));
+
+    // 4) Custom origin from KATZ_ALLOWED_ORIGINS allowed
+    const customRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/rpc', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://custom.katz.trade',
+          'cf-connecting-ip': '203.0.113.11'
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'getSlot' })
+      }),
+      env
+    );
+    assert.equal(customRes.status, 200);
+    assert.equal(customRes.headers.get('Access-Control-Allow-Origin'), 'https://custom.katz.trade');
+
+    // 5) Disallowed method rejected
+    const badMethod = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/rpc', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://katz-perp.example',
+          'cf-connecting-ip': '203.0.113.12'
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'requestAirdrop' })
+      }),
+      env
+    );
+    assert.equal(badMethod.status, 403);
+
+    // 6) Foreign program blocked for getProgramAccounts
+    const foreignGpa = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/rpc', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://katz-perp.example',
+          'cf-connecting-ip': '203.0.113.13'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 12,
+          method: 'getProgramAccounts',
+          params: ['PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu']
+        })
+      }),
+      env
+    );
+    assert.equal(foreignGpa.status, 403);
+
+    // 7) Per-IP rate limiter triggers 429 after 90 requests
+    let lastStatus = 200;
+    let retryAfter = null;
+    for (let i = 0; i < 91; i++) {
+      const r = await workerMod.default.fetch(
+        new Request('https://katz-perp.example/api/rpc', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: 'https://katz-perp.example',
+            'cf-connecting-ip': '203.0.113.77'
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: i, method: 'getSlot' })
+        }),
+        env
+      );
+      lastStatus = r.status;
+      retryAfter = r.headers.get('Retry-After');
+    }
+    assert.equal(lastStatus, 429);
+    assert.equal(retryAfter, '10');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('/api/mainnet/* routes handle empty wallets, validation errors, and mocked pool/tx builders', async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/v1/pool-info')) {
+      return Response.json({
+        longAvailableLiquidity: 50000000,
+        shortAvailableLiquidity: 40000000,
+        openFeePercent: 0.06
+      });
+    }
+    if (u.includes('/v1/positions/increase')) {
+      return Response.json({ serializedTxBase64: 'AQAAAAAAAA==' });
+    }
+    return new Response('unexpected ' + u, { status: 500 });
+  };
+
+  try {
+    const env = { ASSETS: mockAssets() };
+    const posRes = await workerMod.default.fetch(new Request('https://katz-perp.example/api/mainnet/positions'), env);
+    assert.equal(posRes.status, 200);
+    assert.deepEqual((await posRes.json()).positions, []);
+
+    const trdRes = await workerMod.default.fetch(new Request('https://katz-perp.example/api/mainnet/trades'), env);
+    assert.equal(trdRes.status, 200);
+    assert.deepEqual((await trdRes.json()).trades, []);
+
+    const poolRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/pool-info?market=SOL-PERP'),
+      env
+    );
+    assert.equal(poolRes.status, 200);
+    assert.equal((await poolRes.json()).info.longAvailableLiquidity, 50000000);
+
+    const badInc = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/increase', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ marketId: 'UNKNOWN-PERP', walletAddress: '11111111111111111111111111111111', collateralUsd: 20 })
+      }),
+      env
+    );
+    assert.equal(badInc.status, 400);
+
+    const okInc = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/increase', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ marketId: 'SOL-PERP', walletAddress: '11111111111111111111111111111111', collateralUsd: 20 })
+      }),
+      env
+    );
+    assert.equal(okInc.status, 200);
+    assert.equal((await okInc.json()).serializedTxBase64, 'AQAAAAAAAA==');
+
+    const badDec = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/decrease', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ walletAddress: '11111111111111111111111111111111' })
+      }),
+      env
+    );
+    assert.equal(badDec.status, 400);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

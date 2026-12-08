@@ -17,13 +17,14 @@ jobs:
         run: cargo test --workspace
       - name: Run Clippy (-D warnings)
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Install Agave & cargo-build-sbf
+      - name: Install Agave SBF Toolchain
         run: |
           sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
-          echo "$HOME/.local/share/solana/install/active_release/bin" >> $GITHUB_PATH
-          cargo install cargo-build-sbf --locked
-      - name: Compile Pinocchio SBF binaries (.so)
+          echo "/home/runner/.local/share/solana/install/active_release/bin" >> $GITHUB_PATH
+      - name: Verify Agave & Compile Pinocchio SBF binaries (.so)
         run: |
+          solana --version
+          cargo-build-sbf --version
           cargo build-sbf --manifest-path crates/katz-matcher/Cargo.toml --features bpf-entrypoint
           cargo build-sbf --manifest-path crates/katz-program/Cargo.toml --features bpf-entrypoint
           ls -lh target/deploy/*.so
@@ -44,10 +45,11 @@ jobs:
         run: |
           npm --prefix packages/katz-sdk install
           npm --prefix packages/katz-mcp install
-          npm --prefix apps/web install
-      - name: Run SDK & MCP tests
+          npm --prefix apps/web ci
+      - name: Run SDK, MCP & Worker E2E tests
         run: |
           npm --prefix packages/katz-sdk test
           npm --prefix packages/katz-mcp test
+          npm --prefix apps/web test
       - name: Build Katz Terminal Web Bundle
         run: npm --prefix apps/web run build

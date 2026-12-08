@@ -42,6 +42,7 @@ import {
   estimateComputeUnits,
   evaluateCollateral,
   fetchLiveOrderBook,
+  fetchLiveRecentTrades,
   findMarket,
   isJupiterSupportedMarket,
   isLiveDeployedProgram,
@@ -317,4 +318,96 @@ test('dual-mode engine resolution & Jupiter Perps market support', async () => {
   const boundedBook = await fetchLiveOrderBook(findMarket('FED-CUT-DEC'), 8, { midPrice: 0.78 });
   assert.equal(boundedBook.source, 'Katz Prop-AMM');
   assert.ok(boundedBook.asks.length > 0 && boundedBook.bids.length > 0);
+});
+
+test('KatzTransport.confirmSignature polls until confirmed, reverted, or timed out', async () => {
+  const origFetch = globalThis.fetch;
+  const transport = new KatzTransport('devnet', { customRpcUrl: 'https://rpc.example.invalid' });
+
+  try {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      if (calls === 1) {
+        return Response.json({ jsonrpc: '2.0', id: 'katz-rpc', result: { value: [null] } });
+      }
+      return Response.json({
+        jsonrpc: '2.0',
+        id: 'katz-rpc',
+        result: { value: [{ slot: 100, confirmationStatus: 'confirmed', err: null }] }
+      });
+    };
+    const okRes = await transport.confirmSignature('SigConfirmed111', { timeoutMs: 800, pollIntervalMs: 50 });
+    assert.equal(okRes.confirmed, true);
+    assert.equal(okRes.timedOut, false);
+    assert.equal(okRes.err, null);
+    assert.equal(calls, 2);
+
+    globalThis.fetch = async () =>
+      Response.json({
+        jsonrpc: '2.0',
+        id: 'katz-rpc',
+        result: { value: [{ slot: 101, confirmationStatus: 'confirmed', err: { InstructionError: [0, 'Custom'] } }] }
+      });
+    const errRes = await transport.confirmSignature('SigReverted111', { timeoutMs: 800, pollIntervalMs: 50 });
+    assert.equal(errRes.confirmed, false);
+    assert.equal(errRes.timedOut, false);
+    assert.ok(errRes.err);
+
+    globalThis.fetch = async () =>
+      Response.json({ jsonrpc: '2.0', id: 'katz-rpc', result: { value: [null] } });
+    const toRes = await transport.confirmSignature('SigTimeout111', { timeoutMs: 220, pollIntervalMs: 60 });
+    assert.equal(toRes.confirmed, false);
+    assert.equal(toRes.timedOut, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('concurrent orderbook & trades race recovers from OKX stall via Hyperliquid and falls back cleanly', async () => {
+  const origFetch = globalThis.fetch;
+  const btc = findMarket('BTC-PERP');
+
+  try {
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('okx.com')) {
+        return new Response('geo blocked', { status: 451 });
+      }
+      const body = init?.body ? JSON.parse(init.body) : {};
+      if (u.includes('hyperliquid.xyz') && body.type === 'l2Book') {
+        return Response.json({
+          levels: [
+            [{ px: '95000', sz: '1.5', n: 2 }],
+            [{ px: '95010', sz: '1.2', n: 1 }]
+          ]
+        });
+      }
+      if (u.includes('hyperliquid.xyz') && body.type === 'recentTrades') {
+        return Response.json([{ hash: 'hl1', px: '95005', sz: '0.25', side: 'B', time: 1_796_000_000_000 }]);
+      }
+      return new Response('unknown', { status: 500 });
+    };
+
+    const book = await fetchLiveOrderBook(btc, 8, { timeoutMs: 1000 });
+    assert.equal(book.live, true);
+    assert.equal(book.source, 'Hyperliquid');
+    assert.equal(book.bids[0].price, 95000);
+
+    const trades = await fetchLiveRecentTrades(btc, 8, { timeoutMs: 1000 });
+    assert.equal(trades.live, true);
+    assert.equal(trades.source, 'Hyperliquid');
+    assert.equal(trades.trades[0].price, 95005);
+
+    globalThis.fetch = async () => new Response('down', { status: 503 });
+    const emptyBook = await fetchLiveOrderBook(btc, 8, { timeoutMs: 500 });
+    assert.equal(emptyBook.live, false);
+    assert.equal(emptyBook.source, 'Unavailable');
+
+    const emptyTrades = await fetchLiveRecentTrades(btc, 8, { timeoutMs: 500 });
+    assert.equal(emptyTrades.live, false);
+    assert.equal(emptyTrades.source, 'Unavailable');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

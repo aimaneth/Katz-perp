@@ -18,7 +18,7 @@ export async function onRequest(context) {
   }
   const body = await request.json().catch(() => ({}));
   const headers = Object.fromEntries(request.headers.entries());
-  const out = await handleMcpRequest(body, { headers, origin });
+  const out = await handleMcpRequest(body, { headers, origin, env: context.env || {} });
   if (out === null) return new Response(null, { status: 202 });
   return Response.json(out);
 }

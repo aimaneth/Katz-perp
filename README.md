@@ -13,10 +13,10 @@
 │   ├── katz-matcher/   # Pinocchio zero-copy Prop-AMM CPI matcher program (128B MatcherState)
 │   └── katz-program/   # Pinocchio zero-copy Sharded Slab perp program (6,736B MarketSlab, SessionKey, ER CPI)
 ├── packages/
-│   ├── katz-sdk/       # @solana/kit v8 TypeScript SDK, zero-copy codecs, dual-mode execution & live feeds
+│   ├── katz-sdk/       # @solana/kit v8 JavaScript SDK (with .d.ts types), zero-copy codecs & live feeds
 │   └── katz-mcp/       # Trade-only Solana SessionKey MCP server (stdio + Streamable HTTP /api/mcp)
 ├── apps/
-│   └── web/            # Monochrome obsidian terminal + Cloudflare Pages Functions (/api/*)
+│   └── web/            # Monochrome obsidian terminal + Cloudflare Worker (/api/* & Static Assets)
 ├── scripts/            # WSL/Agave Devnet deploy, Slab initialization, RPC check & Keeper scripts
 └── docs/ARCHITECTURE.md
 ```
@@ -52,29 +52,29 @@ bash scripts/deploy-devnet.sh devnet
 node scripts/init-slabs.mjs
 ```
 
-## Live Endpoints (`apps/web/functions/api/`)
+## Live Endpoints (`apps/web/server/worker.js` & `apps/web/functions/api/`)
 - `/` — Monochrome Obsidian Katz Perpetuals Terminal
 - `/api/health` — Active cluster (`devnet` / `mainnet-beta`), engine mode & provider status
 - `/api/prices` — Real-time Solana Pyth `PriceUpdateV2` L1 + global perp oracle ticker
-- `/api/book` & `/api/trades` — Real-time L2 depth and live trade tape
+- `/api/book` & `/api/trades` — Concurrent OKX SWAP + Hyperliquid L2 depth and live trade tape
 - `/api/candles` — Live OHLCV candlesticks
-- `/api/rpc` — Edge Solana JSON-RPC proxy (keeps `HELIUS_API_KEY` server-side only)
+- `/api/rpc` — Origin-restricted & rate-limited Solana JSON-RPC proxy (keeps `HELIUS_API_KEY` server-side only)
 - `/api/mainnet/*` — Mainnet pool liquidity, balances, positions, trades & v0 tx builders
 - `/api/actions/trade` — Solana Actions / Blinks (`GET` action metadata + `POST` base64 transaction builder)
 - `/api/mcp` — Streamable HTTP MCP server for Claude, Cursor, and Antigravity
 
-## Hosting on Cloudflare Pages (Privacy-Safe `*.pages.dev` Domain)
+## Hosting on Cloudflare (Workers Static Assets or Pages)
 
-Deploy on **Cloudflare Pages** (not Workers) so your public URL uses your chosen project name (`<project>.pages.dev`) or custom domain rather than any email-derived `*.workers.dev` subdomain:
+The repository configures **Cloudflare Workers Static Assets** via [apps/web/wrangler.jsonc](apps/web/wrangler.jsonc) (`name: "katz-perp"`, `main: "server/worker.js"`, `assets.directory: "./dist"` with `run_worker_first: ["/api/*"]`), while preserving `apps/web/functions/api/*` for Cloudflare Pages compatibility:
 
-1. Connect GitHub repository `aimaneth/Katz-perp` in **Cloudflare Dashboard → Workers & Pages → Create → Pages → Connect to Git**.
-2. Configure build settings:
+1. Connect GitHub repository `aimaneth/Katz-perp` in **Cloudflare Dashboard → Workers & Pages**:
    - **Root directory**: `apps/web`
    - **Build command**: `npm run build`
-   - **Build output directory**: `dist`
-3. Add **Environment Variables & Encrypted Secrets** (Production & Preview):
+   - **Deploy command**: `npx wrangler deploy` (or `npx wrangler pages deploy dist` if deploying as Pages for `*.pages.dev`)
+2. Add **Environment Variables & Encrypted Secrets** (Production & Preview):
    - Variable: `NODE_VERSION` = `22`
    - Variable (optional): `VITE_SOLANA_CLUSTER` = `devnet` (or `mainnet-beta`)
+   - Variable (optional): `KATZ_ALLOWED_ORIGINS` = comma-separated custom origins permitted to call `/api/rpc`
    - **Encrypted Secret**: `HELIUS_API_KEY` = your Helius key *(never use `VITE_` prefix for API keys)*
    - **Encrypted Secret** (optional): `ORBITFLARE_API_KEY` = your OrbitFlare key
-4. Deploy — Cloudflare automatically serves the SPA from `apps/web/dist` and edge API routes from `apps/web/functions/api/*`.
+3. **Domain Privacy Check**: Under **Workers & Pages → Overview → Your subdomain**, rename your account's `*.workers.dev` subdomain if it reflects your email prefix (or attach a custom domain and set `"workers_dev": false` in `apps/web/wrangler.jsonc`).

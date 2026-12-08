@@ -1,6 +1,7 @@
 import { handleMcpRequest } from '@katz/mcp';
 import {
   CORS_HEADERS,
+  getActionHeaders,
   handleActionsTradeGet,
   handleActionsTradePost,
   handleBookGet,
@@ -13,6 +14,7 @@ import {
   handleMainnetPositionsGet,
   handleMainnetTradesGet,
   handlePricesGet,
+  handleRpcProxyOptions,
   handleRpcProxyPost,
   handleTradesGet,
   handleVenuesGet
@@ -26,12 +28,39 @@ function jsonResponse(body, status = 200, extraHeaders = {}) {
 }
 
 async function handleApiRequest(request, env) {
+  const url = new URL(request.url);
+  const { pathname, origin } = url;
+  const headers = Object.fromEntries(request.headers.entries());
+
+  if (pathname === '/api/rpc') {
+    if (request.method === 'OPTIONS') {
+      const out = handleRpcProxyOptions(request.url, origin, env, headers);
+      return new Response(out.body === null ? null : JSON.stringify(out.body), {
+        status: out.status,
+        headers: out.headers
+      });
+    }
+    if (request.method === 'POST') {
+      const body = await request.json().catch(() => null);
+      const out = await handleRpcProxyPost(request.url, origin, body, env, headers);
+      return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+    }
+  }
+
+  if (pathname === '/api/actions/trade') {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: getActionHeaders(env) });
+    }
+    const out =
+      request.method === 'POST'
+        ? await handleActionsTradePost(request.url, origin, await request.json().catch(() => ({})), env)
+        : await handleActionsTradeGet(request.url, origin, env);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+  }
+
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
-
-  const url = new URL(request.url);
-  const { pathname, origin } = url;
 
   if (pathname === '/api/health') {
     const out = handleHealthGet(env);
@@ -57,25 +86,12 @@ async function handleApiRequest(request, env) {
     const out = await handleVenuesGet();
     return jsonResponse(out.body, out.status, out.headers);
   }
-  if (pathname === '/api/rpc' && request.method === 'POST') {
-    const body = await request.json().catch(() => ({}));
-    const out = await handleRpcProxyPost(request.url, origin, body, env);
-    return jsonResponse(out.body, out.status, out.headers);
-  }
-  if (pathname === '/api/actions/trade') {
-    const out =
-      request.method === 'POST'
-        ? await handleActionsTradePost(request.url, origin, await request.json().catch(() => ({})), env)
-        : await handleActionsTradeGet(request.url, origin);
-    return jsonResponse(out.body, out.status, out.headers);
-  }
   if (pathname === '/api/mcp') {
     if (request.method === 'GET') {
       return jsonResponse({ name: 'katz-perps-mcp', transport: 'streamable-http', endpoint: `${origin}/api/mcp` });
     }
     const body = await request.json().catch(() => ({}));
-    const headers = Object.fromEntries(request.headers.entries());
-    const result = await handleMcpRequest(body, { headers, origin });
+    const result = await handleMcpRequest(body, { headers, origin, env: env || {} });
     if (result === null) {
       return new Response(null, { status: 202, headers: CORS_HEADERS });
     }

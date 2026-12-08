@@ -135,7 +135,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                 type="text"
                 value={programId}
                 onChange={(e) => setProgramId(e.target.value)}
-                placeholder="Default Devnet Placeholder"
+                placeholder="Custom Katz Core Program ID (optional)"
                 className="w-full katz-input px-3 py-2 rounded-xl text-white"
               />
             </div>
@@ -145,7 +145,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                 type="text"
                 value={matcherProgramId}
                 onChange={(e) => setMatcherProgramId(e.target.value)}
-                placeholder="Default Matcher Placeholder"
+                placeholder="Custom Katz Matcher Program ID (optional)"
                 className="w-full katz-input px-3 py-2 rounded-xl text-white"
               />
             </div>

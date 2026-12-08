@@ -164,7 +164,9 @@ function createFetchRpc(rpcUrl) {
     getMultipleAccounts: (accts = [], opts = { encoding: 'base64', commitment: 'confirmed' }) =>
       call('getMultipleAccounts', [accts.map((a) => String(a)), opts]),
     getProgramAccounts: (programId, opts = { encoding: 'base64', commitment: 'confirmed' }) =>
-      call('getProgramAccounts', [String(programId), opts])
+      call('getProgramAccounts', [String(programId), opts]),
+    getSignatureStatuses: (signatures = [], opts = { searchTransactionHistory: true }) =>
+      call('getSignatureStatuses', [signatures.map((s) => String(s)), opts])
   };
 }
 
@@ -879,18 +881,57 @@ export class KatzTransport {
         params: [wireBase64, { encoding: 'base64', skipPreflight: useEr, preflightCommitment: 'confirmed' }]
       })
     });
-    const json = await res.json();
+    const text = await res.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {}
     const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    if (json.error) {
-      throw new Error(json.error.message || 'Transaction rejected by Solana RPC');
+    if (!res.ok || json?.error) {
+      throw new Error(json?.error?.message || `RPC HTTP ${res.status}`);
     }
-    const signature = json.result;
+    const signature = json?.result;
+    if (!signature) {
+      throw new Error('RPC response missing transaction signature');
+    }
     return {
       signature,
       lane: useEr ? 'MagicBlock ER' : this.config.writeProvider,
       latencyMs: Math.max(1, Math.round(t1 - t0)),
       explorerUrl: getSolscanTxUrl(signature, this.config.id)
     };
+  }
+
+  /**
+   * Polls `getSignatureStatuses` until confirmed/finalized, reverted on-chain, or timed out.
+   */
+  async confirmSignature(signature, { timeoutMs = 18_000, pollIntervalMs = 1_200, useEr = false } = {}) {
+    if (!signature) {
+      return { confirmed: false, timedOut: false, status: null, err: 'Missing transaction signature' };
+    }
+    const rpc = useEr ? this.erRpc : this.readRpc;
+    const deadline = Date.now() + Math.max(200, Number(timeoutMs || 18_000));
+    const interval = Math.max(50, Number(pollIntervalMs || 1_200));
+
+    while (Date.now() < deadline) {
+      try {
+        const res = await rpc.getSignatureStatuses([signature], { searchTransactionHistory: true }).send();
+        const status = res?.value?.[0] || null;
+        if (status?.err) {
+          return { confirmed: false, timedOut: false, status, err: status.err };
+        }
+        if (status && (status.confirmationStatus === 'confirmed' || status.confirmationStatus === 'finalized')) {
+          return { confirmed: true, timedOut: false, status, err: null };
+        }
+      } catch {
+        // Retry until deadline on transient RPC read failures
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await new Promise((r) => setTimeout(r, Math.min(interval, remaining)));
+    }
+
+    return { confirmed: false, timedOut: true, status: null, err: null };
   }
 
   /**

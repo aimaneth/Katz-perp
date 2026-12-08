@@ -38,6 +38,13 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 3000) {
   }
 }
 
+async function raceFirstValid(tasks) {
+  if (!Array.isArray(tasks) || tasks.length === 0) {
+    throw new Error('No live feed tasks available');
+  }
+  return Promise.any(tasks.map((fn) => fn()));
+}
+
 /**
  * Decodes a Solana Pyth `PriceUpdateV2` account byte buffer (matching `crates/katz-program/src/oracle.rs`).
  */
@@ -546,10 +553,32 @@ export async function fetchMarketCandlesWithSource(market, interval = '1h', limi
     }
   }
 
-  // Cascade globally reliable OHLCV sources before falling back to local curve
+  // Race global perp OHLCV sources first to eliminate sequential geo-stall timeouts
+  const fastCandleTasks = [];
+  if (market?.okxInstId) {
+    fastCandleTasks.push(async () => {
+      const candles = await fetchOkxCandles(market, interval, limit);
+      if (candles.length === 0) throw new Error('OKX empty candles');
+      return { source: 'OKX SWAP', candles };
+    });
+  }
+  if (market?.hlCoin) {
+    fastCandleTasks.push(async () => {
+      const candles = await fetchHyperliquidCandles(market, interval, limit);
+      if (candles.length === 0) throw new Error('Hyperliquid empty candles');
+      return { source: 'Hyperliquid L1', candles };
+    });
+  }
+  if (fastCandleTasks.length > 0) {
+    try {
+      return await raceFirstValid(fastCandleTasks);
+    } catch {
+      // fall through to secondary sources
+    }
+  }
+
+  // Cascade secondary OHLCV sources before falling back to local curve
   const attempts = [
-    ['OKX SWAP', () => fetchOkxCandles(market, interval, limit)],
-    ['Hyperliquid L1', () => fetchHyperliquidCandles(market, interval, limit)],
     ['Pyth Benchmarks', () => fetchPythBenchmarkCandles(market, interval, limit)],
     [
       'Binance Futures',
@@ -746,11 +775,11 @@ function finalizeLiveBook(rawAsks, rawBids, szDecimals, source, depthLevels = 16
 }
 
 /**
- * Fetch real live L2 order book depth from OKX SWAP (with Hyperliquid fallback).
+ * Fetch real live L2 order book depth concurrently across OKX SWAP and Hyperliquid L1.
  * Bounded outcome markets without external CLOB venues use Katz's deterministic Prop-AMM book.
  */
 export async function fetchLiveOrderBook(market, depthLevels = 16, opts = {}) {
-  const timeoutMs = Number(opts.timeoutMs || 4500);
+  const timeoutMs = Number(opts.timeoutMs || 3500);
   const depth = Math.min(40, Math.max(8, Number(depthLevels || 16)));
 
   if (!market?.okxInstId && !market?.hlCoin) {
@@ -764,8 +793,9 @@ export async function fetchLiveOrderBook(market, depthLevels = 16, opts = {}) {
     );
   }
 
+  const tasks = [];
   if (market?.okxInstId) {
-    try {
+    tasks.push(async () => {
       const okxDepth = Math.max(depth, 20);
       const json = await fetchJsonWithTimeout(
         `https://www.okx.com/api/v5/market/books?instId=${encodeURIComponent(market.okxInstId)}&sz=${okxDepth}`,
@@ -773,22 +803,21 @@ export async function fetchLiveOrderBook(market, depthLevels = 16, opts = {}) {
         timeoutMs
       );
       const book = json?.data?.[0];
-      if (book && Array.isArray(book.asks) && Array.isArray(book.bids) && book.asks.length && book.bids.length) {
-        return finalizeLiveBook(
-          book.asks.map(([px, sz, , cnt]) => ({ price: Number(px), size: Number(sz), count: Number(cnt || 1) })),
-          book.bids.map(([px, sz, , cnt]) => ({ price: Number(px), size: Number(sz), count: Number(cnt || 1) })),
-          market.szDecimals,
-          'OKX SWAP',
-          depth
-        );
+      if (!book || !Array.isArray(book.asks) || !Array.isArray(book.bids) || !book.asks.length || !book.bids.length) {
+        throw new Error('OKX empty order book');
       }
-    } catch {
-      // Fall through to Hyperliquid L2
-    }
+      return finalizeLiveBook(
+        book.asks.map(([px, sz, , cnt]) => ({ price: Number(px), size: Number(sz), count: Number(cnt || 1) })),
+        book.bids.map(([px, sz, , cnt]) => ({ price: Number(px), size: Number(sz), count: Number(cnt || 1) })),
+        market.szDecimals,
+        'OKX SWAP',
+        depth
+      );
+    });
   }
 
   if (market?.hlCoin) {
-    try {
+    tasks.push(async () => {
       const json = await fetchJsonWithTimeout(
         'https://api.hyperliquid.xyz/info',
         {
@@ -801,74 +830,75 @@ export async function fetchLiveOrderBook(market, depthLevels = 16, opts = {}) {
       const rawBids = json?.levels?.[0] || [];
       const rawAsks = json?.levels?.[1] || [];
       const div = Number(market.hlDivisor || 1);
-      if (rawAsks.length && rawBids.length) {
-        return finalizeLiveBook(
-          rawAsks.map((l) => ({ price: Number(l.px) / div, size: Number(l.sz) * div, count: Number(l.n || 1) })),
-          rawBids.map((l) => ({ price: Number(l.px) / div, size: Number(l.sz) * div, count: Number(l.n || 1) })),
-          market.szDecimals,
-          'Hyperliquid',
-          depth
-        );
+      if (!rawAsks.length || !rawBids.length) {
+        throw new Error('Hyperliquid empty order book');
       }
-    } catch {
-      // Handled below
-    }
+      return finalizeLiveBook(
+        rawAsks.map((l) => ({ price: Number(l.px) / div, size: Number(l.sz) * div, count: Number(l.n || 1) })),
+        rawBids.map((l) => ({ price: Number(l.px) / div, size: Number(l.sz) * div, count: Number(l.n || 1) })),
+        market.szDecimals,
+        'Hyperliquid',
+        depth
+      );
+    });
   }
 
-  return {
-    asks: [],
-    bids: [],
-    spread: 0,
-    spreadPct: 0,
-    bidRatioPct: 50,
-    askRatioPct: 50,
-    source: 'Unavailable',
-    live: false,
-    ts: Date.now(),
-    loading: false
-  };
+  try {
+    return await raceFirstValid(tasks);
+  } catch {
+    return {
+      asks: [],
+      bids: [],
+      spread: 0,
+      spreadPct: 0,
+      bidRatioPct: 50,
+      askRatioPct: 50,
+      source: 'Unavailable',
+      live: false,
+      ts: Date.now(),
+      loading: false
+    };
+  }
 }
 
 /**
- * Fetch real live recent trades from OKX SWAP (with Hyperliquid fallback).
+ * Fetch real live recent trades concurrently across OKX SWAP and Hyperliquid L1.
  */
 export async function fetchLiveRecentTrades(market, limit = 24, opts = {}) {
-  const timeoutMs = Number(opts.timeoutMs || 4500);
+  const timeoutMs = Number(opts.timeoutMs || 3500);
   const count = Math.min(100, Math.max(5, Number(limit || 24)));
 
   if (!market?.okxInstId && !market?.hlCoin) {
     return { trades: [], source: 'Katz Slab', live: true };
   }
 
+  const tasks = [];
   if (market?.okxInstId) {
-    try {
+    tasks.push(async () => {
       const json = await fetchJsonWithTimeout(
         `https://www.okx.com/api/v5/market/trades?instId=${encodeURIComponent(market.okxInstId)}&limit=${count}`,
         {},
         timeoutMs
       );
       const rows = Array.isArray(json?.data) ? json.data : [];
-      if (rows.length > 0) {
-        return {
-          source: 'OKX SWAP',
-          live: true,
-          trades: rows.slice(0, count).map((t, idx) => ({
-            id: t.tradeId || `okx-${t.ts || idx}-${idx}`,
-            price: Number(t.px),
-            size: Number(t.sz),
-            isBuy: String(t.side).toLowerCase() === 'buy',
-            time: Number(t.ts || Date.now()),
-            source: 'OKX SWAP'
-          }))
-        };
-      }
-    } catch {
-      // Fall through to Hyperliquid recentTrades
-    }
+      if (rows.length === 0) throw new Error('OKX empty trades');
+      return {
+        source: 'OKX SWAP',
+        live: true,
+        trades: rows.slice(0, count).map((t, idx) => ({
+          id: t.tradeId || `okx-${t.ts || idx}-${idx}`,
+          price: Number(t.px),
+          size: Number(t.sz),
+          isBuy: String(t.side).toLowerCase() === 'buy',
+          time: Number(t.ts || Date.now()),
+          source: 'OKX SWAP'
+        }))
+      };
+    });
   }
 
   if (market?.hlCoin) {
-    try {
+    tasks.push(async () => {
       const rows = await fetchJsonWithTimeout(
         'https://api.hyperliquid.xyz/info',
         {
@@ -879,24 +909,27 @@ export async function fetchLiveRecentTrades(market, limit = 24, opts = {}) {
         timeoutMs
       );
       const div = Number(market.hlDivisor || 1);
-      if (Array.isArray(rows) && rows.length > 0) {
-        return {
-          source: 'Hyperliquid',
-          live: true,
-          trades: rows.slice(0, count).map((t, idx) => ({
-            id: t.hash || t.tid || `hl-${t.time || idx}-${idx}`,
-            price: Number(t.px) / div,
-            size: Number(t.sz) * div,
-            isBuy: String(t.side).toUpperCase() === 'B',
-            time: Number(t.time || Date.now()),
-            source: 'Hyperliquid'
-          }))
-        };
+      if (!Array.isArray(rows) || rows.length === 0) {
+        throw new Error('Hyperliquid empty trades');
       }
-    } catch {
-      // Return empty
-    }
+      return {
+        source: 'Hyperliquid',
+        live: true,
+        trades: rows.slice(0, count).map((t, idx) => ({
+          id: t.hash || t.tid || `hl-${t.time || idx}-${idx}`,
+          price: Number(t.px) / div,
+          size: Number(t.sz) * div,
+          isBuy: String(t.side).toUpperCase() === 'B',
+          time: Number(t.time || Date.now()),
+          source: 'Hyperliquid'
+        }))
+      };
+    });
   }
 
-  return { trades: [], source: 'Unavailable', live: false };
+  try {
+    return await raceFirstValid(tasks);
+  } catch {
+    return { trades: [], source: 'Unavailable', live: false };
+  }
 }

@@ -21,10 +21,20 @@ import {
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type,Authorization,Accept-Encoding,x-katz-cluster,x-katz-wallet,x-katz-session-key,x-katz-max-notional,x-katz-max-leverage,x-katz-allowed-markets',
-  'X-Action-Version': '2.1.3',
-  'X-Blockchain-Ids': 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1'
+  'Access-Control-Allow-Headers': 'Content-Type,Authorization,Accept-Encoding,x-katz-cluster,x-katz-wallet,x-katz-session-key,x-katz-max-notional,x-katz-max-leverage,x-katz-allowed-markets'
 };
+
+export function getActionHeaders(env = {}) {
+  const cluster = env?.KATZ_CLUSTER || env?.VITE_SOLANA_CLUSTER || 'devnet';
+  const chainId = cluster === 'mainnet-beta'
+    ? 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'
+    : 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+  return {
+    ...CORS_HEADERS,
+    'X-Action-Version': '2.1.3',
+    'X-Blockchain-Ids': chainId
+  };
+}
 
 const VALID_CANDLE_INTERVALS = new Set(['1m', '5m', '15m', '1h', '4h', '1D']);
 const ALLOWED_RPC_METHODS = new Set([
@@ -261,11 +271,125 @@ function resolveClusterRpcUrl(cluster = 'mainnet-beta', env = {}) {
   return { rpcUrl: transport.config.readRpcUrl, config: transport.config };
 }
 
-export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}) {
+const rpcRateBuckets = new Map();
+
+export function resetRpcRateLimitForTests() {
+  rpcRateBuckets.clear();
+}
+
+function getHeader(headers, name) {
+  if (!headers) return '';
+  if (typeof headers.get === 'function') {
+    return String(headers.get(name) || '').trim();
+  }
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target && v !== undefined && v !== null) {
+      return Array.isArray(v) ? String(v[0] || '').trim() : String(v).trim();
+    }
+  }
+  return '';
+}
+
+function resolveRpcCorsOrigin(reqUrl, origin, env = {}, reqHeaders = {}) {
+  const expectedOrigin = new URL(reqUrl, origin).origin;
+  const allowed = new Set([expectedOrigin]);
+  for (const extra of String(env?.KATZ_ALLOWED_ORIGINS || '').split(',')) {
+    const clean = extra.trim();
+    if (clean) allowed.add(clean);
+  }
+  const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(expectedOrigin);
+  const reqOrigin = getHeader(reqHeaders, 'origin');
+  const reqReferer = getHeader(reqHeaders, 'referer');
+
+  if (reqOrigin) {
+    return allowed.has(reqOrigin) ? { allowed: true, allowOrigin: reqOrigin } : { allowed: false, allowOrigin: null };
+  }
+  if (reqReferer) {
+    try {
+      const refOrigin = new URL(reqReferer).origin;
+      return allowed.has(refOrigin) ? { allowed: true, allowOrigin: refOrigin } : { allowed: false, allowOrigin: null };
+    } catch {
+      return { allowed: false, allowOrigin: null };
+    }
+  }
+  return isLocal ? { allowed: true, allowOrigin: expectedOrigin } : { allowed: false, allowOrigin: null };
+}
+
+function checkRpcRateLimit(clientKey, maxReq = 90, windowMs = 10_000) {
+  const now = Date.now();
+  if (rpcRateBuckets.size > 500) {
+    for (const [k, b] of rpcRateBuckets) {
+      if (now - b.windowStart >= windowMs) rpcRateBuckets.delete(k);
+    }
+  }
+  const cur = rpcRateBuckets.get(clientKey);
+  if (!cur || now - cur.windowStart >= windowMs) {
+    rpcRateBuckets.set(clientKey, { windowStart: now, count: 1 });
+    return true;
+  }
+  if (cur.count >= maxReq) {
+    return false;
+  }
+  cur.count += 1;
+  return true;
+}
+
+export function handleRpcProxyOptions(reqUrl, origin, env = {}, reqHeaders = {}) {
+  const { allowed, allowOrigin } = resolveRpcCorsOrigin(reqUrl, origin, env, reqHeaders);
+  if (!allowed) {
+    return {
+      status: 403,
+      headers: { 'content-type': 'application/json', Vary: 'Origin' },
+      body: { error: 'Origin not allowed' }
+    };
+  }
+  return {
+    status: 204,
+    headers: {
+      'Access-Control-Allow-Origin': allowOrigin,
+      'Access-Control-Allow-Methods': 'POST,OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      Vary: 'Origin'
+    },
+    body: null
+  };
+}
+
+export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}, reqHeaders = {}) {
+  const { allowed, allowOrigin } = resolveRpcCorsOrigin(reqUrl, origin, env, reqHeaders);
+  if (!allowed) {
+    return {
+      status: 403,
+      headers: { 'content-type': 'application/json', Vary: 'Origin' },
+      body: { jsonrpc: '2.0', id: bodyJson?.id ?? null, error: { code: -32003, message: 'Origin not allowed' } }
+    };
+  }
+
+  const rpcHeaders = {
+    'content-type': 'application/json',
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Methods': 'POST,OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    Vary: 'Origin'
+  };
+
+  const clientIp =
+    getHeader(reqHeaders, 'cf-connecting-ip') ||
+    getHeader(reqHeaders, 'x-forwarded-for').split(',')[0].trim() ||
+    'local';
+  if (!checkRpcRateLimit(clientIp, 90, 10_000)) {
+    return {
+      status: 429,
+      headers: { ...rpcHeaders, 'Retry-After': '10' },
+      body: { jsonrpc: '2.0', id: bodyJson?.id ?? null, error: { code: -32029, message: 'RPC rate limit exceeded' } }
+    };
+  }
+
   if (!bodyJson || typeof bodyJson !== 'object' || Array.isArray(bodyJson) || typeof bodyJson.method !== 'string') {
     return {
       status: 400,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: rpcHeaders,
       body: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid JSON-RPC request' } }
     };
   }
@@ -274,7 +398,7 @@ export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}
   if (!ALLOWED_RPC_METHODS.has(method)) {
     return {
       status: 403,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: rpcHeaders,
       body: { jsonrpc: '2.0', id: bodyJson.id ?? null, error: { code: -32601, message: 'RPC method not allowed' } }
     };
   }
@@ -283,6 +407,17 @@ export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}
   const cluster = url.searchParams.get('cluster') === 'mainnet-beta' ? 'mainnet-beta' : 'devnet';
   const lane = url.searchParams.get('lane') === 'write' ? 'write' : 'read';
   const cfg = buildTransportFromEnv({ ...env, KATZ_CLUSTER: cluster }).config;
+
+  if (method === 'getProgramAccounts') {
+    const requestedProgram = Array.isArray(bodyJson.params) ? String(bodyJson.params[0] || '').trim() : '';
+    if (requestedProgram !== cfg.katzCoreProgramId && requestedProgram !== cfg.katzMatcherProgramId) {
+      return {
+        status: 403,
+        headers: rpcHeaders,
+        body: { jsonrpc: '2.0', id: bodyJson.id ?? null, error: { code: -32602, message: 'Program ID not allowed for getProgramAccounts' } }
+      };
+    }
+  }
 
   const targetUrl =
     method === 'getPriorityFeeEstimate'
@@ -312,19 +447,19 @@ export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}
     if (!upstream.ok || !parsed) {
       return {
         status: upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502,
-        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        headers: rpcHeaders,
         body: { jsonrpc: '2.0', id: bodyJson.id ?? null, error: { code: -32000, message: `Upstream RPC HTTP ${upstream.status}` } }
       };
     }
     return {
       status: 200,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: rpcHeaders,
       body: parsed
     };
   } catch {
     return {
       status: 502,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: rpcHeaders,
       body: { jsonrpc: '2.0', id: bodyJson.id ?? null, error: { code: -32000, message: 'Upstream RPC unavailable' } }
     };
   }
@@ -466,7 +601,7 @@ export async function handleMainnetDecreasePost(bodyJson = {}) {
   }
 }
 
-export async function handleActionsTradeGet(reqUrl, origin) {
+export async function handleActionsTradeGet(reqUrl, origin, env = {}) {
   const url = new URL(reqUrl, origin);
   const mQuery = url.searchParams.get('market') || 'SOL-PERP';
   const market = findMarket(mQuery) || KATZ_MARKETS[0];
@@ -488,13 +623,14 @@ export async function handleActionsTradeGet(reqUrl, origin) {
   const basePost = `${origin}/api/actions/trade?market=${encodeURIComponent(market.id)}`;
   const isCopyTrade = ref.length >= 8;
   const shortRef = isCopyTrade ? `${ref.slice(0, 4)}...${ref.slice(-4)}` : '';
+  const iconPath = market.logo?.endsWith('.png') ? market.logo : '/tokens/sol.png';
 
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', ...getActionHeaders(env) },
     body: {
       type: 'action',
-      icon: `${origin}/favicon.svg`,
+      icon: `${origin}${iconPath}`,
       title: isCopyTrade
         ? `Katz Copy-Trade — ${side} ${market.pair}`
         : `Katz — ${market.pair} Perpetual`,
@@ -530,10 +666,11 @@ export async function handleActionsTradePost(reqUrl, origin, bodyJson = {}, env 
   const leverage = Math.min(market.maxLeverage, Math.max(1, Number(url.searchParams.get('leverage') || 10)));
   const ref = String(url.searchParams.get('ref') || '').trim();
   const account = String(bodyJson?.account || '').trim();
+  const actionHeaders = getActionHeaders(env);
   if (!account) {
     return {
       status: 400,
-      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      headers: { 'content-type': 'application/json', ...actionHeaders },
       body: { error: 'Missing account public key in Solana Action POST payload.' }
     };
   }
@@ -586,7 +723,7 @@ export async function handleActionsTradePost(reqUrl, origin, bodyJson = {}, env 
 
   return {
     status: 200,
-    headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+    headers: { 'content-type': 'application/json', ...actionHeaders },
     body: {
       transaction,
       message: ref.length >= 8

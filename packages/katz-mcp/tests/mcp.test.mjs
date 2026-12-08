@@ -112,3 +112,43 @@ test('MCP dry-run place_order, slab health, and Blink generator succeed', async 
   assert.equal(cmpParsed.venues.length, 3);
   assert.ok(['Katz Slab', 'Drift Mainnet', 'Jupiter Perps'].includes(cmpParsed.bestVenue));
 });
+
+test('MCP applies Worker env guardrails when process.env and custom headers are absent', async () => {
+  const env = {
+    KATZ_CLUSTER: 'mainnet-beta',
+    KATZ_MAX_NOTIONAL_USD: '120',
+    KATZ_MAX_LEVERAGE: '5',
+    KATZ_ALLOWED_MARKETS: 'SOL-PERP'
+  };
+
+  const mktsRes = await handleMcpRequest(
+    { jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'katz_get_markets', arguments: {} } },
+    { headers: {}, origin: 'https://katz.example', env }
+  );
+  const mkts = JSON.parse(mktsRes.result.content[0].text);
+  assert.equal(mkts.cluster, 'mainnet-beta');
+
+  const blockedNotional = await handleMcpRequest(
+    {
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'tools/call',
+      params: { name: 'katz_place_order', arguments: { market: 'SOL-PERP', side: 'LONG', sizeUsd: 200, leverage: 2 } }
+    },
+    { headers: {}, origin: 'https://katz.example', env }
+  );
+  assert.equal(blockedNotional.result.isError, true);
+  assert.ok(blockedNotional.result.content[0].text.includes('maxNotionalUsd'));
+
+  const blockedMkt = await handleMcpRequest(
+    {
+      jsonrpc: '2.0',
+      id: 12,
+      method: 'tools/call',
+      params: { name: 'katz_place_order', arguments: { market: 'BTC-PERP', side: 'LONG', sizeUsd: 50, leverage: 2 } }
+    },
+    { headers: {}, origin: 'https://katz.example', env }
+  );
+  assert.equal(blockedMkt.result.isError, true);
+  assert.ok(blockedMkt.result.content[0].text.includes('allowedMarkets'));
+});

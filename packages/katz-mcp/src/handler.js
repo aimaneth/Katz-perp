@@ -148,10 +148,11 @@ export const KATZ_MCP_TOOLS = [
   }
 ];
 
-export function resolveGuardrails(headersOrEnv = {}) {
+export function resolveGuardrails(headersOrEnv = {}, env = {}) {
   const getVal = (headerKey, envKey, fallback) => {
     const h = headersOrEnv[headerKey] ?? headersOrEnv[headerKey.toLowerCase()];
     if (h !== undefined && h !== '') return h;
+    if (env?.[envKey] !== undefined && env?.[envKey] !== '') return env[envKey];
     if (typeof process !== 'undefined' && process.env?.[envKey]) return process.env[envKey];
     return fallback;
   };
@@ -210,10 +211,18 @@ async function resolveLiveOraclePrice(market, transport) {
   };
 }
 
-export async function handleMcpRequest(rpcBody, { headers = {}, origin = 'http://localhost:5173' } = {}) {
+export async function handleMcpRequest(rpcBody, { headers = {}, origin = 'http://localhost:5173', env = {} } = {}) {
   const { id = null, method, params = {} } = rpcBody || {};
-  const guardrails = resolveGuardrails(headers);
-  const transport = new KatzTransport(guardrails.cluster);
+  const guardrails = resolveGuardrails(headers, env);
+  const transport = new KatzTransport(guardrails.cluster, {
+    katzCoreProgramId: env?.KATZ_PROGRAM_ID || env?.VITE_KATZ_PROGRAM_ID || '',
+    katzMatcherProgramId: env?.KATZ_MATCHER_PROGRAM_ID || env?.VITE_KATZ_MATCHER_PROGRAM_ID || '',
+    heliusApiKey: env?.HELIUS_API_KEY || env?.VITE_HELIUS_API_KEY || '',
+    heliusRpcUrl: env?.HELIUS_RPC_URL || env?.VITE_HELIUS_RPC_URL || '',
+    orbitflareRpcUrl: env?.ORBITFLARE_RPC_URL || env?.VITE_ORBITFLARE_RPC_URL || '',
+    orbitflareApiKey: env?.ORBITFLARE_API_KEY || env?.VITE_ORBITFLARE_API_KEY || '',
+    pythHermesUrl: env?.PYTH_HERMES_URL || env?.VITE_PYTH_HERMES_URL || ''
+  });
 
   if (method === 'initialize') {
     return {

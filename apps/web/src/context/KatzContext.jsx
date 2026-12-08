@@ -707,6 +707,47 @@ export function KatzProvider({ children }) {
     return () => clearInterval(timer);
   }, [refreshMainnetState]);
 
+  const trackMainnetConfirmation = useCallback(
+    (signature, actionLabel = 'Order') => {
+      if (!signature) return;
+      (async () => {
+        const res = await transportRef.current.confirmSignature(signature, {
+          timeoutMs: 18_000,
+          pollIntervalMs: 1_200,
+          useEr: false
+        });
+        if (res.err) {
+          setExecutionLog((prev) =>
+            prev.map((item) => (item.id === signature ? { ...item, mode: 'Failed On-Chain' } : item))
+          );
+          pushToast(`Mainnet ${actionLabel} Failed`, 'Transaction reverted on-chain', 'error');
+          refreshMainnetState();
+          return;
+        }
+        if (res.confirmed) {
+          setExecutionLog((prev) =>
+            prev.map((item) => (item.id === signature ? { ...item, mode: 'Confirmed Mainnet Tx' } : item))
+          );
+          pushToast(
+            `Mainnet ${actionLabel} Confirmed`,
+            `${signature.slice(0, 8)}... confirmed on Solana`,
+            'success'
+          );
+          refreshMainnetState();
+          setTimeout(refreshMainnetState, 2500);
+          return;
+        }
+        if (res.timedOut) {
+          setExecutionLog((prev) =>
+            prev.map((item) => (item.id === signature ? { ...item, mode: 'Sent (Check Solscan)' } : item))
+          );
+          refreshMainnetState();
+        }
+      })();
+    },
+    [pushToast, refreshMainnetState]
+  );
+
   const switchClusterMode = useCallback(
     (targetCluster) => {
       const next = targetCluster === 'mainnet-beta' ? 'mainnet-beta' : 'devnet';
@@ -1418,6 +1459,14 @@ export function KatzProvider({ children }) {
         const inputTokenPriceUsd = useSolPay ? solPx : 1;
         const walletPayUsd = useSolPay ? mainnetBalances.sol * solPx : mainnetBalances.usdc;
 
+        if (mainnetBalances.fetchedAt > 0 && walletPayUsd <= 0) {
+          pushToast(
+            'Insufficient Mainnet Balance',
+            `Your connected wallet has 0 ${useSolPay ? 'SOL' : 'USDC'}. Deposit ${useSolPay ? 'SOL' : 'USDC'} to open a Mainnet position.`,
+            'error'
+          );
+          return false;
+        }
         if (walletPayUsd > 0 && collateralUsd > walletPayUsd * 1.02) {
           pushToast(
             'Insufficient Mainnet Balance',
@@ -1481,7 +1530,7 @@ export function KatzProvider({ children }) {
               market: market.pair,
               side: isLong ? 'LONG' : 'SHORT',
               lane: 'Katz Mainnet',
-              mode: sent.mode,
+              mode: 'Submitted (Confirming...)',
               cu: 0,
               slot: networkStats.slot,
               latencyMs: sent.latencyMs,
@@ -1493,12 +1542,11 @@ export function KatzProvider({ children }) {
             ...prev.slice(0, 49)
           ]);
           pushToast(
-            `Mainnet ${isLong ? 'Long' : 'Short'} Sent`,
-            `${cleanSize} ${market.symbol} (${lev}x) submitted on Solana Mainnet`,
-            'success'
+            `Mainnet ${isLong ? 'Long' : 'Short'} Submitted`,
+            `${cleanSize} ${market.symbol} (${lev}x) — waiting for Solana Mainnet confirmation...`,
+            'info'
           );
-          setTimeout(refreshMainnetState, 1800);
-          setTimeout(refreshMainnetState, 4500);
+          trackMainnetConfirmation(sent.signature, isLong ? 'Long' : 'Short');
           return true;
         } catch (err) {
           pushToast('Mainnet Order Failed', err?.message || 'Transaction rejected', 'error');
@@ -1758,9 +1806,11 @@ export function KatzProvider({ children }) {
       clusterConfig.writeProvider,
       executeInstructionWithMode,
       isMainnetJupiter,
+      mainnetBalances.fetchedAt,
       mainnetBalances.sol,
       mainnetBalances.usdc,
       refreshMainnetState,
+      trackMainnetConfirmation,
       shouldTryApi,
       markApiDown,
       solPx,
@@ -1920,7 +1970,7 @@ export function KatzProvider({ children }) {
               market: pos.pair || pos.marketId,
               side: 'CLOSE',
               lane: 'Katz Mainnet',
-              mode: sent.mode,
+              mode: 'Submitted (Confirming...)',
               cu: 0,
               slot: networkStats.slot,
               latencyMs: sent.latencyMs,
@@ -1931,9 +1981,8 @@ export function KatzProvider({ children }) {
             },
             ...prev.slice(0, 49)
           ]);
-          pushToast('Mainnet Close Submitted', `${pos.pair || pos.marketId} closing on Solana Mainnet`, 'success');
-          setTimeout(refreshMainnetState, 1800);
-          setTimeout(refreshMainnetState, 4500);
+          pushToast('Mainnet Close Submitted', `${pos.pair || pos.marketId} — waiting for Solana Mainnet confirmation...`, 'info');
+          trackMainnetConfirmation(sent.signature, 'Close');
           return true;
         } catch (err) {
           pushToast('Mainnet Close Failed', err?.message || 'Transaction rejected', 'error');
@@ -1951,7 +2000,7 @@ export function KatzProvider({ children }) {
         reduceOnly: true
       });
     },
-    [isMainnetJupiter, wallet, networkStats.slot, pushToast, refreshMainnetState, shouldTryApi, markApiDown, placeOrder]
+    [isMainnetJupiter, wallet, networkStats.slot, pushToast, refreshMainnetState, trackMainnetConfirmation, shouldTryApi, markApiDown, placeOrder]
   );
 
   const updatePositionTpsl = useCallback((marketId, tpPrice, slPrice) => {
