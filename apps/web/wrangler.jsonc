@@ -7,5 +7,11 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "KATZ_DB",
+      "database_id": "14029a2a-b35b-4ef2-aea5-3705271ad18e"
+    }
+  ]
 }

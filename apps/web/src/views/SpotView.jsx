@@ -144,6 +144,7 @@ export const SpotView = () => {
   const chartInstanceRef = useRef(null);
   const mainSeriesRef = useRef(null);
   const volSeriesRef = useRef(null);
+  const selectedPriceRef = useRef(100);
   const [chartInterval, setChartInterval] = useState('1h');
   const [chartType, setChartType] = useState('candles');
   const [chartSource, setChartSource] = useState('Solana DEX Pools');
@@ -237,6 +238,7 @@ export const SpotView = () => {
       }
     );
   }, [activeSpotMint, catalog, searchResults]);
+  selectedPriceRef.current = Number(selectedToken.usdPrice || 0);
 
   const usdcToken = useMemo(
     () =>
@@ -332,11 +334,11 @@ export const SpotView = () => {
 
   // Debounced live swap quote for Market tab
   useEffect(() => {
+    setQuoteData(null);
+    setQuoteError('');
     if (orderTab !== 'market') return undefined;
     const rawAmt = toBaseUnitsStr(amountInput, inputToken.decimals);
     if (rawAmt === '0' || BigInt(rawAmt) <= 0n || inputToken.mint === outputToken.mint) {
-      setQuoteData(null);
-      setQuoteError('');
       return undefined;
     }
 
@@ -429,7 +431,7 @@ export const SpotView = () => {
     if (!chart || !selectedToken.mint) return undefined;
     let active = true;
 
-    const pf = getPriceFormat(selectedToken.usdPrice || 100);
+    const pf = getPriceFormat(selectedPriceRef.current || 100);
     if (mainSeriesRef.current) {
       try {
         chart.removeSeries(mainSeriesRef.current);
@@ -475,6 +477,9 @@ export const SpotView = () => {
         const rows = Array.isArray(res.candles) ? res.candles : [];
         setChartSource(res.source || 'Solana DEX Pools');
         if (rows.length > 0) {
+          mainSeries.applyOptions({
+            priceFormat: getPriceFormat(rows[rows.length - 1].close || selectedPriceRef.current || 100)
+          });
           if (chartType === 'area') {
             mainSeries.setData(rows.map((c) => ({ time: c.time, value: c.close })));
           } else {
@@ -498,7 +503,7 @@ export const SpotView = () => {
     return () => {
       active = false;
     };
-  }, [selectedToken.mint, selectedToken.usdPrice, chartInterval, chartType]);
+  }, [selectedToken.mint, chartInterval, chartType, isLight]);
 
   // Execute Spot Action
   const handleSubmit = async (e) => {
@@ -525,11 +530,18 @@ export const SpotView = () => {
         if (rawAmt === '0' || BigInt(rawAmt) <= 0n) {
           throw new Error('Enter a valid amount greater than 0.');
         }
+        const matchingQuote =
+          quoteData?.rawQuote &&
+          quoteData.rawQuote.inputMint === inputToken.mint &&
+          quoteData.rawQuote.outputMint === outputToken.mint &&
+          String(quoteData.rawQuote.inAmount || '') === rawAmt
+            ? quoteData.rawQuote
+            : null;
         const txRes = await fetch('/api/mainnet/swap-tx', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
-            quoteResponse: quoteData?.rawQuote || null,
+            quoteResponse: matchingQuote,
             userPublicKey: wallet.address,
             inputMint: inputToken.mint,
             outputMint: outputToken.mint,
@@ -1365,7 +1377,7 @@ export const SpotView = () => {
             {/* Submit Button */}
             <button
               type="submit"
-              disabled={submitting || (orderTab === 'market' && !quoteData && isMainnet && wallet.isConnected)}
+              disabled={submitting || (orderTab === 'market' && (!quoteData || quoteLoading) && isMainnet && wallet.isConnected)}
               className={`w-full py-3 rounded-xl font-extrabold text-xs cursor-pointer transition-colors disabled:opacity-50 flex items-center justify-center gap-2 ${
                 !wallet.isConnected
                   ? 'bg-zinc-100 hover:bg-white text-zinc-950'
