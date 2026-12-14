@@ -8,6 +8,9 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
+  "vars": {
+    "KATZ_CLUSTER": "mainnet-beta"
+  },
   "d1_databases": [
     {
       "binding": "KATZ_DB",

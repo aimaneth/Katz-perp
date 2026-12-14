@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useKatz } from '../../context/KatzContext';
-import { createFeedPostSigned, fetchFeedPostsData, toggleFeedLikeSigned } from '../../lib/platformApi';
+import { createFeedPostSigned, deleteFeedPostSigned, fetchFeedPostsData, toggleFeedLikeSigned } from '../../lib/platformApi';
 import { formatUserError } from '../../lib/errors';
 import { truncatePubkey } from '../../lib/format';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
-import { ArrowUpRight, Heart, MessageSquare, RefreshCw, Send } from 'lucide-react';
+import { ArrowUpRight, Heart, MessageSquare, RefreshCw, Send, Trash2 } from 'lucide-react';
 
 function timeAgo(ts) {
   const diff = Math.max(0, Math.floor((Date.now() - Number(ts || 0)) / 1000));
@@ -15,7 +15,7 @@ function timeAgo(ts) {
 }
 
 export const SpotFeedPanel = ({ selectedToken, fullWidth = false, edgeToEdge = false }) => {
-  const { wallet, setIsConnectModalOpen, setActiveView, pushToast } = useKatz();
+  const { wallet, setIsConnectModalOpen, setActiveView, platformConfig, pushToast } = useKatz();
 
   const [tab, setTab] = useState('all'); // 'all' | 'token'
   const [posts, setPosts] = useState([]);
@@ -90,6 +90,17 @@ export const SpotFeedPanel = ({ selectedToken, fullWidth = false, edgeToEdge = f
       );
     } catch (err) {
       pushToast('Like Failed', formatUserError(err), 'error');
+    }
+  };
+
+  const handleDelete = async (post) => {
+    if (!wallet.isConnected) return;
+    try {
+      await deleteFeedPostSigned({ wallet, postId: post.id });
+      setPosts((prev) => prev.filter((p) => p.id !== post.id));
+      pushToast('Post Deleted', '', 'info');
+    } catch (err) {
+      pushToast('Delete Failed', formatUserError(err), 'error');
     }
   };
 
@@ -219,24 +230,36 @@ export const SpotFeedPanel = ({ selectedToken, fullWidth = false, edgeToEdge = f
               <p className="text-zinc-200 leading-snug line-clamp-4 break-words select-text">{post.body}</p>
 
               <div className="flex items-center justify-between pt-0.5 text-[10px] text-zinc-500 tabular-nums">
-                <button
-                  type="button"
-                  onClick={() => handleLike(post)}
-                  className={`flex items-center gap-1 cursor-pointer ${
-                    post.likedByMe ? 'text-rose-400 font-bold' : 'hover:text-zinc-200'
-                  }`}
-                >
-                  <Heart className={`w-3 h-3 ${post.likedByMe ? 'fill-rose-400' : ''}`} />
-                  <span>{post.likesCount || 0}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveView('feed')}
-                  className="flex items-center gap-1 hover:text-zinc-200 cursor-pointer"
-                >
-                  <MessageSquare className="w-3 h-3" />
-                  <span>{post.repliesCount || 0}</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleLike(post)}
+                    className={`flex items-center gap-1 cursor-pointer ${
+                      post.likedByMe ? 'text-rose-400 font-bold' : 'hover:text-zinc-200'
+                    }`}
+                  >
+                    <Heart className={`w-3 h-3 ${post.likedByMe ? 'fill-rose-400' : ''}`} />
+                    <span>{post.likesCount || 0}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('feed')}
+                    className="flex items-center gap-1 hover:text-zinc-200 cursor-pointer"
+                  >
+                    <MessageSquare className="w-3 h-3" />
+                    <span>{post.repliesCount || 0}</span>
+                  </button>
+                </div>
+                {wallet.isConnected && (post.authorWallet === wallet.address || platformConfig?.isAdmin) && (
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(post)}
+                    className="text-zinc-500 hover:text-rose-400 p-0.5 cursor-pointer"
+                    title="Delete thread"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                )}
               </div>
             </article>
           ))

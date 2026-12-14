@@ -164,7 +164,7 @@ async function handleApiRequest(request, env) {
         return jsonResponse(out.body, out.status, out.headers);
       }
       if (subAction === 'action' && request.method === 'POST') {
-        const out = await handleMainnetPacificaActionPost(await request.json().catch(() => ({})), env);
+        const out = await handleMainnetPacificaActionPost(await request.json().catch(() => ({})), env, headers);
         return jsonResponse(out.body, out.status, out.headers);
       }
     }
@@ -185,7 +185,7 @@ async function handleApiRequest(request, env) {
       return jsonResponse(out.body, out.status, out.headers);
     }
     if (action === 'increase' && request.method === 'POST') {
-      const out = await handleMainnetIncreasePost(await request.json().catch(() => ({})));
+      const out = await handleMainnetIncreasePost(await request.json().catch(() => ({})), env, headers);
       return jsonResponse(out.body, out.status, out.headers);
     }
     if (action === 'decrease' && request.method === 'POST') {

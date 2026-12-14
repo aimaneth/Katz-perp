@@ -32,6 +32,7 @@ import {
   findMarket,
   findSpotToken,
   forwardPacificaSignedPost,
+  getPacificaMarketBySymbol,
   isLiveDeployedProgram,
   resetSpotEngineCachesForTests,
   resolveActiveEngine,
@@ -677,7 +678,15 @@ export async function handleMainnetBalancesGet(reqUrl, origin, env = {}) {
   };
 }
 
-export async function handleMainnetIncreasePost(bodyJson = {}) {
+function detectPerpComplianceProduct(market) {
+  if (market?.complianceCategory) return market.complianceCategory;
+  const cat = String(market?.category || '').toUpperCase();
+  if (cat === 'STOCKS' || cat === 'INDICES') return 'equity_perps';
+  if (cat === 'COMMODITIES' || cat === 'FOREX') return 'commodity_fx_perps';
+  return 'crypto_perps';
+}
+
+export async function handleMainnetIncreasePost(bodyJson = {}, env = {}, reqHeaders = {}) {
   const market = findMarket(bodyJson?.marketId || bodyJson?.market || 'SOL-PERP');
   if (!market) {
     return {
@@ -687,6 +696,11 @@ export async function handleMainnetIncreasePost(bodyJson = {}) {
     };
   }
   try {
+    await checkProductCompliance(env, {
+      wallet: String(bodyJson?.walletAddress || bodyJson?.wallet || '').trim(),
+      productKey: detectPerpComplianceProduct(market),
+      countryHeader: getHeader(reqHeaders, 'cf-ipcountry')
+    });
     const res = await buildJupiterIncreaseTx({ ...bodyJson, market });
     return {
       status: 200,
@@ -907,12 +921,21 @@ export async function handleMainnetPacificaSnapshotGet(reqUrl, origin, env = {})
   }
 }
 
-export async function handleMainnetPacificaActionPost(bodyJson = {}, env = {}) {
+export async function handleMainnetPacificaActionPost(bodyJson = {}, env = {}, reqHeaders = {}) {
   try {
     const actionPath = bodyJson?.path || bodyJson?.actionPath || '';
     const payload = bodyJson?.payload && typeof bodyJson.payload === 'object'
       ? bodyJson.payload
       : bodyJson;
+    const cleanPath = String(actionPath || '').trim().toLowerCase();
+    if ((cleanPath === '/orders/create' || cleanPath === '/orders/create_market') && !payload?.reduce_only) {
+      const market = getPacificaMarketBySymbol(payload?.symbol) || findMarket(payload?.symbol);
+      await checkProductCompliance(env, {
+        wallet: String(payload?.account || '').trim(),
+        productKey: detectPerpComplianceProduct(market),
+        countryHeader: getHeader(reqHeaders, 'cf-ipcountry')
+      });
+    }
     const res = await forwardPacificaSignedPost(actionPath, payload, {
       apiUrl: env?.PACIFICA_API_URL,
       apiKey: env?.PACIFICA_API_KEY

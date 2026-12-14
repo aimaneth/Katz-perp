@@ -53,18 +53,19 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
   }, [isOpen, initialTab, isMainnetJupiter, isMainnetDrift]);
 
   useEffect(() => {
+    setSwapQuoteLoading(false);
+    setSwapQuote(null);
+    setSwapQuoteError('');
     if (!isOpen || tab !== 'swap') return undefined;
     const clean = Number(swapAmount || 0);
     if (!Number.isFinite(clean) || clean <= 0 || swapFrom === swapTo) {
-      setSwapQuote(null);
-      setSwapQuoteError('');
       return undefined;
     }
 
     let cancelled = false;
-    setSwapQuoteLoading(true);
-    setSwapQuoteError('');
     const timer = setTimeout(async () => {
+      setSwapQuoteLoading(true);
+      setSwapQuoteError('');
       try {
         const q = await fetchSwapQuote({
           fromAsset: swapFrom,

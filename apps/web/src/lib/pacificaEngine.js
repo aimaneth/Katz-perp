@@ -17,9 +17,11 @@ import {
 const AGENT_STORAGE_PREFIX = 'katz_pacifica_agent_v1:';
 const DEFAULT_EXPIRY_WINDOW = 5000;
 
-export function resolvePacificaBuilderConfig() {
-  const builderCode = String(import.meta.env.VITE_PACIFICA_BUILDER_CODE || '').trim();
-  const maxFeeRate = String(import.meta.env.VITE_PACIFICA_MAX_FEE_RATE || '0.0005').trim() || '0.0005';
+export function resolvePacificaBuilderConfig(override = {}) {
+  const overrideCode = String(override?.builderCode || '').trim();
+  const builderCode = overrideCode || String(import.meta.env.VITE_PACIFICA_BUILDER_CODE || '').trim();
+  const overrideRate = String(override?.maxFeeRate || '').trim();
+  const maxFeeRate = overrideRate || String(import.meta.env.VITE_PACIFICA_MAX_FEE_RATE || '0.0005').trim() || '0.0005';
   return {
     configured: Boolean(builderCode),
     builderCode,
@@ -137,9 +139,9 @@ function resolvePacificaSymbolAndDivisor(marketOrId) {
   };
 }
 
-export async function pacificaFetchAccountSnapshot(rootAddress) {
+export async function pacificaFetchAccountSnapshot(rootAddress, builderOverride = {}) {
   const cleanAddr = String(rootAddress || '').trim();
-  const builderCfg = resolvePacificaBuilderConfig();
+  const builderCfg = resolvePacificaBuilderConfig(builderOverride);
   if (!cleanAddr) {
     return {
       ok: false,

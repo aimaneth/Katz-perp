@@ -186,7 +186,7 @@ export function katzApiVitePlugin() {
         }
 
         if (urlPath === '/api/mainnet/increase' && req.method === 'POST') {
-          const out = await handleMainnetIncreasePost(await readNodeBody(req));
+          const out = await handleMainnetIncreasePost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
@@ -348,7 +348,7 @@ export function katzApiVitePlugin() {
         }
 
         if (urlPath === '/api/mainnet/pacifica/action' && req.method === 'POST') {
-          const out = await handleMainnetPacificaActionPost(await readNodeBody(req), resolvedEnv);
+          const out = await handleMainnetPacificaActionPost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;

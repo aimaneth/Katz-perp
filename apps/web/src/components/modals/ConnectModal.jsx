@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useKatz } from '../../context/KatzContext';
 import { discoverSolanaWallets, subscribeSolanaWallets } from '../../lib/walletStandard';
-import { ExternalLink, KeyRound, X } from 'lucide-react';
+import { ChevronDown, ExternalLink, KeyRound, X } from 'lucide-react';
 
 function WalletProviderLogo({ wallet }) {
   const [failed, setFailed] = useState(false);
@@ -32,9 +32,13 @@ function WalletProviderLogo({ wallet }) {
 export const ConnectModal = ({ isOpen, onClose }) => {
   const { connectWallet, clusterConfig, isMainnetLive } = useKatz();
   const [wallets, setWallets] = useState(() => discoverSolanaWallets());
+  const [showMoreWallets, setShowMoreWallets] = useState(false);
 
   useEffect(() => {
-    if (!isOpen) return undefined;
+    if (!isOpen) {
+      setShowMoreWallets(false);
+      return undefined;
+    }
     const refresh = () => setWallets(discoverSolanaWallets());
     refresh();
     const unsub = subscribeSolanaWallets(refresh);
@@ -49,6 +53,38 @@ export const ConnectModal = ({ isOpen, onClose }) => {
 
   const detected = wallets.filter((w) => w.installed);
   const uninstalled = wallets.filter((w) => !w.installed);
+  const primaryUninstalled = detected.length > 0 ? [] : uninstalled.slice(0, 3);
+  const hiddenWallets = detected.length > 0 ? uninstalled : uninstalled.slice(3);
+
+  const renderWalletButton = (w, isDetected = false) => (
+    <button
+      key={w.id}
+      type="button"
+      onClick={() => handleWalletClick(w)}
+      className="w-full px-3 py-2.5 rounded-xl katz-card-interactive flex items-center justify-between gap-2.5 cursor-pointer text-left"
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <WalletProviderLogo wallet={w} />
+        <div className="min-w-0">
+          <div className={`font-bold truncate ${isDetected ? 'text-white' : 'text-zinc-200'}`}>{w.name}</div>
+          <div className="text-[10px] text-zinc-500 truncate">
+            {isDetected && w.standardWallet ? 'Wallet Standard' : w.note}
+          </div>
+        </div>
+      </div>
+      {isDetected ? (
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 text-[10px] font-bold text-emerald-400 shrink-0">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+          Detected
+        </span>
+      ) : (
+        <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-400 shrink-0">
+          <span>Install</span>
+          <ExternalLink className="w-3 h-3" />
+        </span>
+      )}
+    </button>
+  );
 
   const handleWalletClick = (w) => {
     if (w.installed || !w.installUrl) {
@@ -83,59 +119,42 @@ export const ConnectModal = ({ isOpen, onClose }) => {
                 Detected ({detected.length})
               </div>
               <div className="space-y-1.5">
-                {detected.map((w) => (
-                  <button
-                    key={w.id}
-                    type="button"
-                    onClick={() => handleWalletClick(w)}
-                    className="w-full px-3 py-2.5 rounded-xl katz-card-interactive flex items-center justify-between gap-2.5 cursor-pointer text-left"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <WalletProviderLogo wallet={w} />
-                      <div className="min-w-0">
-                        <div className="font-bold text-white truncate">{w.name}</div>
-                        <div className="text-[10px] text-zinc-500 truncate">
-                          {w.standardWallet ? 'Wallet Standard' : w.note}
-                        </div>
-                      </div>
-                    </div>
-                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 text-[10px] font-bold text-emerald-400 shrink-0">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                      Detected
-                    </span>
-                  </button>
-                ))}
+                {detected.map((w) => renderWalletButton(w, true))}
               </div>
             </div>
           )}
 
-          {uninstalled.length > 0 && (
+          {primaryUninstalled.length > 0 && (
             <div className="space-y-1.5">
               <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500 px-0.5">
-                {detected.length > 0 ? 'More Solana Wallets' : 'Select a Solana Wallet'}
+                Select a Solana Wallet
               </div>
               <div className="space-y-1.5">
-                {uninstalled.map((w) => (
-                  <button
-                    key={w.id}
-                    type="button"
-                    onClick={() => handleWalletClick(w)}
-                    className="w-full px-3 py-2.5 rounded-xl katz-card-interactive flex items-center justify-between gap-2.5 cursor-pointer text-left"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <WalletProviderLogo wallet={w} />
-                      <div className="min-w-0">
-                        <div className="font-bold text-zinc-200 truncate">{w.name}</div>
-                        <div className="text-[10px] text-zinc-500 truncate">{w.note}</div>
-                      </div>
-                    </div>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-zinc-400 shrink-0">
-                      <span>Install</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </span>
-                  </button>
-                ))}
+                {primaryUninstalled.map((w) => renderWalletButton(w, false))}
               </div>
+            </div>
+          )}
+
+          {hiddenWallets.length > 0 && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                aria-expanded={showMoreWallets}
+                onClick={() => setShowMoreWallets((v) => !v)}
+                className="w-full px-3 py-2 rounded-xl katz-surface flex items-center justify-between text-[11px] font-semibold text-zinc-300 hover:text-white cursor-pointer transition-colors"
+              >
+                <span>More Solana Wallets ({hiddenWallets.length})</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 text-zinc-400 transition-transform duration-150 ${
+                    showMoreWallets ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {showMoreWallets && (
+                <div className="space-y-1.5">
+                  {hiddenWallets.map((w) => renderWalletButton(w, false))}
+                </div>
+              )}
             </div>
           )}
 

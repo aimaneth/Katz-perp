@@ -491,7 +491,7 @@ export async function signAndSendSerializedBase64WithWallet({
   serializedTxBase64
 }) {
   if (!wallet || wallet.type !== 'extension') {
-    throw new Error('Connect a real browser wallet (Solflare, Phantom, or Backpack) for Mainnet trading.');
+    throw new Error('Connect a Solana wallet extension for Mainnet trading.');
   }
   if (!serializedTxBase64) {
     throw new Error('Missing serialized transaction payload from execution router.');
@@ -579,7 +579,7 @@ export async function signAndSendSerializedBase64WithWallet({
  */
 export async function signOffchainMessageWithWallet(wallet, messageBytes) {
   if (!wallet || wallet.type !== 'extension') {
-    throw new Error('Connect a real Solana wallet (Solflare, Phantom, or Backpack) to sign.');
+    throw new Error('Connect a Solana wallet extension to sign.');
   }
   const bytes = messageBytes instanceof Uint8Array
     ? messageBytes

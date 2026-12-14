@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { SPOT_TOKEN_CATALOG } from '@katz/sdk';
 import { useKatz } from '../context/KatzContext';
 import {
   createFeedPostSigned,
@@ -46,11 +47,13 @@ export const FeedView = () => {
   const [posts, setPosts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterMarket, setFilterMarket] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all'); // 'all' | 'perps' | 'spot'
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [sort, setSort] = useState('latest');
 
   // Composer state
   const [postMarketId, setPostMarketId] = useState(activeMarket?.id || 'SOL-PERP');
+  const isSpotPost = String(postMarketId || '').toUpperCase().endsWith('-SPOT');
   const [side, setSide] = useState('LONG');
   const [leverage, setLeverage] = useState('10');
   const [handle, setHandle] = useState('');
@@ -115,7 +118,7 @@ export const FeedView = () => {
           handle: handle.trim(),
           marketId: postMarketId,
           side,
-          leverage: Number(leverage || 1),
+          leverage: isSpotPost ? 1 : Number(leverage || 1),
           body: clean,
           ...(attachPosMarket ? { attachPositionMarketId: attachPosMarket } : {})
         }
@@ -245,18 +248,27 @@ export const FeedView = () => {
               onChange={(e) => setPostMarketId(e.target.value)}
               className="katz-input px-2.5 py-2 rounded-lg text-white font-semibold cursor-pointer"
             >
-              {composerMarkets.map((m) => (
-                <option key={m.id} value={m.id} className="bg-[#0e1017] text-white">
-                  {formatPairText(m)}
-                </option>
-              ))}
+              <optgroup label="Perpetuals" className="bg-[#0e1017] text-zinc-400">
+                {composerMarkets.map((m) => (
+                  <option key={m.id} value={m.id} className="bg-[#0e1017] text-white">
+                    {formatPairText(m)}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Spot &amp; Tokenized Stocks" className="bg-[#0e1017] text-zinc-400">
+                {SPOT_TOKEN_CATALOG.filter((t) => t.symbol !== 'USDC').map((t) => (
+                  <option key={t.mint} value={`${t.symbol}-SPOT`} className="bg-[#0e1017] text-white">
+                    {t.symbol}/USDC Spot
+                  </option>
+                ))}
+              </optgroup>
             </select>
 
             <div className="flex rounded-lg bg-[#0e1017] p-0.5 font-bold">
               {[
-                { id: 'LONG', label: 'Long', activeCls: 'bg-emerald-500/20 text-emerald-300' },
+                { id: 'LONG', label: isSpotPost ? 'Bull' : 'Long', activeCls: 'bg-emerald-500/20 text-emerald-300' },
                 { id: 'NEUTRAL', label: 'Idea', activeCls: 'bg-white/[0.12] text-white' },
-                { id: 'SHORT', label: 'Short', activeCls: 'bg-rose-500/20 text-rose-300' }
+                { id: 'SHORT', label: isSpotPost ? 'Bear' : 'Short', activeCls: 'bg-rose-500/20 text-rose-300' }
               ].map((s) => (
                 <button
                   key={s.id}
@@ -271,7 +283,7 @@ export const FeedView = () => {
               ))}
             </div>
 
-            {side !== 'NEUTRAL' && (
+            {!isSpotPost && side !== 'NEUTRAL' && (
               <input
                 type="number"
                 min="1"
@@ -341,6 +353,28 @@ export const FeedView = () => {
             >
               {formatPairText(activeMarket)}
             </button>
+            <div className="flex rounded-lg bg-[#0e1017] p-0.5 font-semibold">
+              {[
+                { id: 'all', label: 'All' },
+                { id: 'perps', label: 'Perps' },
+                { id: 'spot', label: 'Spot' }
+              ].map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => {
+                    setCategoryFilter(c.id);
+                    if (c.id !== 'all') setFilterMarket('');
+                  }}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                    categoryFilter === c.id ? 'bg-white/[0.12] text-white' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={() => setVerifiedOnly((v) => !v)}
@@ -373,20 +407,32 @@ export const FeedView = () => {
         </div>
 
         {/* Feed Thread List */}
-        {loading ? (
-          <div className="katz-card rounded-2xl p-8 text-center text-xs text-zinc-500">Loading community threads...</div>
-        ) : posts.length === 0 ? (
-          <div className="katz-card rounded-2xl p-8 text-center space-y-2">
-            <div className="text-xs font-semibold text-zinc-300">No threads posted yet.</div>
-            <p className="text-[11px] text-zinc-500">
-              Be the first to share a setup or attach a live Cross-Margin position above.
-            </p>
-          </div>
-        ) : (
+        {(() => {
+          const visiblePosts = posts.filter((p) => {
+            const isSpot = String(p.marketId || '').toUpperCase().endsWith('-SPOT');
+            if (categoryFilter === 'spot') return isSpot;
+            if (categoryFilter === 'perps') return !isSpot;
+            return true;
+          });
+          if (loading) {
+            return <div className="katz-card rounded-2xl p-8 text-center text-xs text-zinc-500">Loading community threads...</div>;
+          }
+          if (visiblePosts.length === 0) {
+            return (
+              <div className="katz-card rounded-2xl p-8 text-center space-y-2">
+                <div className="text-xs font-semibold text-zinc-300">No threads posted yet.</div>
+                <p className="text-[11px] text-zinc-500">
+                  Be the first to share a setup or attach a live Cross-Margin position above.
+                </p>
+              </div>
+            );
+          }
+          return (
           <div className="space-y-3">
-            {posts.map((post) => {
+            {visiblePosts.map((post) => {
+              const postIsSpot = String(post.marketId || '').toUpperCase().endsWith('-SPOT');
               const m = markets.find((mk) => mk.id === post.marketId);
-              const iconSym = m?.symbol || (String(post.marketId || '').toUpperCase().endsWith('-SPOT') ? post.marketId.slice(0, -5) : 'SOL');
+              const iconSym = m?.symbol || (postIsSpot ? post.marketId.slice(0, -5) : 'SOL');
               const canDelete =
                 wallet.isConnected &&
                 (post.authorWallet === wallet.address || platformConfig.isAdmin);
@@ -414,7 +460,7 @@ export const FeedView = () => {
                             <span className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold ${
                               post.side === 'LONG' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
                             }`}>
-                              {post.side} {post.leverage}x
+                              {postIsSpot ? (post.side === 'LONG' ? 'BULL' : 'BEAR') : `${post.side} ${post.leverage}x`}
                             </span>
                           )}
                         </div>
@@ -545,7 +591,8 @@ export const FeedView = () => {
               );
             })}
           </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

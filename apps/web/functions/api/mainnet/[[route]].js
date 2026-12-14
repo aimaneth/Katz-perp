@@ -41,7 +41,7 @@ export async function onRequest(context) {
     }
     if (subAction === 'action' && request.method === 'POST') {
       const body = await request.json().catch(() => ({}));
-      const out = await handleMainnetPacificaActionPost(body, env);
+      const out = await handleMainnetPacificaActionPost(body, env, request.headers);
       return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
     }
   }
@@ -64,7 +64,7 @@ export async function onRequest(context) {
   }
   if (action === 'increase' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
-    const out = await handleMainnetIncreasePost(body);
+    const out = await handleMainnetIncreasePost(body, env, request.headers);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
   if (action === 'decrease' && request.method === 'POST') {

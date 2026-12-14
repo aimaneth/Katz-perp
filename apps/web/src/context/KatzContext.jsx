@@ -103,7 +103,7 @@ function loadSavedRpcSettings() {
 }
 
 export function KatzProvider({ children }) {
-  const [cluster, setCluster] = useState(() => import.meta.env.VITE_SOLANA_CLUSTER || 'devnet');
+  const [cluster, setCluster] = useState(() => import.meta.env.VITE_SOLANA_CLUSTER || 'mainnet-beta');
   const [rpcOverrides, setRpcOverrides] = useState(() => ({ ...ENV_OVERRIDES, ...loadSavedRpcSettings() }));
   const [activeView, setActiveView] = useState('trade'); // 'trade' | 'markets' | 'slab' | 'portfolio'
   const activeViewRef = useRef(activeView);
@@ -447,6 +447,10 @@ export function KatzProvider({ children }) {
     storageMode: 'memory'
   });
   const [accountProfile, setAccountProfile] = useState(null);
+  const platformConfigRef = useRef(platformConfig);
+  platformConfigRef.current = platformConfig;
+  const accountProfileRef = useRef(accountProfile);
+  accountProfileRef.current = accountProfile;
   const [siwsSession, setSiwsSession] = useState({ active: false, expiresAt: 0 });
   const [spotBalances, setSpotBalances] = useState({ sol: 0, tokens: [], loading: false, fetchedAt: 0 });
   const [activeSpotMint, setActiveSpotMint] = useState('Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh');
@@ -1143,7 +1147,13 @@ export function KatzProvider({ children }) {
         ? (async () => {
             driftLoadedRef.current = true;
             const pac = await import('../lib/pacificaEngine');
-            const snap = await pac.pacificaFetchAccountSnapshot(wallet.address);
+            const cfg = platformConfigRef.current || {};
+            const builderBps = Number(cfg.baseBuilderFeeBps || 0);
+            const builderOverride = {
+              builderCode: cfg.builderCode || '',
+              ...(builderBps > 0 ? { maxFeeRate: String(Number(Math.max(0.0001, builderBps / 10000).toFixed(6))) } : {})
+            };
+            const snap = await pac.pacificaFetchAccountSnapshot(wallet.address, builderOverride);
             const agent = pac.getPacificaAgentStatus(wallet.address);
             return {
               ...snap,
@@ -1342,7 +1352,7 @@ export function KatzProvider({ children }) {
         setIsDelegatedEr(false);
         pushToast(
           'Mainnet · Live Activated',
-          'Ephemeral Devnet signer cleared — connect Solflare, Phantom, or Backpack to trade real funds.',
+          'Ephemeral Devnet signer cleared — connect a Solana wallet extension to trade real funds.',
           'info'
         );
         return;
@@ -1969,7 +1979,7 @@ export function KatzProvider({ children }) {
 
       if (isMainnetDrift) {
         if (!wallet.isConnected || wallet.type !== 'extension') {
-          pushToast('Mainnet Wallet Required', 'Connect Solflare, Phantom, or Backpack to deposit USDC.', 'error');
+          pushToast('Mainnet Wallet Required', 'Connect a Solana wallet extension to deposit USDC.', 'error');
           setIsConnectModalOpen(true);
           return false;
         }
@@ -2078,7 +2088,7 @@ export function KatzProvider({ children }) {
 
       if (isMainnetDrift) {
         if (!wallet.isConnected || wallet.type !== 'extension') {
-          pushToast('Mainnet Wallet Required', 'Connect Solflare, Phantom, or Backpack to withdraw.', 'error');
+          pushToast('Mainnet Wallet Required', 'Connect a Solana wallet extension to withdraw.', 'error');
           setIsConnectModalOpen(true);
           return false;
         }
@@ -2293,7 +2303,13 @@ export function KatzProvider({ children }) {
     try {
       driftLoadedRef.current = true;
       const pac = await import('../lib/pacificaEngine');
-      await pac.pacificaApproveBuilderCode({ wallet });
+      const cfg = platformConfigRef.current || {};
+      const builderBps = Number(cfg.baseBuilderFeeBps || 0);
+      await pac.pacificaApproveBuilderCode({
+        wallet,
+        builderCode: cfg.builderCode || '',
+        maxFeeRate: builderBps > 0 ? String(Number(Math.max(0.0001, builderBps / 10000).toFixed(6))) : ''
+      });
       setExecutionLog((prev) => [
         {
           id: `builder-${Date.now()}`,
@@ -2372,7 +2388,7 @@ export function KatzProvider({ children }) {
   const executeCollateralSwap = useCallback(
     async ({ fromAsset, toAsset, amount, quote = null, slippageBps = 50 }) => {
       if (!wallet.isConnected || wallet.type !== 'extension') {
-        pushToast('Mainnet Wallet Required', 'Connect Solflare, Phantom, or Backpack to swap collateral.', 'error');
+        pushToast('Mainnet Wallet Required', 'Connect a Solana wallet extension to swap collateral.', 'error');
         setIsConnectModalOpen(true);
         return false;
       }
@@ -2489,9 +2505,43 @@ export function KatzProvider({ children }) {
         return false;
       }
 
+      if (isMainnetLive && !reduceOnly) {
+        const policy = platformConfigRef.current?.compliancePolicy;
+        if (policy) {
+          const productKey =
+            market?.complianceCategory ||
+            (market?.category === 'STOCKS' || market?.category === 'INDICES'
+              ? 'equity_perps'
+              : market?.category === 'COMMODITIES' || market?.category === 'FOREX'
+                ? 'commodity_fx_perps'
+                : 'crypto_perps');
+          const spec = policy.products?.[productKey];
+          const requiredTier = Number(spec?.minKycTier || 0);
+          const acct = accountProfileRef.current?.account;
+          const country = String(acct?.jurisdictionCountry || '').trim().toUpperCase();
+          if (country && Array.isArray(policy.blockedCountries) && policy.blockedCountries.includes(country)) {
+            pushToast(
+              'Jurisdiction Restricted',
+              `${spec?.label || market.pair} is unavailable in restricted jurisdiction (${country}).`,
+              'error'
+            );
+            return false;
+          }
+          const currentTier = acct?.kycStatus === 'approved' ? Number(acct.kycTier || 0) : 0;
+          if (requiredTier > 0 && currentTier < requiredTier) {
+            pushToast(
+              'Verification Required',
+              `${spec?.label || market.pair} requires Verification Tier ${requiredTier}. Complete onboarding in Portfolio.`,
+              'error'
+            );
+            return false;
+          }
+        }
+      }
+
       if (isMainnetDrift) {
         if (wallet.type !== 'extension') {
-          pushToast('Mainnet Wallet Required', 'Connect Solflare, Phantom, or Backpack to trade Mainnet.', 'error');
+          pushToast('Mainnet Wallet Required', 'Connect a Solana wallet extension to trade Mainnet.', 'error');
           setIsConnectModalOpen(true);
           return false;
         }
@@ -2583,7 +2633,7 @@ export function KatzProvider({ children }) {
 
       if (isMainnetJupiter) {
         if (wallet.type !== 'extension') {
-          pushToast('Mainnet Wallet Required', 'Connect Solflare, Phantom, or Backpack to trade Mainnet.', 'error');
+          pushToast('Mainnet Wallet Required', 'Connect a Solana wallet extension to trade Mainnet.', 'error');
           setIsConnectModalOpen(true);
           return false;
         }
@@ -2959,6 +3009,7 @@ export function KatzProvider({ children }) {
       networkStats.slot,
       clusterConfig.writeProvider,
       executeInstructionWithMode,
+      isMainnetLive,
       isMainnetDrift,
       driftAccount.userExists,
       driftAccount.margin?.availableBalance,

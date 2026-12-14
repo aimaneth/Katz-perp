@@ -998,6 +998,9 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     if (u.includes('/swap/v1/swap')) {
       return Response.json({ swapTransaction: 'SWAP_TX_B64', lastValidBlockHeight: 999 });
     }
+    if (u.includes('api.pacifica.fi/api/v1/orders/')) {
+      return Response.json({ success: true, data: { order_id: 90125 } });
+    }
     if (init?.method === 'POST') {
       const rpc = JSON.parse(init.body || '{}');
       if (rpc.method === 'getBalance') {
@@ -1182,13 +1185,43 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
           await signAuth(admin, 'admin_compliance_policy', {
             mode: 'hybrid_cedefi',
             kycProvider: 'sumsub',
-            products: { stock_spot: { label: 'Tokenized Stock Spot', minKycTier: 1 } }
+            products: {
+              stock_spot: { label: 'Tokenized Stock Spot', minKycTier: 1 },
+              equity_perps: { label: 'Stocks & Index Perps', minKycTier: 1 }
+            }
           })
         )
       }),
       env
     );
     assert.equal(policyRes.status, 200);
+
+    // Gated stock perp opening blocked with 403 while reduce_only close remains allowed!
+    const gatedPerpRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/pacifica/action', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          path: '/orders/create_market',
+          payload: { account: primary.pubB58, symbol: 'NVDA', amount: '1', side: 'bid', reduce_only: false, timestamp: Date.now(), signature: 'sig' }
+        })
+      }),
+      env
+    );
+    assert.equal(gatedPerpRes.status, 403);
+
+    const reduceOnlyPerpRes = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/mainnet/pacifica/action', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          path: '/orders/create_market',
+          payload: { account: primary.pubB58, symbol: 'NVDA', amount: '1', side: 'ask', reduce_only: true, timestamp: Date.now(), signature: 'sig' }
+        })
+      }),
+      env
+    );
+    assert.equal(reduceOnlyPerpRes.status, 200);
 
     const gatedSwapRes = await workerMod.default.fetch(
       new Request('https://katz-perp.example/api/mainnet/swap-tx', {
