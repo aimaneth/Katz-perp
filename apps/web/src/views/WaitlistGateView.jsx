@@ -10,15 +10,15 @@ import { HoloEmblemCanvas } from '../components/landing/HoloVisuals';
 const FAQ_ITEMS = [
   {
     q: 'Why is Katz gated behind an invite code?',
-    a: 'Genesis cohorts roll out in staged capacity waves so market makers, active perpetual traders, and institutional desks experience consistent execution quality.'
+    a: 'Genesis cohorts open terminal access in staged waves while fee tiers, referral tracking, and delegated Mainnet execution scale cleanly.'
   },
   {
     q: 'How is waitlist queue rank calculated?',
-    a: 'Queue priority weighs your declared monthly trading volume tier, whether you connect an active Solana address, and verified peer referrals (+50 points each).'
+    a: 'Queue priority scores your declared monthly volume band, whether you link a Solana wallet (+15 pts), and verified peer referrals (+50 pts each).'
   },
   {
     q: 'What can I trade once inside Katz?',
-    a: 'A single cross-margin vault powers perpetual futures across crypto, tokenized equities, and commodities alongside instant Solana spot routing.'
+    a: 'Trade 63 USDC cross-margin perpetual markets (crypto, stocks, indices, commodities, FX) plus wallet-native spot swaps, limit orders, and recurring DCA.'
   },
   {
     q: 'How do Admins unlock without a code?',
@@ -153,12 +153,12 @@ export const WaitlistGateView = () => {
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-extrabold tracking-[-0.03em] text-white">
-              Your Capital. Everywhere.
+              One Terminal. Perps, Spot &amp; Stocks.
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
               {accessState.granted
                 ? 'Your pass is verified on this browser. Enter the Katz Solana perpetuals and spot workstation.'
-                : 'Unified Solana perpetuals, instant spot execution, and equity markets. Request a genesis pass or unlock with your invite code.'}
+                : '63 USDC cross-margin perpetual markets, wallet-native spot swaps, limit & DCA, and tokenized equities. Request access or enter an invite code.'}
             </p>
           </div>
 
@@ -377,23 +377,23 @@ export const WaitlistGateView = () => {
                 <div className="space-y-5 text-sm text-zinc-300 leading-relaxed">
                   <div className="space-y-2">
                     <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-zinc-500">
-                      Protocol Overview
+                      Terminal Overview
                     </div>
                     <h3 className="text-2xl font-extrabold text-white tracking-tight">
-                      Modular Capital Efficiency on Solana.
+                      Perps, Spot &amp; Tokenized Stocks on Solana.
                     </h3>
                   </div>
                   <p className="text-xs sm:text-sm text-zinc-400">
-                    Katz eliminates multi-venue collateral silos. One non-custodial vault powers
-                    high-throughput perpetual futures, instant spot token swaps, and tokenized equity
-                    exposure inside a unified cross-margin risk engine.
+                    Katz brings 63 USDC cross-margin perpetual markets and direct wallet spot swaps,
+                    limit orders, and recurring DCA into one self-custodial terminal—backed by live
+                    5-tier volume fee discounts, verified trade threads, and 7-day SIWS sessions.
                   </p>
                   <div className="space-y-2.5">
                     {[
-                      { label: 'Execution Model', value: 'Sub-second Solana finality + SIWS sessions' },
-                      { label: 'Supported Markets', value: '50+ Perp, Spot & Equity Pairs' },
-                      { label: 'Custody', value: '100% Self-Custodial Wallet Signing' },
-                      { label: 'Access Control', value: 'Private Invite Pass & Priority Waitlist' }
+                      { label: 'Markets', value: '63 Perps + 32 Curated Spot & xStocks + Any SPL' },
+                      { label: 'Execution', value: 'USDC Cross-Margin Perps · Wallet Spot / Limit / DCA' },
+                      { label: 'Fee & Point Tiers', value: 'Bronze (5 bps) -> Diamond (0 bps, 3.0x pts)' },
+                      { label: 'Custody & Auth', value: 'Self-Custodial Wallets · 7-Day SIWS · CeDeFi Ready' }
                     ].map((row) => (
                       <div key={row.label} className="katz-recessed rounded-xl p-3.5">
                         <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-500">

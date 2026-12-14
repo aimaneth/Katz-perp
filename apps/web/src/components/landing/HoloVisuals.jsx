@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { ArrowRight, Layers, ShieldCheck, Zap } from 'lucide-react';
+import { ArrowRight, Trophy, Wallet, Zap } from 'lucide-react';
 
 /**
  * Sets local pointer coordinates (--hx, --hy) for subtle monochrome holo sheen.
@@ -251,149 +251,191 @@ export const HoloEmblemCanvas = ({ theme = 'dark', size = 148, className = '' })
 };
 
 /**
- * Monochrome 2-panel dot-matrix Liquidity Depth comparative chart.
+ * Monochrome dot-matrix breakdown of Katz's real Perps & Spot market coverage.
  */
-export const HoloDepthMatrix = () => {
-  const columns = 18;
-  const rows = 9;
+export const HoloMarketsMatrix = ({ perpCount = 63, spotCount = 32 }) => {
+  const perpGroups = [
+    { label: 'Crypto, Majors & Memes', count: 29, dots: 9 },
+    { label: 'Tokenized Stocks & Indices', count: 20, dots: 7 },
+    { label: 'Commodities & FX', count: 12, dots: 5 },
+    { label: 'Outcome & Macro Pairs', count: 2, dots: 3 }
+  ];
 
-  return (
-    <div className="katz-recessed rounded-2xl p-4 sm:p-5 space-y-4">
-      <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.16em] text-zinc-400 font-semibold">
-        <span>Orderbook Depth Profile</span>
-        <span className="tabular-nums text-zinc-300">0.8 bps Tight Spread</span>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-        {/* Katz Unified Execution */}
-        <div className="katz-holo-card rounded-xl p-3.5 space-y-2.5" onPointerMove={handleHoloPointerMove}>
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-bold text-white tracking-wide">Katz Engine</span>
-            <span className="text-zinc-300 font-mono tabular-nums">$50M+ Depth</span>
-          </div>
-          <div className="grid grid-cols-18 gap-1 items-end h-20" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-            {Array.from({ length: columns }).map((_, c) => {
-              const distFromMid = Math.abs(c - (columns - 1) / 2);
-              const density = Math.round(rows * (0.45 + 0.55 * (1 - distFromMid / (columns / 2))));
-              return (
-                <div key={c} className="flex flex-col-reverse gap-1 h-full justify-start">
-                  {Array.from({ length: rows }).map((__, r) => (
-                    <span
-                      key={r}
-                      className={`w-1.5 h-1.5 rounded-full mx-auto transition-opacity ${
-                        r < density
-                          ? distFromMid < 3.5
-                            ? 'bg-white'
-                            : 'bg-zinc-400/75'
-                          : 'bg-white/[0.06]'
-                      }`}
-                    />
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-          <p className="text-[11px] text-zinc-400 leading-relaxed">
-            Continuous bid/ask density across size tiers with zero isolated pool cliffs.
-          </p>
-        </div>
-
-        {/* Fragmented Venues */}
-        <div className="katz-recessed rounded-xl p-3.5 space-y-2.5 opacity-85">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-zinc-400 tracking-wide">Other Venues</span>
-            <span className="text-zinc-500 font-mono tabular-nums">Thin / Slippage</span>
-          </div>
-          <div className="grid gap-1 items-end h-20" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-            {Array.from({ length: columns }).map((_, c) => {
-              const distFromMid = Math.abs(c - (columns - 1) / 2);
-              const density = distFromMid < 2.2 ? 2 : Math.max(1, Math.round(rows * 0.38 * (1 - distFromMid / 12)));
-              return (
-                <div key={c} className="flex flex-col-reverse gap-1 h-full justify-start">
-                  {Array.from({ length: rows }).map((__, r) => (
-                    <span
-                      key={r}
-                      className={`w-1.5 h-1.5 rounded-full mx-auto ${
-                        r < density ? 'bg-zinc-500/55' : 'bg-white/[0.04]'
-                      }`}
-                    />
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-          <p className="text-[11px] text-zinc-500 leading-relaxed">
-            Wide gaps near mark price cause severe impact on institutional tickets.
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/**
- * Monochrome Capital Efficiency dot matrix comparing 1x Unified Margin vs 5 isolated venues.
- */
-export const HoloEfficiencyMatrix = () => {
-  const katzCells = 36;
-  const legacyBlocks = [
-    { label: 'Perps Vault', active: 6 },
-    { label: 'Spot Wallet', active: 4 },
-    { label: 'Equities Account', active: 3 },
-    { label: 'Idle Stable Reserve', active: 1 }
+  const spotModules = [
+    { label: 'Instant SPL Routing', tag: 'Any Mint', dots: 9 },
+    { label: 'Trigger Limit Orders', tag: 'On-Chain', dots: 8 },
+    { label: 'Recurring DCA Plans', tag: 'Automated', dots: 7 },
+    { label: 'Token-2022 Equities', tag: 'Spot xStocks', dots: 6 }
   ];
 
   return (
     <div className="katz-recessed rounded-2xl p-4 sm:p-5 space-y-4">
       <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.16em] text-zinc-400 font-semibold">
-        <span>Collateral Utilization</span>
-        <span className="tabular-nums text-zinc-300">100% Unified Backing</span>
+        <span>Real Terminal Market Coverage</span>
+        <span className="tabular-nums text-zinc-300">
+          {perpCount} Perps · {spotCount}+ Spot
+        </span>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-        <div className="katz-holo-card rounded-xl p-3.5 space-y-3" onPointerMove={handleHoloPointerMove}>
+        {/* Perps Matrix */}
+        <div className="katz-holo-card rounded-xl p-4 space-y-3" onPointerMove={handleHoloPointerMove}>
           <div className="flex items-center justify-between text-[11px]">
-            <span className="font-bold text-white">Katz Unified Vault</span>
-            <span className="font-mono text-zinc-200 tabular-nums">1.0x Margin Lock</span>
+            <span className="font-bold text-white tracking-wide">Cross-Margin Perps</span>
+            <span className="text-zinc-300 font-mono tabular-nums">USDC Margin</span>
           </div>
-          <div className="grid grid-cols-9 gap-1.5 py-1">
-            {Array.from({ length: katzCells }).map((_, i) => (
-              <span
-                key={i}
-                className={`w-2 h-2 rounded-full ${
-                  i < 33 ? 'bg-white shadow-[0_0_8px_rgba(255,255,255,0.28)]' : 'bg-zinc-400/50'
-                }`}
-              />
-            ))}
-          </div>
-          <p className="text-[11px] text-zinc-400 leading-relaxed">
-            One USDC, SOL, or tokenized equity deposit backs perps and instant spot routes concurrently.
-          </p>
-        </div>
-
-        <div className="katz-recessed rounded-xl p-3.5 space-y-2.5 opacity-85">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-zinc-400">Fragmented Accounts</span>
-            <span className="font-mono text-zinc-500 tabular-nums">4x Over-Collateralized</span>
-          </div>
-          <div className="space-y-2 py-0.5">
-            {legacyBlocks.map((b) => (
-              <div key={b.label} className="space-y-1">
-                <div className="flex justify-between text-[10px] text-zinc-500">
-                  <span>{b.label}</span>
-                  <span className="tabular-nums">{b.active * 11}% active</span>
+          <div className="space-y-2.5 pt-1">
+            {perpGroups.map((g) => (
+              <div key={g.label} className="space-y-1">
+                <div className="flex justify-between text-[10px] text-zinc-400">
+                  <span className="truncate">{g.label}</span>
+                  <span className="font-mono text-zinc-300 tabular-nums">{g.count} pairs</span>
                 </div>
                 <div className="grid grid-cols-9 gap-1">
                   {Array.from({ length: 9 }).map((_, idx) => (
                     <span
                       key={idx}
-                      className={`h-1.5 rounded-full ${idx < b.active ? 'bg-zinc-500' : 'bg-white/[0.04]'}`}
+                      className={`h-1.5 rounded-full ${
+                        idx < g.dots ? 'bg-white shadow-[0_0_6px_rgba(255,255,255,0.22)]' : 'bg-white/[0.05]'
+                      }`}
                     />
                   ))}
                 </div>
               </div>
             ))}
           </div>
+          <p className="text-[11px] text-zinc-400 leading-relaxed pt-1">
+            Deposited USDC collateral backs up to 50x leverage with delegated signing keys.
+          </p>
+        </div>
+
+        {/* Wallet Spot Matrix */}
+        <div className="katz-recessed rounded-xl p-4 space-y-3">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-bold text-white tracking-wide">Wallet-Native Spot</span>
+            <span className="text-zinc-400 font-mono tabular-nums">Self-Custody</span>
+          </div>
+          <div className="space-y-2.5 pt-1">
+            {spotModules.map((m) => (
+              <div key={m.label} className="space-y-1">
+                <div className="flex justify-between text-[10px] text-zinc-400">
+                  <span className="truncate">{m.label}</span>
+                  <span className="font-mono text-zinc-500">{m.tag}</span>
+                </div>
+                <div className="grid grid-cols-9 gap-1">
+                  {Array.from({ length: 9 }).map((_, idx) => (
+                    <span
+                      key={idx}
+                      className={`h-1.5 rounded-full ${idx < m.dots ? 'bg-zinc-300/80' : 'bg-white/[0.04]'}`}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <p className="text-[11px] text-zinc-500 leading-relaxed pt-1">
+            Executes straight from your Solana wallet—zero lockup or bridge steps needed.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const FALLBACK_FEE_TIERS = [
+  { name: 'Bronze', minVolumeUsd: 0, builderFeeBps: 5, swapFeeBps: 20, pointsMultiplier: 1.0 },
+  { name: 'Silver', minVolumeUsd: 50_000, builderFeeBps: 4, swapFeeBps: 15, pointsMultiplier: 1.25 },
+  { name: 'Gold', minVolumeUsd: 250_000, builderFeeBps: 3, swapFeeBps: 10, pointsMultiplier: 1.5 },
+  { name: 'Platinum', minVolumeUsd: 1_000_000, builderFeeBps: 2, swapFeeBps: 5, pointsMultiplier: 2.0 },
+  { name: 'Diamond', minVolumeUsd: 5_000_000, builderFeeBps: 0, swapFeeBps: 0, pointsMultiplier: 3.0 }
+];
+
+function formatVolThreshold(usd) {
+  const n = Number(usd || 0);
+  if (n <= 0) return '$0+';
+  if (n >= 1_000_000) return `$${n / 1_000_000}M+`;
+  if (n >= 1_000) return `$${Math.round(n / 1_000)}K+`;
+  return `$${n}`;
+}
+
+/**
+ * Monochrome 5-tier volume fee schedule & referral incentive visualizer backed by live platformConfig.
+ */
+export const HoloFeeTierMatrix = ({
+  feeTiers = FALLBACK_FEE_TIERS,
+  inviteeDiscountPct = 10,
+  kickbackPct = 20
+}) => {
+  const tiers = Array.isArray(feeTiers) && feeTiers.length ? feeTiers.slice(0, 5) : FALLBACK_FEE_TIERS;
+
+  return (
+    <div className="katz-recessed rounded-2xl p-4 sm:p-5 space-y-4">
+      <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.16em] text-zinc-400 font-semibold">
+        <span>Live Fee Tiers &amp; Rewards</span>
+        <span className="tabular-nums text-zinc-300">
+          {tiers[0]?.builderFeeBps ?? 5} → {tiers[tiers.length - 1]?.builderFeeBps ?? 0} bps Perps
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div className="katz-holo-card rounded-xl p-4 space-y-2.5" onPointerMove={handleHoloPointerMove}>
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-bold text-white">5 Volume Tiers</span>
+            <span className="font-mono text-zinc-400 tabular-nums">Perp / Swap / Pts</span>
+          </div>
+          <div className="space-y-2 pt-1">
+            {tiers.map((t, i) => {
+              const fillCount = Math.min(9, 3 + i * 1.5);
+              return (
+                <div key={t.name} className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-semibold text-zinc-200">
+                      {t.name}{' '}
+                      <span className="text-zinc-500 font-mono">({formatVolThreshold(t.minVolumeUsd)})</span>
+                    </span>
+                    <span className="font-mono text-zinc-300 tabular-nums">
+                      {t.builderFeeBps} / {t.swapFeeBps} bps · {t.pointsMultiplier}x
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-9 gap-1">
+                    {Array.from({ length: 9 }).map((_, idx) => (
+                      <span
+                        key={idx}
+                        className={`h-1.5 rounded-full ${
+                          idx < fillCount ? 'bg-white shadow-[0_0_6px_rgba(255,255,255,0.2)]' : 'bg-white/[0.05]'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="katz-recessed rounded-xl p-4 space-y-2.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-bold text-white">Account &amp; Referrals</span>
+            <span className="font-mono text-zinc-400 tabular-nums">Live Rules</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
+            <div className="katz-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
+              <div className="text-base font-bold font-mono tabular-nums text-white">{kickbackPct}%</div>
+              <div className="text-[10px] text-zinc-400">Referrer Kickback</div>
+            </div>
+            <div className="katz-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
+              <div className="text-base font-bold font-mono tabular-nums text-white">{inviteeDiscountPct}%</div>
+              <div className="text-[10px] text-zinc-400">Invitee Fee Discount</div>
+            </div>
+            <div className="katz-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
+              <div className="text-base font-bold font-mono tabular-nums text-white">7 Days</div>
+              <div className="text-[10px] text-zinc-400">SIWS Session Auth</div>
+            </div>
+            <div className="katz-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
+              <div className="text-base font-bold font-mono tabular-nums text-white">DeFi</div>
+              <div className="text-[10px] text-zinc-400">Multi-Wallet Account</div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -401,29 +443,29 @@ export const HoloEfficiencyMatrix = () => {
 };
 
 /**
- * Interactive 3-step monochrome architecture flow diagram.
+ * Interactive 3-step monochrome terminal flow diagram matching Katz's actual execution path.
  */
 export const HoloPortfolioDiagram = ({ activeStep = 0 }) => {
   const nodes = [
     {
       step: '01',
-      title: 'Deposit Once',
-      subtitle: 'USDC · SOL · JitoSOL · Stock Collateral',
-      icon: Layers,
-      metric: 'Single Vault PDA'
+      title: 'Connect & Authenticate',
+      subtitle: 'Wallet Standard · 7-Day SIWS · Multi-Wallet Linking',
+      icon: Wallet,
+      metric: 'Zero Popup Friction'
     },
     {
       step: '02',
-      title: 'Route Everywhere',
-      subtitle: 'Perpetual CLOB + Instant Multi-Hop Spot',
+      title: 'Trade Perps & Spot',
+      subtitle: '63 USDC Perp Markets + Wallet Spot Swaps / Limit / DCA',
       icon: Zap,
-      metric: 'Sub-Second Execution'
+      metric: 'One Unified Terminal'
     },
     {
       step: '03',
-      title: 'Settle On-Chain',
-      subtitle: 'Solana Finality · Verifiable Solvency H',
-      icon: ShieldCheck,
+      title: 'Earn Tiers & Share',
+      subtitle: '5 → 0 bps Volume Fees · Verified Feed · Ranks · MCP',
+      icon: Trophy,
       metric: '100% Self-Custody'
     }
   ];

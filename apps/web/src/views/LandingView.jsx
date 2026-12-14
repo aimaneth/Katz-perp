@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   ArrowUpRight,
+  Bot,
   Check,
   Copy,
   Globe,
   KeyRound,
   Layers,
   Lock,
+  MessageSquare,
   Moon,
   ShieldCheck,
   Sparkles,
@@ -22,8 +24,8 @@ import { formatCompactUsd, formatPairText, formatPrice, truncatePubkey } from '.
 import { formatUserError } from '../lib/errors';
 import { KatzMark } from '../components/ui/KatzMark';
 import {
-  HoloDepthMatrix,
-  HoloEfficiencyMatrix,
+  HoloFeeTierMatrix,
+  HoloMarketsMatrix,
   HoloPortfolioDiagram,
   HoloSkylineCanvas,
   HoloWaveFooterCanvas,
@@ -33,37 +35,37 @@ import {
 const PASS_CARDS = [
   {
     id: 'obsidian',
-    tier: 'Market Makers',
-    badge: 'PASS // 01',
-    title: 'Obsidian MM',
-    subtitle: 'Priority Queue & Zero-Friction Rebates',
-    perk: 'Direct vault margin allocation with sub-second settlement.',
-    presetRole: 'Market Maker',
-    presetVol: '$100M',
+    tier: 'Tier 01 · Entry Cohort',
+    badge: 'BRONZE // $0+ VOL',
+    title: 'Obsidian · Bronze',
+    subtitle: '5 bps Perp · 20 bps Swap · 1.0x Points',
+    perk: 'Immediate genesis queue onboarding across 63 perps and wallet spot.',
+    presetRole: 'Trader',
+    presetVol: '$100K',
     cardClass: 'katz-holo-pass-obsidian',
     rotateClass: 'md:-rotate-3 md:translate-y-4'
   },
   {
     id: 'titanium',
-    tier: 'Genesis Traders',
-    badge: 'PASS // 02',
-    title: 'Titanium Prime',
-    subtitle: 'Unified Perps, Spot & Equity Collateral',
-    perk: 'Guaranteed early access wave with referral priority multiplier.',
-    presetRole: 'Trader',
+    tier: 'Tier 03 · Active Desk',
+    badge: 'GOLD // $250K+ VOL',
+    title: 'Titanium · Gold',
+    subtitle: '3 bps Perp · 10 bps Swap · 1.5x Points',
+    perk: 'Lower builder fees plus 20% referral kickbacks & priority wave.',
+    presetRole: 'Market Maker',
     presetVol: '$10M',
     cardClass: 'katz-holo-pass-titanium',
     rotateClass: 'md:z-10 md:-translate-y-2'
   },
   {
     id: 'platinum',
-    tier: 'Institutions',
-    badge: 'PASS // 03',
-    title: 'Platinum Vault',
-    subtitle: 'Dedicated Risk Engine & Multi-Wallet Routing',
-    perk: 'Concierge onboarding, custom rate limits, and multi-sig custody.',
+    tier: 'Tier 05 · Institutional Size',
+    badge: 'DIAMOND // $5M+ VOL',
+    title: 'Platinum · Diamond',
+    subtitle: '0 bps Perp · 0 bps Swap · 3.0x Points',
+    perk: 'Zero platform builder/swap fees, multi-wallet sync & priority pass.',
     presetRole: 'Institutional',
-    presetVol: '$500M',
+    presetVol: '$100M',
     cardClass: 'katz-holo-pass-platinum',
     rotateClass: 'md:rotate-3 md:translate-y-4'
   }
@@ -96,18 +98,18 @@ const PRIMARY_VENUES = [
 const ARCH_STEPS = [
   {
     num: '01',
-    title: 'Deposit Once',
-    desc: 'Fund a single Solana cross-margin vault with USDC, SOL, JitoSOL, or supported tokenized stocks.'
+    title: 'Connect & Authenticate',
+    desc: 'Connect any Solana Wallet Standard extension, sign one 7-day SIWS session, and optionally link secondary wallets.'
   },
   {
     num: '02',
-    title: 'Route Everywhere',
-    desc: 'Allocate margin instantaneously across perpetual orderbooks, instant spot swaps, and synthetic indices.'
+    title: 'Trade Perps & Spot',
+    desc: 'Allocate USDC cross-margin across 63 perpetual markets, or execute Spot swaps, limit orders, and DCA from your wallet.'
   },
   {
     num: '03',
-    title: 'Settle On-Chain',
-    desc: 'Every balance change, funding update, and solvency check resolves transparently on Solana.'
+    title: 'Earn Tiers & Share',
+    desc: 'Scale volume from 5 bps down to 0 bps, earn 20% referral kickbacks, and share verified trades on the Katz Feed.'
   }
 ];
 
@@ -128,6 +130,7 @@ export const LandingView = () => {
     setActiveMarketId,
     navigateRoute,
     accessState,
+    platformConfig,
     waitlistRefCode,
     pushToast
   } = useKatz();
@@ -286,21 +289,21 @@ export const LandingView = () => {
                 onClick={() => scrollToEl('passes-section')}
                 className="hover:text-white transition-colors cursor-pointer"
               >
-                Passes
+                Tiers
               </button>
               <button
                 type="button"
                 onClick={() => scrollToEl('depth-section')}
                 className="hover:text-white transition-colors cursor-pointer"
               >
-                Liquidity
+                Markets
               </button>
               <button
                 type="button"
                 onClick={() => scrollToEl('architecture-section')}
                 className="hover:text-white transition-colors cursor-pointer"
               >
-                Architecture
+                Workflow
               </button>
               <button
                 type="button"
@@ -371,14 +374,14 @@ export const LandingView = () => {
             </div>
 
             <h1 className="text-4xl sm:text-6xl md:text-[68px] font-extrabold tracking-[-0.035em] leading-[1.02] text-white">
-              Your Capital.
+              One Terminal.
               <br />
-              <span className="text-zinc-400">Everywhere.</span>
+              <span className="text-zinc-400">Perps, Spot &amp; Stocks.</span>
             </h1>
 
             <p className="text-sm sm:text-base text-zinc-400 max-w-xl mx-auto leading-relaxed">
-              Perpetuals, instant Solana spot swaps, and tokenized equities inside one borderless
-              cross-margin execution engine. Zero fragmented pools.
+              63 USDC cross-margin perpetual markets, wallet-native spot swaps, limit orders, and
+              recurring DCA across crypto, commodities, FX, and tokenized equities on Solana.
             </p>
 
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -469,19 +472,19 @@ export const LandingView = () => {
         </div>
       </section>
 
-      {/* Claim Your Pass — Fanned Anodized Monochrome Keycards */}
+      {/* Access Cohort & Volume Fee Tiers */}
       <section id="passes-section" className="py-20 sm:py-28">
         <div className="max-w-6xl mx-auto px-4 sm:px-8 space-y-12">
           <div className="max-w-2xl mx-auto text-center space-y-3">
             <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
-              Genesis Onboarding
+              Genesis Access &amp; Fee Tiers
             </span>
             <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white">
               Claim Your Pass.
             </h2>
             <p className="text-sm text-zinc-400">
-              Access rolls out by cohort priority, verified wallet history, and referral score. Select
-              a profile below to pre-configure your application.
+              Waitlist cohorts gate initial onboarding while trading volume automatically compresses
+              fees from Bronze (5 bps) down to Diamond (0 bps). Select a tier below to apply.
             </p>
           </div>
 
@@ -535,88 +538,96 @@ export const LandingView = () => {
       {/* Editorial Comparative Sections */}
       <section id="depth-section" className="py-16 sm:py-24">
         <div className="max-w-6xl mx-auto px-4 sm:px-8 space-y-24">
-          {/* 01 Unified Liquidity */}
+          {/* 01 Multi-Asset Execution */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
             <div className="lg:col-span-5 space-y-4">
               <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
-                01 // Execution Liquidity
+                01 // Multi-Asset Execution
               </span>
               <h3 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
-                Deep liquidity. Zero fragmented pools.
+                {markets.length || 63} perpetuals. Any Solana spot token.
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
-                Katz consolidates perpetual orderbooks, instant spot routing, and tokenized equity
-                liquidity inside one deterministic execution surface. Large tickets clear near oracle
-                mark price without chasing fractured AMMs.
+                Trade crypto, tokenized stocks, indices, commodities, and FX under one USDC
+                cross-margin engine—or swap any SPL token, place trigger limits, and automate
+                recurring DCA directly from your connected wallet.
               </p>
               <div className="grid grid-cols-2 gap-3 pt-2">
                 <div className="katz-recessed rounded-xl p-3.5">
-                  <div className="text-lg font-bold font-mono tabular-nums text-white">&lt; 400ms</div>
-                  <div className="text-[11px] text-zinc-500">Median Solana Settlement</div>
+                  <div className="text-lg font-bold font-mono tabular-nums text-white">
+                    {markets.length || 63} Markets
+                  </div>
+                  <div className="text-[11px] text-zinc-500">Cross-Margin Perps</div>
                 </div>
                 <div className="katz-recessed rounded-xl p-3.5">
-                  <div className="text-lg font-bold font-mono tabular-nums text-white">50+ Markets</div>
-                  <div className="text-[11px] text-zinc-500">Crypto, Stocks &amp; Macro</div>
+                  <div className="text-lg font-bold font-mono tabular-nums text-white">32+ Spot</div>
+                  <div className="text-[11px] text-zinc-500">Stocks, Stables &amp; SPL</div>
                 </div>
               </div>
             </div>
             <div className="lg:col-span-7">
-              <HoloDepthMatrix />
+              <HoloMarketsMatrix perpCount={markets.length || 63} spotCount={32} />
             </div>
           </div>
 
-          {/* 02 Capital Efficiency */}
+          {/* 02 Dynamic Fee Compression & Referral Split */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
             <div className="lg:col-span-7 order-2 lg:order-1">
-              <HoloEfficiencyMatrix />
+              <HoloFeeTierMatrix
+                feeTiers={platformConfig?.feeTiers}
+                inviteeDiscountPct={platformConfig?.referralInviteeDiscountPct ?? 10}
+                kickbackPct={platformConfig?.referralKickbackPct ?? 20}
+              />
             </div>
             <div className="lg:col-span-5 order-1 lg:order-2 space-y-4">
               <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
-                02 // Cross-Margin Velocity
+                02 // Fee Tiers &amp; Accounts
               </span>
               <h3 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
-                One vault. Infinite flexibility.
+                Volume compresses fees down to zero.
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
-                Stop parking duplicate USDC across four unconnected venues. Katz nets delta exposure,
-                cross-collateralizes yield-bearing SOL, and enforces real-time Haircut Ratio solvency
-                math on-chain.
+                Every filled perpetual and spot order feeds Katz&apos;s live 5-tier leaderboard
+                engine—cutting platform builder and swap fees while multiplying season points up to
+                3.0x under one multi-wallet SIWS account.
               </p>
               <div className="grid grid-cols-2 gap-3 pt-2">
                 <div className="katz-recessed rounded-xl p-3.5">
-                  <div className="text-lg font-bold font-mono tabular-nums text-white">1 Vault</div>
-                  <div className="text-[11px] text-zinc-500">Unified Account Equity</div>
+                  <div className="text-lg font-bold font-mono tabular-nums text-white">5 → 0 bps</div>
+                  <div className="text-[11px] text-zinc-500">Bronze to Diamond Perps</div>
                 </div>
                 <div className="katz-recessed rounded-xl p-3.5">
-                  <div className="text-lg font-bold font-mono tabular-nums text-white">100% DeFi</div>
-                  <div className="text-[11px] text-zinc-500">Optional CeDeFi Tiering</div>
+                  <div className="text-lg font-bold font-mono tabular-nums text-white">
+                    {platformConfig?.referralKickbackPct ?? 20}% / {platformConfig?.referralInviteeDiscountPct ?? 10}%
+                  </div>
+                  <div className="text-[11px] text-zinc-500">Kickback / Invitee Split</div>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* 4 Modular Holo Pillars */}
+          {/* 4 Real Modular Feature Pillars */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {[
               {
                 icon: Layers,
-                title: 'Unified Vault Margin',
-                body: 'Post USDC, SOL, JitoSOL, or spot assets once to back directional and hedged strategies.'
+                title: 'USDC Cross-Margin Perps',
+                body: 'Deposit USDC ($10 min) once to margin crypto, tokenized stocks, commodities, and FX up to 50x.'
               },
               {
                 icon: Zap,
-                title: 'Perps + Spot + Stocks',
-                body: 'Trade perpetual futures, instant spot swaps, and synthetic stock exposure in one UI.'
+                title: 'Spot Swaps, Limit & DCA',
+                body: 'Self-custodial wallet swaps, on-chain trigger limit orders, and automated recurring DCA schedules.'
               },
               {
-                icon: Sparkles,
-                title: 'Zero Session Friction',
-                body: 'SIWS authentication + delegated trading session keys remove repeated signature popups.'
+                icon: MessageSquare,
+                title: 'Verified Feed & Ranks',
+                body: 'Share thesis threads with live position verification alongside real-time volume and PnL leaderboards.'
               },
               {
-                icon: ShieldCheck,
-                title: 'Verifiable Solvency',
-                body: 'Every fill, funding epoch, and compliance attestation anchors transparently on Solana.'
+                icon: Bot,
+                title: 'SIWS Account & MCP',
+                body: '7-day SIWS authentication, secondary wallet linking, Solana Blinks, and AI MCP server endpoints.'
               }
             ].map((item) => {
               const Icon = item.icon;
@@ -1019,34 +1030,35 @@ export const LandingView = () => {
                 <span>Katz Protocol</span>
               </div>
               <p className="text-zinc-500 leading-relaxed">
-                Modular cross-margin execution for Solana perpetuals, instant spot, and equities.
+                Solana trading terminal for 63 USDC perpetuals, wallet spot swaps, limit/DCA, and
+                tokenized stocks.
               </p>
             </div>
 
             <div className="space-y-2.5">
               <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-zinc-400">
-                Execution
+                Terminal
               </div>
               <button
                 type="button"
                 onClick={() => scrollToEl('passes-section')}
                 className="block text-zinc-500 hover:text-white cursor-pointer"
               >
-                Access Passes
+                Fee Tiers
               </button>
               <button
                 type="button"
                 onClick={() => scrollToEl('depth-section')}
                 className="block text-zinc-500 hover:text-white cursor-pointer"
               >
-                Unified Depth
+                63 Perps + Spot
               </button>
               <button
                 type="button"
                 onClick={() => scrollToEl('architecture-section')}
                 className="block text-zinc-500 hover:text-white cursor-pointer"
               >
-                Vault Topology
+                How It Works
               </button>
             </div>
 
@@ -1096,7 +1108,7 @@ export const LandingView = () => {
               GM SOLANA.
             </div>
             <div className="text-[11px] font-mono text-zinc-500">
-              KATZ // ZERO FRAGMENTATION EXECUTION
+              KATZ // PERPS, SPOT &amp; STOCKS ON SOLANA
             </div>
           </div>
         </div>
