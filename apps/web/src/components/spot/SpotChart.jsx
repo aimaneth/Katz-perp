@@ -263,7 +263,7 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
       }
     };
 
-    const cached = !forceFetch ? getCachedSpotCandles(selectedToken.mint, interval, 180) : null;
+    const cached = !forceFetch ? getCachedSpotCandles(selectedToken.mint, interval, 300) : null;
     if (cached && Array.isArray(cached.candles) && cached.candles.length > 0) {
       setCandlesLoading(false);
       setCandlesError('');
@@ -274,7 +274,7 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
     setCandlesLoading(true);
     setHasEmptyCandles(false);
     setCandlesError('');
-    fetchSpotCandlesData(selectedToken.mint, interval, 180, { force: forceFetch })
+    fetchSpotCandlesData(selectedToken.mint, interval, 300, { force: forceFetch })
       .then((res) => {
         if (cancelled || !chartRef.current) return;
         const rows = Array.isArray(res?.candles) ? res.candles : [];

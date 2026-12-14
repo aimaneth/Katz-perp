@@ -65,6 +65,7 @@ import {
   fetchLiveOrderBook,
   fetchLiveRecentTrades,
   fetchMainnetSwapQuote,
+  fetchMarketCandlesWithSource,
   fetchPacificaAccountSnapshot,
   findMarket,
   formatPacificaStep,
@@ -825,4 +826,25 @@ test('SPOT_TOKEN_CATALOG perpMarketId links all exist and Spot OHLCV normalize/a
   assert.equal(agg4h[0].close, 109);
   assert.equal(agg4h[0].volume, 35);
   assert.equal(typeof resetSpotEngineCachesForTests, 'function');
+});
+
+test('Mainnet markets never return synthetic Offline Fallback candles and all 61 carry live OHLCV feeds', async () => {
+  const mainnet = KATZ_MARKETS.filter((m) => m.marketKind === 0);
+  assert.equal(mainnet.length, 61);
+  for (const m of mainnet) {
+    assert.ok(
+      m.pacificaSymbol || m.okxInstId || m.hlCoin || m.yahooSymbol,
+      `Mainnet market ${m.id} missing live OHLCV source identifier`
+    );
+  }
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('offline', { status: 503 });
+  try {
+    const res = await fetchMarketCandlesWithSource(findMarket('NVDA-PERP'), '1h', 120);
+    assert.equal(res.source, 'Unavailable');
+    assert.deepEqual(res.candles, []);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

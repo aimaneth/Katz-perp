@@ -11,7 +11,7 @@ import { fetchMarketCandles } from '@katz/sdk';
 import { useKatz } from '../../context/KatzContext';
 import { calcBollingerBands, calcEMA, calcVWAP } from '../../lib/chartIndicators';
 import { formatPairText, formatPrice } from '../../lib/format';
-import { CandlestickChart, LineChart as LineChartIcon, Activity, Maximize2, Minimize2, Pencil } from 'lucide-react';
+import { CandlestickChart, LineChart as LineChartIcon, Activity, Maximize2, Minimize2, Pencil, RefreshCw } from 'lucide-react';
 import ChartDrawingOverlay from './ChartDrawingOverlay';
 
 const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1D'];
@@ -59,11 +59,16 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
   const priceLinesRef = useRef([]);
   const candlesRef = useRef([]);
   const indicatorsMenuRef = useRef(null);
+  const lastReloadNonceRef = useRef(0);
 
   const [interval, setIntervalState] = useState('1h');
   const [chartType, setChartType] = useState('candles'); // 'candles' | 'area'
   const [showIndicatorsMenu, setShowIndicatorsMenu] = useState(false);
   const [showPosLines, setShowPosLines] = useState(true);
+  const [candlesLoading, setCandlesLoading] = useState(false);
+  const [hasEmptyCandles, setHasEmptyCandles] = useState(false);
+  const [candlesError, setCandlesError] = useState('');
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [seriesVersion, setSeriesVersion] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [mobileDrawOpen, setMobileDrawOpen] = useState(false);
@@ -184,6 +189,9 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
     let cancelled = false;
     setHoverCandle(null);
 
+    const forceFetch = reloadNonce !== lastReloadNonceRef.current;
+    lastReloadNonceRef.current = reloadNonce;
+
     const clearOldSeries = () => {
       if (mainSeriesRef.current) {
         try { chart.removeSeries(mainSeriesRef.current); } catch {}
@@ -225,10 +233,12 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
             });
 
       mainSeriesRef.current = mainSeries;
-      if (chartType === 'area') {
-        mainSeries.setData(candles.map((c) => ({ time: c.time, value: c.close })));
-      } else {
-        mainSeries.setData(candles);
+      if (candles.length > 0) {
+        if (chartType === 'area') {
+          mainSeries.setData(candles.map((c) => ({ time: c.time, value: c.close })));
+        } else {
+          mainSeries.setData(candles);
+        }
       }
       setSeriesVersion((v) => v + 1);
 
@@ -237,59 +247,82 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
         priceScaleId: ''
       });
       volSeries.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
-      volSeries.setData(
-        candles.map((c) => ({
-          time: c.time,
-          value: c.volume,
-          color: c.close >= c.open ? 'rgba(16,185,129,0.22)' : 'rgba(244,63,94,0.22)'
-        }))
-      );
+      if (candles.length > 0) {
+        volSeries.setData(
+          candles.map((c) => ({
+            time: c.time,
+            value: c.volume,
+            color: c.close >= c.open ? 'rgba(16,185,129,0.22)' : 'rgba(244,63,94,0.22)'
+          }))
+        );
+      }
       volSeriesRef.current = volSeries;
 
-      // Render enabled indicators cleanly in high-contrast tones for active theme
-      const addLine = (data, color, lineWidth = 1) => {
-        const ls = chart.addSeries(LineSeries, { color, lineWidth, priceLineVisible: false, lastValueVisible: false });
-        ls.setData(data);
-        indicatorSeriesRef.current.push(ls);
-      };
-      if (indicators.ema9) addLine(calcEMA(candles, 9), isLight ? '#18181b' : '#f4f4f5', 1);
-      if (indicators.ema21) addLine(calcEMA(candles, 21), isLight ? '#52525b' : '#a1a1aa', 1);
-      if (indicators.ema50) addLine(calcEMA(candles, 50), isLight ? '#71717a' : '#71717a', 1);
-      if (indicators.vwap) addLine(calcVWAP(candles), isLight ? '#0369a1' : '#d4d4d8', 1);
-      if (indicators.bb) {
-        const bb = calcBollingerBands(candles, 20, 2);
-        addLine(bb.upper, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
-        addLine(bb.lower, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
-      }
+      if (candles.length > 0) {
+        const addLine = (data, color, lineWidth = 1) => {
+          const ls = chart.addSeries(LineSeries, { color, lineWidth, priceLineVisible: false, lastValueVisible: false });
+          ls.setData(data);
+          indicatorSeriesRef.current.push(ls);
+        };
+        if (indicators.ema9) addLine(calcEMA(candles, 9), isLight ? '#18181b' : '#f4f4f5', 1);
+        if (indicators.ema21) addLine(calcEMA(candles, 21), isLight ? '#52525b' : '#a1a1aa', 1);
+        if (indicators.ema50) addLine(calcEMA(candles, 50), isLight ? '#71717a' : '#71717a', 1);
+        if (indicators.vwap) addLine(calcVWAP(candles), isLight ? '#0369a1' : '#d4d4d8', 1);
+        if (indicators.bb) {
+          const bb = calcBollingerBands(candles, 20, 2);
+          addLine(bb.upper, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
+          addLine(bb.lower, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
+        }
 
-      const total = candles.length;
-      if (total > 120) {
-        chart.timeScale().setVisibleLogicalRange({ from: total - 120, to: total + 4 });
+        const total = candles.length;
+        if (total > 120) {
+          chart.timeScale().setVisibleLogicalRange({ from: total - 120, to: total + 4 });
+        } else {
+          chart.timeScale().fitContent();
+        }
+        setHasEmptyCandles(false);
+        setCandlesError('');
       } else {
-        chart.timeScale().fitContent();
+        setHasEmptyCandles(true);
       }
     };
 
-    const cached = getCachedPerpCandles(activeMarket.id, interval);
+    const cached = !forceFetch ? getCachedPerpCandles(activeMarket.id, interval) : null;
     if (cached && cached.length > 0) {
+      setCandlesLoading(false);
+      setCandlesError('');
       renderPerpSeries(cached);
       return undefined;
     }
 
+    setCandlesLoading(true);
+    setHasEmptyCandles(false);
+    setCandlesError('');
     (async () => {
-      const candles = await fetchMarketCandles(activeMarket, interval, 300, {
-        ...(apiAvailable ? { apiBase: '' } : {}),
-        ...(livePx > 0 ? { livePrice: livePx } : {})
-      });
-      if (cancelled || !chartRef.current) return;
-      setCachedPerpCandles(activeMarket.id, interval, candles);
-      renderPerpSeries(candles);
+      try {
+        const candles = await fetchMarketCandles(activeMarket, interval, 300, {
+          ...(apiAvailable ? { apiBase: '' } : {}),
+          ...(livePx > 0 ? { livePrice: livePx } : {})
+        });
+        if (cancelled || !chartRef.current) return;
+        const rows = Array.isArray(candles) ? candles : [];
+        if (rows.length > 0) setCachedPerpCandles(activeMarket.id, interval, rows);
+        renderPerpSeries(rows);
+      } catch (err) {
+        if (cancelled || !chartRef.current) return;
+        candlesRef.current = [];
+        clearOldSeries();
+        setHasEmptyCandles(true);
+        setCandlesError(err?.message || 'Unable to load chart feed');
+      } finally {
+        if (!cancelled) setCandlesLoading(false);
+      }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [activeMarket?.id, interval, chartType, indicators, isLight]);
+  }, [activeMarket?.id, interval, chartType, indicators, isLight, reloadNonce]);
 
   // Update last candle live only once a verified live price tick arrives
   useEffect(() => {
@@ -455,6 +488,8 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
             <Pencil className="w-3 h-3" />
             <span>Draw</span>
           </button>
+
+          {candlesLoading && <span className="text-[10px] text-zinc-500 ml-1">Loading...</span>}
         </div>
 
         <button
@@ -494,7 +529,33 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
         mobileOpen={mobileDrawOpen}
         onCloseMobile={() => setMobileDrawOpen(false)}
       >
-        <div ref={containerRef} className="w-full h-full relative" />
+        <div className="w-full h-full relative">
+          <div ref={containerRef} className="w-full h-full relative" />
+          {!candlesLoading && (hasEmptyCandles || candlesError) && (
+            <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-auto">
+              <div className="katz-panel rounded-2xl px-5 py-4 text-center space-y-2.5 max-w-xs">
+                <div className="text-xs font-extrabold text-white">
+                  {formatPairText(activeMarket)} Chart Unavailable
+                </div>
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
+                  {candlesError
+                    ? candlesError
+                    : livePx > 0
+                      ? `Live mark price is $${formatPrice(livePx)}. Waiting for historical feed on this interval.`
+                      : `No live historical OHLCV bars returned yet for ${formatPairText(activeMarket)}.`}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setReloadNonce((n) => n + 1)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-bold cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry Chart</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </ChartDrawingOverlay>
     </div>
   );

@@ -27,13 +27,93 @@ export function base64ToBytes(b64) {
 }
 
 const standardWallets = new Map();
+const walletChangeListeners = new Set();
 let standardDiscoveryBound = false;
+
+const KNOWN_WALLET_META = {
+  solflare: {
+    name: 'Solflare',
+    icon: '/wallets/solflare.svg',
+    note: 'Primary Solana Wallet',
+    installUrl: 'https://solflare.com'
+  },
+  phantom: {
+    name: 'Phantom',
+    icon: '/wallets/phantom.svg',
+    note: 'Solana Wallet',
+    installUrl: 'https://phantom.app'
+  },
+  backpack: {
+    name: 'Backpack',
+    icon: '/wallets/backpack.png',
+    note: 'xNFT Wallet',
+    installUrl: 'https://backpack.app'
+  },
+  coinbase: {
+    name: 'Coinbase Wallet',
+    icon: '/wallets/coinbase.svg',
+    note: 'Solana Wallet',
+    installUrl: 'https://www.coinbase.com/wallet'
+  },
+  trust: {
+    name: 'Trust Wallet',
+    icon: '/wallets/trust.svg',
+    note: 'Multi-Chain Wallet',
+    installUrl: 'https://trustwallet.com'
+  },
+  okx: {
+    name: 'OKX Wallet',
+    icon: '/wallets/okx.png',
+    note: 'Web3 Wallet',
+    installUrl: 'https://www.okx.com/web3'
+  },
+  glow: {
+    name: 'Glow',
+    icon: '/wallets/glow.png',
+    note: 'Solana Wallet',
+    installUrl: 'https://glow.app'
+  },
+  nightly: {
+    name: 'Nightly',
+    icon: '/wallets/nightly.svg',
+    note: 'Solana Wallet',
+    installUrl: 'https://nightly.app'
+  }
+};
+
+const PRIORITY_ORDER = ['solflare', 'phantom', 'backpack', 'coinbase', 'trust', 'okx', 'glow', 'nightly'];
+const SUGGESTED_UNINSTALLED = ['solflare', 'phantom', 'backpack', 'coinbase', 'trust', 'okx'];
+
+function normalizeWalletKey(nameOrId = '') {
+  const raw = String(nameOrId || '').trim().toLowerCase();
+  if (!raw) return '';
+  if (raw.includes('solflare')) return 'solflare';
+  if (raw.includes('phantom')) return 'phantom';
+  if (raw.includes('backpack')) return 'backpack';
+  if (raw.includes('coinbase')) return 'coinbase';
+  if (raw.includes('trust')) return 'trust';
+  if (raw.includes('okx')) return 'okx';
+  if (raw.includes('glow')) return 'glow';
+  if (raw.includes('nightly')) return 'nightly';
+  return raw.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || raw;
+}
+
+function notifyWalletListeners() {
+  for (const fn of walletChangeListeners) {
+    try {
+      fn();
+    } catch {
+      // ignore subscriber failure
+    }
+  }
+}
 
 function registerStandardWallet(wallet) {
   if (!wallet?.name || !wallet?.features) return;
   const hasSolana = Object.keys(wallet.features).some((k) => k.startsWith('solana:'));
   if (hasSolana) {
-    standardWallets.set(String(wallet.name).toLowerCase(), wallet);
+    standardWallets.set(normalizeWalletKey(wallet.name), wallet);
+    notifyWalletListeners();
   }
 }
 
@@ -42,7 +122,6 @@ function ensureWalletStandardDiscovery() {
   standardDiscoveryBound = true;
   const api = {
     register(...wallets) {
-      const listeners = [];
       for (const w of wallets) {
         if (typeof w === 'function') {
           try {
@@ -54,7 +133,7 @@ function ensureWalletStandardDiscovery() {
           registerStandardWallet(w);
         }
       }
-      return () => listeners.forEach((fn) => fn());
+      return () => {};
     }
   };
   try {
@@ -71,9 +150,18 @@ function ensureWalletStandardDiscovery() {
   }
 }
 
+export function subscribeSolanaWallets(listener) {
+  if (typeof window === 'undefined' || typeof listener !== 'function') return () => {};
+  ensureWalletStandardDiscovery();
+  walletChangeListeners.add(listener);
+  return () => {
+    walletChangeListeners.delete(listener);
+  };
+}
+
 function findMatchingStandardWallet(nameOrId) {
   ensureWalletStandardDiscovery();
-  const key = String(nameOrId || '').trim().toLowerCase();
+  const key = normalizeWalletKey(nameOrId);
   if (!key) return null;
   if (standardWallets.has(key)) return standardWallets.get(key);
   for (const [k, w] of standardWallets.entries()) {
@@ -82,49 +170,88 @@ function findMatchingStandardWallet(nameOrId) {
   return null;
 }
 
+function detectLegacyProviders() {
+  const map = new Map();
+  if (window.solflare?.isSolflare) map.set('solflare', window.solflare);
+  if (window.phantom?.solana?.isPhantom) map.set('phantom', window.phantom.solana);
+  const backpack = window.backpack?.isBackpack ? window.backpack : window.xnft?.solana || null;
+  if (backpack) map.set('backpack', backpack);
+  if (window.coinbaseSolana) map.set('coinbase', window.coinbaseSolana);
+  if (window.trustwallet?.solana) map.set('trust', window.trustwallet.solana);
+  if (window.okxwallet?.solana) map.set('okx', window.okxwallet.solana);
+  if (window.glow) map.set('glow', window.glow);
+  if (window.nightly?.solana) map.set('nightly', window.nightly.solana);
+  if (window.solana?.isBraveWallet) map.set('brave', window.solana);
+  return map;
+}
+
 /**
- * Discovers installed Solana Wallet Standard & legacy extension providers,
- * prioritizing Solflare first, followed by Phantom and Backpack.
+ * Discovers all installed Solana Wallet Standard & legacy extension providers,
+ * using extension-injected icons first and verified brand logos as fallback.
  */
 export function discoverSolanaWallets() {
   if (typeof window === 'undefined') return [];
   ensureWalletStandardDiscovery();
-  const found = [];
+  const legacyMap = detectLegacyProviders();
+  const byKey = new Map();
 
-  const solflare = window.solflare?.isSolflare ? window.solflare : null;
-  const solflareStd = findMatchingStandardWallet('solflare');
-  found.push({
-    id: 'solflare',
-    name: 'Solflare',
-    installed: Boolean(solflare || solflareStd),
-    provider: solflare,
-    standardWallet: solflareStd,
-    note: 'Primary Solana Wallet'
+  for (const [key, stdWallet] of standardWallets.entries()) {
+    const meta = KNOWN_WALLET_META[key];
+    const provider = legacyMap.get(key) || null;
+    byKey.set(key, {
+      id: key,
+      name: stdWallet.name || meta?.name || key,
+      icon: stdWallet.icon || provider?.icon || meta?.icon || '',
+      installed: true,
+      provider,
+      standardWallet: stdWallet,
+      note: meta?.note || 'Wallet Standard',
+      installUrl: meta?.installUrl || ''
+    });
+  }
+
+  for (const [key, provider] of legacyMap.entries()) {
+    if (byKey.has(key)) continue;
+    const meta = KNOWN_WALLET_META[key];
+    const stdWallet = findMatchingStandardWallet(key);
+    byKey.set(key, {
+      id: key,
+      name: meta?.name || key.charAt(0).toUpperCase() + key.slice(1),
+      icon: stdWallet?.icon || provider?.icon || meta?.icon || '',
+      installed: true,
+      provider,
+      standardWallet: stdWallet,
+      note: meta?.note || 'Browser Extension',
+      installUrl: meta?.installUrl || ''
+    });
+  }
+
+  for (const key of SUGGESTED_UNINSTALLED) {
+    if (byKey.has(key)) continue;
+    const meta = KNOWN_WALLET_META[key];
+    byKey.set(key, {
+      id: key,
+      name: meta.name,
+      icon: meta.icon,
+      installed: false,
+      provider: null,
+      standardWallet: null,
+      note: meta.note,
+      installUrl: meta.installUrl
+    });
+  }
+
+  return Array.from(byKey.values()).sort((a, b) => {
+    if (a.installed !== b.installed) return a.installed ? -1 : 1;
+    const ia = PRIORITY_ORDER.indexOf(a.id);
+    const ib = PRIORITY_ORDER.indexOf(b.id);
+    if (ia !== -1 || ib !== -1) {
+      if (ia === -1) return 1;
+      if (ib === -1) return -1;
+      return ia - ib;
+    }
+    return a.name.localeCompare(b.name);
   });
-
-  const phantom = window.phantom?.solana?.isPhantom ? window.phantom.solana : null;
-  const phantomStd = findMatchingStandardWallet('phantom');
-  found.push({
-    id: 'phantom',
-    name: 'Phantom',
-    installed: Boolean(phantom || phantomStd),
-    provider: phantom,
-    standardWallet: phantomStd,
-    note: 'Solana Wallet'
-  });
-
-  const backpack = window.backpack?.isBackpack ? window.backpack : window.xnft?.solana || null;
-  const backpackStd = findMatchingStandardWallet('backpack');
-  found.push({
-    id: 'backpack',
-    name: 'Backpack',
-    installed: Boolean(backpack || backpackStd),
-    provider: backpack,
-    standardWallet: backpackStd,
-    note: 'xNFT Wallet'
-  });
-
-  return found;
 }
 
 export async function connectExtensionWallet(walletEntry) {
@@ -153,6 +280,7 @@ export async function connectExtensionWallet(walletEntry) {
     type: 'extension',
     id: walletEntry.id,
     name: walletEntry.name,
+    icon: walletEntry.icon || stdWallet?.icon || '',
     address: pubkey,
     provider: walletEntry.provider || null,
     standardWallet: stdWallet || null,

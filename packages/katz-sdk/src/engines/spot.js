@@ -1,6 +1,7 @@
 import { SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from '../clusters.js';
 import { KATZ_MARKETS } from '../markets.js';
 import { fetchMarketCandlesWithSource } from '../oracles.js';
+import { fetchPacificaKlines } from './pacifica.js';
 import { deriveAssociatedTokenAddress } from '../transport.js';
 
 export const SPOT_PRICE_LITE_API_BASE = 'https://lite-api.jup.ag/price/v3';
@@ -520,10 +521,10 @@ const OKX_SPOT_BAR_MAP = {
 const YAHOO_RANGE_MAP = {
   '1m': { yInt: '1m', range: '5d', aggSec: 0 },
   '5m': { yInt: '5m', range: '5d', aggSec: 0 },
-  '15m': { yInt: '15m', range: '5d', aggSec: 0 },
-  '1h': { yInt: '1h', range: '1mo', aggSec: 0 },
-  '4h': { yInt: '1h', range: '3mo', aggSec: 14_400 },
-  '1D': { yInt: '1d', range: '1y', aggSec: 0 }
+  '15m': { yInt: '15m', range: '1mo', aggSec: 0 },
+  '1h': { yInt: '1h', range: '3mo', aggSec: 0 },
+  '4h': { yInt: '1h', range: '6mo', aggSec: 14_400 },
+  '1D': { yInt: '1d', range: '2y', aggSec: 0 }
 };
 
 const CB_GRAN_MAP = {
@@ -626,7 +627,7 @@ async function fetchYahooStockCandles(ticker, interval = '1h', limit = 120, fetc
     try {
       const url = `${host}/v8/finance/chart/${encodeURIComponent(cleanTicker)}?interval=${encodeURIComponent(
         spec.yInt
-      )}&range=${encodeURIComponent(spec.range)}`;
+      )}&range=${encodeURIComponent(spec.range)}&includePrePost=true`;
       const json = await fetchJsonWithTimeout(
         url,
         { headers: { 'user-agent': 'Mozilla/5.0' } },
@@ -836,24 +837,35 @@ export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, 
   }
   const safeLimit = Math.min(300, Math.max(20, Math.round(Number(limit || 120))));
 
-  let offlineFallback = null;
-
   if (known?.assetClass === 'stock') {
-    const eqCandles = await fetchYahooStockCandles(known.underlyingTicker, interval, safeLimit, fetchImpl);
-    if (eqCandles.length > 0) {
-      return { source: 'Equity Market Feed', candles: eqCandles, poolAddress: null };
-    }
     if (known.perpMarketId && !known.skipPerpCandleFallback) {
       const m = KATZ_MARKETS.find((x) => x.id === known.perpMarketId);
-      if (m) {
-        const res = await fetchMarketCandlesWithSource(m, interval, safeLimit);
-        if (res.candles?.length > 0) {
-          if (res.source !== 'Offline Fallback') {
-            return { source: res.source || 'Mainnet Perp Feed', candles: res.candles, poolAddress: null };
+      if (m?.pacificaSymbol) {
+        try {
+          const raw = await fetchPacificaKlines(m.pacificaSymbol, interval, safeLimit, { timeoutMs: 2800 });
+          const div = Number(m.pacificaPriceDivisor || 1);
+          const candles = normalizeSpotCandles(
+            (Array.isArray(raw) ? raw : []).map((r) => ({
+              time: Math.floor(Number(r?.t) / 1000),
+              open: Number(r?.o) / div,
+              high: Number(r?.h) / div,
+              low: Number(r?.l) / div,
+              close: Number(r?.c) / div,
+              volume: Number(r?.v || 0) * div
+            }))
+          ).slice(-safeLimit);
+          if (candles.length > 0) {
+            return { source: 'Mainnet Perp Feed', candles, poolAddress: null };
           }
-          offlineFallback = { source: res.source, candles: res.candles, poolAddress: null };
+        } catch {
+          // Fall through cleanly to extended equity hours & Solana DEX pools
         }
       }
+    }
+
+    const eqCandles = await fetchYahooStockCandles(known.underlyingTicker, interval, safeLimit, fetchImpl);
+    if (eqCandles.length > 0) {
+      return { source: 'Equity Extended Feed', candles: eqCandles, poolAddress: null };
     }
   } else if (known) {
     const directSpotTasks = [];
@@ -887,11 +899,8 @@ export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, 
       const m = KATZ_MARKETS.find((x) => x.id === known.perpMarketId);
       if (m) {
         const res = await fetchMarketCandlesWithSource(m, interval, safeLimit);
-        if (res.candles?.length > 0) {
-          if (res.source !== 'Offline Fallback') {
-            return { source: res.source || 'Mainnet Perp Feed', candles: res.candles, poolAddress: null };
-          }
-          offlineFallback = { source: res.source, candles: res.candles, poolAddress: null };
+        if (res.candles?.length > 0 && res.source !== 'Offline Fallback') {
+          return { source: res.source || 'Mainnet Perp Feed', candles: res.candles, poolAddress: null };
         }
       }
     }
@@ -900,10 +909,6 @@ export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, 
   const dexRes = await fetchGeckoTerminalSpotCandles(targetMint, interval, safeLimit, fetchImpl);
   if (dexRes && dexRes.candles?.length > 0) {
     return dexRes;
-  }
-
-  if (offlineFallback) {
-    return offlineFallback;
   }
 
   return { source: 'Unavailable', candles: [], poolAddress: null };

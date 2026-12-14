@@ -180,7 +180,15 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
                   : 'bg-zinc-100 text-zinc-950 hover:bg-white'
               }`}
             >
-              <Wallet className="w-3.5 h-3.5" />
+              {wallet.isConnected && wallet.icon ? (
+                <img
+                  src={wallet.icon}
+                  alt={wallet.name || 'Wallet'}
+                  className="w-4 h-4 rounded-sm object-contain shrink-0"
+                />
+              ) : (
+                <Wallet className="w-3.5 h-3.5 shrink-0" />
+              )}
               <span className="tabular-nums">
                 {wallet.isConnected ? truncatePubkey(wallet.address) : 'Connect'}
               </span>

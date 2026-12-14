@@ -412,6 +412,88 @@ const INTERVAL_SECONDS = {
   '1D': 86400
 };
 
+const YAHOO_INTERVAL_MAP = {
+  '1m': { yInt: '1m', range: '5d', aggSec: 0 },
+  '5m': { yInt: '5m', range: '5d', aggSec: 0 },
+  '15m': { yInt: '15m', range: '1mo', aggSec: 0 },
+  '1h': { yInt: '1h', range: '3mo', aggSec: 0 },
+  '4h': { yInt: '1h', range: '6mo', aggSec: 14_400 },
+  '1D': { yInt: '1d', range: '2y', aggSec: 0 }
+};
+
+function aggregateCandles(candles, bucketSec) {
+  if (!Array.isArray(candles) || candles.length === 0 || !Number.isFinite(bucketSec) || bucketSec <= 0) {
+    return Array.isArray(candles) ? candles : [];
+  }
+  const sorted = candles.slice().sort((a, b) => a.time - b.time);
+  const buckets = new Map();
+  for (const c of sorted) {
+    const t = Math.floor(c.time / bucketSec) * bucketSec;
+    const prev = buckets.get(t);
+    if (!prev) {
+      buckets.set(t, {
+        time: t,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        volume: Number(c.volume || 0)
+      });
+    } else {
+      prev.high = Math.max(prev.high, c.high);
+      prev.low = Math.min(prev.low, c.low);
+      prev.close = c.close;
+      prev.volume += Number(c.volume || 0);
+    }
+  }
+  return Array.from(buckets.values()).sort((a, b) => a.time - b.time);
+}
+
+export async function fetchYahooFinanceCandles(market, interval = '1h', limit = 300) {
+  const ticker = String(market?.yahooSymbol || '').trim();
+  if (!ticker) return [];
+  const spec = YAHOO_INTERVAL_MAP[interval] || YAHOO_INTERVAL_MAP['1h'];
+  const hosts = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
+
+  for (const host of hosts) {
+    try {
+      const url = `${host}/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${encodeURIComponent(
+        spec.yInt
+      )}&range=${encodeURIComponent(spec.range)}&includePrePost=true`;
+      const json = await fetchJsonWithTimeout(url, { headers: { 'user-agent': 'Mozilla/5.0' } }, 4500);
+      const q = json?.chart?.result?.[0];
+      const ts = Array.isArray(q?.timestamp) ? q.timestamp : [];
+      const quote = q?.indicators?.quote?.[0] || {};
+      const opens = Array.isArray(quote.open) ? quote.open : [];
+      const highs = Array.isArray(quote.high) ? quote.high : [];
+      const lows = Array.isArray(quote.low) ? quote.low : [];
+      const closes = Array.isArray(quote.close) ? quote.close : [];
+      const vols = Array.isArray(quote.volume) ? quote.volume : [];
+      const rows = [];
+      for (let i = 0; i < ts.length; i++) {
+        rows.push({
+          time: Number(ts[i]),
+          open: Number(opens[i]),
+          high: Number(highs[i]),
+          low: Number(lows[i]),
+          close: Number(closes[i]),
+          volume: Number(vols[i] || 0)
+        });
+      }
+      let candles = normalizeCandles(rows);
+      if (spec.aggSec > 0 && candles.length > 0) {
+        candles = aggregateCandles(candles, spec.aggSec);
+      }
+      if (candles.length > 0) {
+        return candles.slice(-limit);
+      }
+    } catch {
+      // Try secondary host cleanly
+    }
+  }
+  return [];
+}
+
 function normalizeCandles(rows) {
   if (!Array.isArray(rows)) return [];
   const dedup = new Map();
@@ -622,9 +704,10 @@ export async function fetchMarketCandlesWithSource(market, interval = '1h', limi
     }
   }
 
-  // Cascade secondary OHLCV sources before falling back to local curve
+  // Cascade secondary live OHLCV sources before giving up (never synthesize Mainnet perp charts)
   const attempts = [
     ['Pyth Benchmarks', () => fetchPythBenchmarkCandles(market, interval, limit)],
+    ['Global Market Feed', () => fetchYahooFinanceCandles(market, interval, limit)],
     [
       'Binance Futures',
       async () => {
@@ -660,8 +743,8 @@ export async function fetchMarketCandlesWithSource(market, interval = '1h', limi
   }
 
   return {
-    source: 'Offline Fallback',
-    candles: generateSyntheticCandles({ ...market, initialPrice: liveSeedPx }, interval, limit)
+    source: 'Unavailable',
+    candles: []
   };
 }
 
