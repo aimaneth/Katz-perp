@@ -214,7 +214,7 @@ export function katzApiVitePlugin() {
         }
 
         if (urlPath === '/api/spot/tokens') {
-          const out = await handleSpotTokensGet(req.url, origin);
+          const out = await handleSpotTokensGet(req.url, origin, resolvedEnv);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;

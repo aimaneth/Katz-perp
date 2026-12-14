@@ -263,39 +263,51 @@ export async function buildJupiterDecreaseTx(params, opts = {}) {
   );
 }
 
-async function rpcJsonCall(rpcUrl, method, params, timeoutMs = 5000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-      signal: controller.signal
-    });
-    if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
-    const json = await res.json();
-    if (json.error) throw new Error(json.error.message || 'RPC error');
-    return json.result;
-  } finally {
-    clearTimeout(timer);
+async function rpcJsonCall(rpcUrlOrPool, method, params, timeoutMs = 5000) {
+  const pool = Array.from(
+    new Set((Array.isArray(rpcUrlOrPool) ? rpcUrlOrPool : [rpcUrlOrPool]).map((u) => String(u || '').trim()).filter(Boolean))
+  );
+  let lastErr = null;
+  for (const rpcUrl of pool) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        signal: controller.signal
+      });
+      if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
+      const json = await res.json();
+      if (json.error) throw new Error(json.error.message || 'RPC error');
+      return json.result;
+    } catch (err) {
+      lastErr = err;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  throw lastErr || new Error('All Solana RPC endpoints failed');
 }
 
 /**
  * Fetches live native SOL + SPL token (USDC, jitoSOL) balances directly from Solana RPC.
  */
-export async function fetchSolanaWalletBalances(rpcUrl, walletAddress, opts = {}) {
-  if (!rpcUrl || !walletAddress) {
+export async function fetchSolanaWalletBalances(rpcUrlOrPool, walletAddress, opts = {}) {
+  const pool = Array.from(
+    new Set((Array.isArray(rpcUrlOrPool) ? rpcUrlOrPool : [rpcUrlOrPool]).map((u) => String(u || '').trim()).filter(Boolean))
+  );
+  if (pool.length === 0 || !walletAddress) {
     return { walletAddress: walletAddress || null, sol: 0, usdc: 0, jitosol: 0, lamports: 0, fetchedAt: Date.now() };
   }
   const usdcMint = opts.usdcMint || MAINNET_USDC_MINT;
   const jitosolMint = opts.jitosolMint || MAINNET_JITOSOL_MINT;
 
   const [balRes, tokRes] = await Promise.all([
-    rpcJsonCall(rpcUrl, 'getBalance', [walletAddress, { commitment: 'confirmed' }], opts.timeoutMs || 5000).catch(() => null),
+    rpcJsonCall(pool, 'getBalance', [walletAddress, { commitment: 'confirmed' }], opts.timeoutMs || 5000).catch(() => null),
     rpcJsonCall(
-      rpcUrl,
+      pool,
       'getTokenAccountsByOwner',
       [walletAddress, { programId: SPL_TOKEN_PROGRAM_ID }, { encoding: 'jsonParsed', commitment: 'confirmed' }],
       opts.timeoutMs || 5000

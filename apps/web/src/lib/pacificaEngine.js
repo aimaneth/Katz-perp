@@ -284,8 +284,8 @@ export async function pacificaWithdrawUsdc({ wallet, amountUsdc }) {
     throw new Error('Connect your main wallet to withdraw USDC.');
   }
   const amt = Number(amountUsdc);
-  if (!Number.isFinite(amt) || amt < 1) {
-    throw new Error('Minimum USDC withdrawal is $1.00 USDC ($1.00 network fee applies).');
+  if (!Number.isFinite(amt) || amt <= 1) {
+    throw new Error('Withdrawal must exceed $1.00 USDC ($1.00 network settlement fee applies).');
   }
   const formatted = formatPacificaStep(amt, 0.000001, true);
   const envelope = await signAndBuildEnvelope({

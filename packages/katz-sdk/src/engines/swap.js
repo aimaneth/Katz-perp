@@ -3,6 +3,7 @@ import { deriveAssociatedTokenAddress } from '../transport.js';
 import { findSpotToken } from './spot.js';
 
 export const SWAP_LITE_API_BASE = 'https://lite-api.jup.ag/swap/v1';
+export const SWAP_PRO_V1_API_BASE = 'https://api.jup.ag/swap/v1';
 export const SWAP_V2_API_BASE = 'https://api.jup.ag/swap/v2';
 
 export const SWAP_COLLATERAL_TOKENS = {
@@ -61,28 +62,46 @@ function extractRouteLabels(raw) {
   return labels;
 }
 
-async function fetchJson(url, options = {}, fetchImpl = fetch, timeoutMs = 8500) {
-  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
-  try {
-    const res = await fetchImpl(url, {
-      ...options,
-      headers: { accept: 'application/json', ...(options.headers || {}) },
-      signal: ctrl?.signal
-    });
-    const text = await res.text();
-    let json = {};
+async function fetchJson(url, options = {}, fetchImpl = fetch, timeoutMs = 8500, { retries = 0 } = {}) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
-      json = text ? JSON.parse(text) : {};
-    } catch {
-      json = { error: text || `HTTP ${res.status}` };
+      const res = await fetchImpl(url, {
+        ...options,
+        headers: { accept: 'application/json', ...(options.headers || {}) },
+        signal: ctrl?.signal
+      });
+      const text = await res.text();
+      let json = {};
+      try {
+        json = text ? JSON.parse(text) : {};
+      } catch {
+        json = { error: text || `HTTP ${res.status}` };
+      }
+      if ((res.status === 429 || res.status === 503) && attempt < retries) {
+        await new Promise((r) => setTimeout(r, 280 * (attempt + 1)));
+        continue;
+      }
+      if (!res.ok || json?.error) {
+        const msg =
+          res.status === 429 && !json?.error && !json?.message
+            ? 'Quote router rate-limited — retrying shortly.'
+            : String(json?.error || json?.message || `Swap API HTTP ${res.status}`);
+        const err = new Error(msg);
+        err.status = res.status;
+        throw err;
+      }
+      return json;
+    } catch (err) {
+      if (attempt < retries && (!err?.status || err.status === 429 || err.status === 503)) {
+        await new Promise((r) => setTimeout(r, 280 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    if (!res.ok || json?.error) {
-      throw new Error(String(json?.error || json?.message || `Swap API HTTP ${res.status}`));
-    }
-    return json;
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }
 
@@ -192,11 +211,38 @@ export async function fetchMainnetSwapQuote({
     params.set('platformFeeBps', String(activeFeeBps));
   }
 
-  const json = await fetchJson(
-    `${SWAP_LITE_API_BASE}/quote?${params.toString()}`,
-    {},
-    fetchImpl
-  );
+  let json;
+  if (cleanApiKey) {
+    try {
+      json = await fetchJson(
+        `${SWAP_PRO_V1_API_BASE}/quote?${params.toString()}`,
+        { headers: { 'x-api-key': cleanApiKey } },
+        fetchImpl,
+        8500,
+        { retries: 1 }
+      );
+    } catch (err) {
+      if (err?.status === 401 || err?.status === 403) {
+        json = await fetchJson(
+          `${SWAP_LITE_API_BASE}/quote?${params.toString()}`,
+          {},
+          fetchImpl,
+          8500,
+          { retries: 1 }
+        );
+      } else {
+        throw err;
+      }
+    }
+  } else {
+    json = await fetchJson(
+      `${SWAP_LITE_API_BASE}/quote?${params.toString()}`,
+      {},
+      fetchImpl,
+      8500,
+      { retries: 1 }
+    );
+  }
 
   return {
     ok: true,
@@ -319,15 +365,28 @@ export async function buildMainnetSwapTx({
       prioritizationFeeLamports: priorityLamports,
       ...(fAcct && (qHasFee || activeFeeBps > 0) ? { feeAccount: fAcct } : {})
     };
-    return fetchJson(
-      `${SWAP_LITE_API_BASE}/swap`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(reqBody)
-      },
-      fetchImpl
-    );
+    const reqInit = (headersExtra = {}) => ({
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headersExtra },
+      body: JSON.stringify(reqBody)
+    });
+    if (cleanApiKey) {
+      try {
+        return await fetchJson(
+          `${SWAP_PRO_V1_API_BASE}/swap`,
+          reqInit({ 'x-api-key': cleanApiKey }),
+          fetchImpl,
+          8500,
+          { retries: 1 }
+        );
+      } catch (err) {
+        if (err?.status === 401 || err?.status === 403) {
+          return fetchJson(`${SWAP_LITE_API_BASE}/swap`, reqInit(), fetchImpl, 8500, { retries: 1 });
+        }
+        throw err;
+      }
+    }
+    return fetchJson(`${SWAP_LITE_API_BASE}/swap`, reqInit(), fetchImpl, 8500, { retries: 1 });
   };
 
   let json;

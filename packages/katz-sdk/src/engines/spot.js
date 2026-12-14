@@ -5,7 +5,9 @@ import { fetchPacificaKlines } from './pacifica.js';
 import { deriveAssociatedTokenAddress } from '../transport.js';
 
 export const SPOT_PRICE_LITE_API_BASE = 'https://lite-api.jup.ag/price/v3';
+export const SPOT_PRICE_PRO_API_BASE = 'https://api.jup.ag/price/v3';
 export const SPOT_TOKEN_SEARCH_API_BASE = 'https://lite-api.jup.ag/tokens/v2/search';
+export const SPOT_TOKEN_SEARCH_PRO_API_BASE = 'https://api.jup.ag/tokens/v2/search';
 export const TRIGGER_LITE_API_BASE = 'https://lite-api.jup.ag/trigger/v1';
 export const TRIGGER_PRO_API_BASE = 'https://api.jup.ag/trigger/v1';
 export const RECURRING_LITE_API_BASE = 'https://lite-api.jup.ag/recurring/v1';
@@ -398,34 +400,55 @@ export function findSpotToken(symbolOrMint) {
   return null;
 }
 
-async function fetchJsonWithTimeout(url, options = {}, fetchImpl = fetch, timeoutMs = 8500) {
-  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
-  try {
-    const res = await fetchImpl(url, {
-      ...options,
-      headers: { accept: 'application/json', ...(options.headers || {}) },
-      signal: ctrl?.signal
-    });
-    const text = await res.text();
-    let json = {};
+async function fetchJsonWithTimeout(url, options = {}, fetchImpl = fetch, timeoutMs = 8500, { retries } = {}) {
+  const maxRetries =
+    retries !== undefined
+      ? retries
+      : !options?.method || String(options.method).toUpperCase() === 'GET'
+        ? 1
+        : 0;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
-      json = text ? JSON.parse(text) : {};
-    } catch {
-      json = { error: text || `HTTP ${res.status}` };
-    }
-    if (!res.ok) {
-      const err = new Error(String(json?.error || json?.message || `Spot API HTTP ${res.status}`));
-      err.status = res.status;
+      const res = await fetchImpl(url, {
+        ...options,
+        headers: { accept: 'application/json', ...(options.headers || {}) },
+        signal: ctrl?.signal
+      });
+      const text = await res.text();
+      let json = {};
+      try {
+        json = text ? JSON.parse(text) : {};
+      } catch {
+        json = { error: text || `HTTP ${res.status}` };
+      }
+      if ((res.status === 429 || res.status === 503) && attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 280 * (attempt + 1)));
+        continue;
+      }
+      if (!res.ok) {
+        const err = new Error(String(json?.error || json?.message || `Spot API HTTP ${res.status}`));
+        err.status = res.status;
+        throw err;
+      }
+      return json;
+    } catch (err) {
+      if (attempt < maxRetries && (!err?.status || err.status === 429 || err.status === 503)) {
+        await new Promise((r) => setTimeout(r, 280 * (attempt + 1)));
+        continue;
+      }
       throw err;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return json;
-  } finally {
-    if (timer) clearTimeout(timer);
   }
 }
 
-export async function fetchSpotTokenPrices(mints = [], fetchImpl = fetch) {
+export async function fetchSpotTokenPrices(mints = [], optsOrFetch = fetch) {
+  const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
+  const apiKey = typeof optsOrFetch === 'object' && optsOrFetch ? String(optsOrFetch.apiKey || '').trim() : '';
   const unique = Array.from(
     new Set(
       (Array.isArray(mints) ? mints : [])
@@ -441,11 +464,24 @@ export async function fetchSpotTokenPrices(mints = [], fetchImpl = fetch) {
     chunks.push(unique.slice(i, i + 15));
   }
 
-  const settled = await Promise.allSettled(
-    chunks.map((chunk) =>
-      fetchJsonWithTimeout(`${SPOT_PRICE_LITE_API_BASE}?ids=${chunk.join(',')}`, {}, fetchImpl, 5500)
-    )
-  );
+  const fetchChunk = async (chunk) => {
+    const qs = `ids=${chunk.join(',')}`;
+    if (apiKey) {
+      try {
+        return await fetchJsonWithTimeout(
+          `${SPOT_PRICE_PRO_API_BASE}?${qs}`,
+          { headers: { 'x-api-key': apiKey } },
+          fetchImpl,
+          5500
+        );
+      } catch (err) {
+        if (err?.status !== 401 && err?.status !== 403) throw err;
+      }
+    }
+    return fetchJsonWithTimeout(`${SPOT_PRICE_LITE_API_BASE}?${qs}`, {}, fetchImpl, 5500);
+  };
+
+  const settled = await Promise.allSettled(chunks.map(fetchChunk));
   for (const res of settled) {
     if (res.status !== 'fulfilled' || !res.value || typeof res.value !== 'object') continue;
     for (const [mint, row] of Object.entries(res.value)) {
@@ -461,15 +497,28 @@ export async function fetchSpotTokenPrices(mints = [], fetchImpl = fetch) {
   return out;
 }
 
-export async function searchSpotTokens(query, fetchImpl = fetch) {
+export async function searchSpotTokens(query, optsOrFetch = fetch) {
+  const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
+  const apiKey = typeof optsOrFetch === 'object' && optsOrFetch ? String(optsOrFetch.apiKey || '').trim() : '';
   const q = String(query || '').trim();
   if (!q) return [];
-  const rows = await fetchJsonWithTimeout(
-    `${SPOT_TOKEN_SEARCH_API_BASE}?query=${encodeURIComponent(q)}`,
-    {},
-    fetchImpl,
-    5500
-  );
+  const qs = `query=${encodeURIComponent(q)}`;
+  let rows;
+  if (apiKey) {
+    try {
+      rows = await fetchJsonWithTimeout(
+        `${SPOT_TOKEN_SEARCH_PRO_API_BASE}?${qs}`,
+        { headers: { 'x-api-key': apiKey } },
+        fetchImpl,
+        5500
+      );
+    } catch (err) {
+      if (err?.status !== 401 && err?.status !== 403) throw err;
+      rows = await fetchJsonWithTimeout(`${SPOT_TOKEN_SEARCH_API_BASE}?${qs}`, {}, fetchImpl, 5500);
+    }
+  } else {
+    rows = await fetchJsonWithTimeout(`${SPOT_TOKEN_SEARCH_API_BASE}?${qs}`, {}, fetchImpl, 5500);
+  }
   const list = Array.isArray(rows) ? rows : [];
   return list
     .filter((item) => isValidPubkey(item?.id))
@@ -914,39 +963,55 @@ export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, 
   return { source: 'Unavailable', candles: [], poolAddress: null };
 }
 
-async function rpcCall(rpcUrl, method, params, fetchImpl = fetch) {
-  const json = await fetchJsonWithTimeout(
-    rpcUrl,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: method, method, params })
-    },
-    fetchImpl,
-    6000
-  );
-  if (json?.error) {
-    throw new Error(json.error.message || JSON.stringify(json.error));
-  }
-  return json?.result;
+function normalizeRpcPool(rpcUrlOrPool) {
+  const arr = Array.isArray(rpcUrlOrPool) ? rpcUrlOrPool : [rpcUrlOrPool];
+  return Array.from(new Set(arr.map((u) => String(u || '').trim()).filter(Boolean)));
 }
 
-export async function fetchWalletSpotBalances(rpcUrl, walletAddress, fetchImpl = fetch) {
+async function rpcCall(rpcUrlOrPool, method, params, fetchImpl = fetch) {
+  const pool = normalizeRpcPool(rpcUrlOrPool);
+  let lastErr = null;
+  for (const url of pool) {
+    try {
+      const json = await fetchJsonWithTimeout(
+        url,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: method, method, params })
+        },
+        fetchImpl,
+        5500,
+        { retries: 0 }
+      );
+      if (json?.error) {
+        throw new Error(json.error.message || JSON.stringify(json.error));
+      }
+      return json?.result;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('All Solana RPC endpoints failed');
+}
+
+export async function fetchWalletSpotBalances(rpcUrlOrPool, walletAddress, fetchImpl = fetch) {
   const cleanWallet = String(walletAddress || '').trim();
-  if (!isValidPubkey(cleanWallet)) {
+  const pool = normalizeRpcPool(rpcUrlOrPool);
+  if (pool.length === 0 || !isValidPubkey(cleanWallet)) {
     return { walletAddress: null, sol: 0, tokens: [] };
   }
 
   const [balRes, splRes, t22Res] = await Promise.allSettled([
-    rpcCall(rpcUrl, 'getBalance', [cleanWallet, { commitment: 'confirmed' }], fetchImpl),
+    rpcCall(pool, 'getBalance', [cleanWallet, { commitment: 'confirmed' }], fetchImpl),
     rpcCall(
-      rpcUrl,
+      pool,
       'getTokenAccountsByOwner',
       [cleanWallet, { programId: SPL_TOKEN_PROGRAM_ID }, { encoding: 'jsonParsed', commitment: 'confirmed' }],
       fetchImpl
     ),
     rpcCall(
-      rpcUrl,
+      pool,
       'getTokenAccountsByOwner',
       [cleanWallet, { programId: TOKEN_2022_PROGRAM_ID }, { encoding: 'jsonParsed', commitment: 'confirmed' }],
       fetchImpl

@@ -214,7 +214,7 @@ async function handleApiRequest(request, env) {
     const action = parts[0] || '';
     const subAction = parts[1] || '';
     if (action === 'tokens') {
-      const out = await handleSpotTokensGet(request.url, origin);
+      const out = await handleSpotTokensGet(request.url, origin, env);
       return jsonResponse(out.body, out.status, out.headers);
     }
     if (action === 'candles') {

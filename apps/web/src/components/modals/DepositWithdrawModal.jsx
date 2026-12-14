@@ -22,6 +22,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
     setIsConnectModalOpen,
     isMainnetDrift,
     isMainnetJupiter,
+    setMainnetVenue,
     refreshMainnetState
   } = useKatz();
 
@@ -110,6 +111,33 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
       ? mainnetBalances.usdc
       : Number(driftAccount.margin?.availableToWithdraw ?? collateral.usdc ?? 0)
     : depositedBalanceFor(asset);
+
+  const numAmount = Number(amount || 0);
+  const isBelowMinDeposit = isMainnetDrift && tab === 'deposit' && numAmount > 0 && numAmount < 10;
+  const isBelowMinWithdraw = isMainnetDrift && tab === 'withdraw' && numAmount > 0 && numAmount <= 1;
+  const isOverAvailable = isMainnetDrift && numAmount > availableForCurrentTab + 1e-6;
+  const canConvertSolToMin =
+    isMainnetDrift &&
+    tab === 'deposit' &&
+    availableForCurrentTab < 10 &&
+    mainnetBalances.sol >= 0.05 &&
+    solPx > 0;
+  const crossMarginInvalid =
+    isMainnetDrift &&
+    (tab === 'deposit'
+      ? !Number.isFinite(numAmount) || numAmount < 10 || isOverAvailable
+      : !Number.isFinite(numAmount) || numAmount <= 1 || isOverAvailable);
+
+  const prefillSolConvertForMin = () => {
+    const safeMaxSol = Math.max(0, mainnetBalances.sol - 0.025);
+    const neededUsd = Math.max(2, 12 - availableForCurrentTab);
+    const estSol = (neededUsd / Math.max(1, solPx)) * 1.03;
+    const solAmt = Math.min(safeMaxSol, Math.max(0.05, estSol));
+    setSwapFrom('SOL');
+    setSwapTo('USDC');
+    setSwapAmount(solAmt > 0 ? solAmt.toFixed(4) : '0.1');
+    setTab('swap');
+  };
 
   const flipSwapPair = () => {
     setSwapFrom(swapTo);
@@ -539,24 +567,100 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                 required
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
-                placeholder={isMainnetDrift ? (tab === 'deposit' ? 'Min 10.00 USDC' : 'Min 1.00 USDC') : asset === 'USDC' ? '100.00' : '0.50'}
+                placeholder={isMainnetDrift ? (tab === 'deposit' ? 'Min 10.00 USDC' : 'Over 1.00 USDC') : asset === 'USDC' ? '100.00' : '0.50'}
                 className="w-full katz-input px-3 py-2.5 rounded-xl text-white font-bold text-sm tabular-nums"
               />
               {isMainnetDrift && (
-                <div className="grid grid-cols-4 gap-1.5 pt-0.5">
-                  {[25, 50, 75, 100].map((pct) => (
+                tab === 'deposit' ? (
+                  <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                    {[10, 25, 100].map((usd) => (
+                      <button
+                        key={usd}
+                        type="button"
+                        onClick={() => setAmount(usd.toFixed(2))}
+                        className="py-1 rounded-lg katz-surface text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                      >
+                        ${usd}
+                      </button>
+                    ))}
                     <button
-                      key={pct}
                       type="button"
-                      onClick={() => {
-                        const val = (availableForCurrentTab * pct) / 100;
-                        setAmount(val > 0 ? String(Number(val.toFixed(2))) : '0');
-                      }}
+                      onClick={() => setAmount(availableForCurrentTab > 0 ? String(Number(availableForCurrentTab.toFixed(2))) : '0')}
                       className="py-1 rounded-lg katz-surface text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
                     >
-                      {pct}%
+                      Max
                     </button>
-                  ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                    {[25, 50, 75, 100].map((pct) => (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => {
+                          const val = (availableForCurrentTab * pct) / 100;
+                          setAmount(val > 0 ? String(Number(val.toFixed(2))) : '0');
+                        }}
+                        className="py-1 rounded-lg katz-surface text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                      >
+                        {pct}%
+                      </button>
+                    ))}
+                  </div>
+                )
+              )}
+
+              {isBelowMinDeposit && (
+                <div className="px-2.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-300 flex items-center justify-between gap-2">
+                  <span>Cross-Margin minimum deposit is $10.00 USDC.</span>
+                  <button
+                    type="button"
+                    onClick={() => setAmount('10.00')}
+                    className="px-2 py-0.5 rounded bg-amber-400 text-zinc-950 font-bold shrink-0 cursor-pointer"
+                  >
+                    Set $10
+                  </button>
+                </div>
+              )}
+
+              {isBelowMinWithdraw && (
+                <div className="px-2.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-300 font-semibold">
+                  Withdraw more than $1.00 USDC to cover the $1.00 network settlement fee.
+                </div>
+              )}
+
+              {isOverAvailable && (
+                <div className="px-2.5 py-2 rounded-lg bg-rose-500/10 border border-rose-500/20 text-[10px] text-rose-300 font-semibold">
+                  Insufficient {tab === 'deposit' ? 'wallet USDC' : 'withdrawable USDC'} balance.
+                </div>
+              )}
+
+              {isMainnetDrift && tab === 'deposit' && availableForCurrentTab < 10 && (
+                <div className="katz-surface rounded-xl p-2.5 space-y-1.5 text-[10px]">
+                  <div className="text-zinc-400">
+                    Wallet has <strong className="text-zinc-200">{availableForCurrentTab.toFixed(2)} USDC</strong> (minimum $10.00 for Cross-Margin).
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {canConvertSolToMin && (
+                      <button
+                        type="button"
+                        onClick={prefillSolConvertForMin}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-bold cursor-pointer"
+                      >
+                        Convert SOL → ~$12 USDC
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMainnetVenue('jupiter-perps');
+                        onClose();
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-zinc-200 font-semibold cursor-pointer"
+                    >
+                      Trade &lt;$10 on 100x Pool (No Deposit) →
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -572,13 +676,30 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                     <span>Deposited USDC</span>
                     <span className="text-zinc-300">{depositedBalanceFor('USDC').toFixed(2)} USDC</span>
                   </div>
+                  {tab === 'withdraw' && (
+                    <>
+                      <div className="flex justify-between">
+                        <span>Network Settlement Fee</span>
+                        <span className="text-zinc-300">-$1.00 USDC</span>
+                      </div>
+                      <div className="flex justify-between font-bold text-white pt-0.5 border-t border-white/[0.06]">
+                        <span>Net to Wallet</span>
+                        <span>{numAmount > 1 ? (numAmount - 1).toFixed(2) : '0.00'} USDC</span>
+                      </div>
+                      {depositedBalanceFor('USDC') > availableForCurrentTab + 0.01 && (
+                        <div className="text-[10px] text-amber-300/90 pt-0.5">
+                          {(depositedBalanceFor('USDC') - availableForCurrentTab).toFixed(2)} USDC reserved in open positions/orders.
+                        </div>
+                      )}
+                    </>
+                  )}
                   {tab === 'deposit' ? (
                     <div className="text-zinc-300 pt-1">
                       Minimum deposit: $10.00 USDC. Settled directly on Solana Mainnet (~0.00001 SOL network fee).
                     </div>
                   ) : (
                     <div className="text-zinc-300 pt-1">
-                      Minimum $1.00 USDC · $1.00 network fee applies. Withdrawals require your main wallet signature.
+                      Must exceed $1.00 USDC ($1.00 network fee applies). Withdrawals require your main wallet signature.
                     </div>
                   )}
                 </>
@@ -605,7 +726,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || crossMarginInvalid}
               className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-extrabold cursor-pointer disabled:opacity-50"
             >
               {submitting

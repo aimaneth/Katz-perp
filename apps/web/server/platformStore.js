@@ -1287,6 +1287,11 @@ export async function getAdminOverview(env = {}) {
     }
   }
 
+  const fallbackEnvCount = String(env?.SOLANA_FALLBACK_RPC_URLS || '')
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter((u) => /^https?:\/\//i.test(u)).length;
+
   return {
     ok: true,
     storageMode: cfg.storageMode,
@@ -1297,6 +1302,17 @@ export async function getAdminOverview(env = {}) {
       postsCount,
       accountsCount,
       verifiedAccountsCount
+    },
+    infrastructure: {
+      cluster: String(env?.KATZ_CLUSTER || env?.VITE_SOLANA_CLUSTER || 'mainnet-beta').trim() || 'mainnet-beta',
+      d1Bound: Boolean(db),
+      heliusConfigured: Boolean(String(env?.HELIUS_API_KEY || env?.HELIUS_RPC_URL || '').trim()),
+      orbitflareConfigured: Boolean(String(env?.ORBITFLARE_RPC_URL || env?.ORBITFLARE_API_KEY || '').trim()),
+      fallbackRpcsCount: 2 + fallbackEnvCount,
+      jupiterKeyConfigured: Boolean(String(env?.JUPITER_API_KEY || '').trim()),
+      swapFeeConfigured: Boolean(cfg.swapFeeWallet),
+      builderCodeConfigured: Boolean(cfg.builderCode),
+      kycWebhookConfigured: Boolean(String(env?.KATZ_KYC_WEBHOOK_SECRET || '').trim())
     },
     config: cfg,
     compliancePolicy

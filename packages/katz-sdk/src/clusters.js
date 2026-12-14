@@ -27,6 +27,15 @@ export const COLLATERAL_ASSETS = {
   JITOSOL: { symbol: 'jitoSOL', name: 'Jito Staked SOL', decimals: 9, weightBps: 8_000, weightLabel: '80%' }
 };
 
+export const SOLANA_MAINNET_FALLBACK_RPCS = [
+  'https://api.mainnet-beta.solana.com',
+  'https://solana-rpc.publicnode.com'
+];
+
+export const SOLANA_DEVNET_FALLBACK_RPCS = [
+  'https://api.devnet.solana.com'
+];
+
 export const CLUSTERS = {
   devnet: {
     id: 'devnet',
@@ -142,6 +151,18 @@ export function resolveClusterConfig(cluster = 'devnet', overrides = {}) {
   const writeRpcUrl = heliusRpcUrl || orbitflareRpcUrl || overrides.customRpcUrl || base.defaultRpcUrl;
   const readRpcUrl = orbitflareRpcUrl || heliusRpcUrl || overrides.customRpcUrl || base.defaultRpcUrl;
   const usesEdgeRpcProxy = Boolean(!heliusRpcUrl && !orbitflareRpcUrl && String(overrides.customRpcUrl || '').includes('/api/rpc'));
+  const extraFallbacks = String(overrides.fallbackRpcUrls || '')
+    .split(/[\s,;]+/)
+    .map((u) => u.trim())
+    .filter((u) => /^https?:\/\//i.test(u));
+  const clusterFallbacks = key === 'mainnet-beta' ? SOLANA_MAINNET_FALLBACK_RPCS : SOLANA_DEVNET_FALLBACK_RPCS;
+  const uniqueUrls = (arr) => Array.from(new Set(arr.filter(Boolean)));
+  const readRpcPool = usesEdgeRpcProxy
+    ? [overrides.customRpcUrl]
+    : uniqueUrls([orbitflareRpcUrl, heliusRpcUrl, overrides.customRpcUrl, ...extraFallbacks, ...clusterFallbacks]);
+  const writeRpcPool = usesEdgeRpcProxy
+    ? [overrides.customRpcUrl]
+    : uniqueUrls([heliusRpcUrl, orbitflareRpcUrl, overrides.customRpcUrl, ...extraFallbacks, ...clusterFallbacks]);
   const readWsUrl =
     orbitflareWsUrl ||
     (orbitflareRpcUrl ? orbitflareRpcUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:') : '') ||
@@ -166,6 +187,8 @@ export function resolveClusterConfig(cluster = 'devnet', overrides = {}) {
     pythHermesUrl: String(overrides.pythHermesUrl || '').trim() || base.pythHermesUrl,
     writeRpcUrl,
     readRpcUrl,
+    readRpcPool,
+    writeRpcPool,
     readWsUrl,
     writeProvider: heliusRpcUrl ? 'Helius Staked' : orbitflareRpcUrl ? 'OrbitFlare' : usesEdgeRpcProxy ? 'Katz Edge RPC' : 'Solana Public',
     readProvider: orbitflareRpcUrl ? 'OrbitFlare WS' : heliusRpcUrl ? 'Helius RPC' : usesEdgeRpcProxy ? 'Katz Edge RPC' : 'Solana Public'

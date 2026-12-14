@@ -67,6 +67,7 @@ import {
   fetchMainnetSwapQuote,
   fetchMarketCandlesWithSource,
   fetchPacificaAccountSnapshot,
+  fetchWalletSpotBalances,
   findMarket,
   formatPacificaStep,
   forwardPacificaSignedPost,
@@ -847,4 +848,69 @@ test('Mainnet markets never return synthetic Offline Fallback candles and all 61
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('multi-RPC failover pools, Swap Pro V1 x-api-key + 429 retry, and Spot balance RPC failover', async () => {
+  const cfg = resolveClusterConfig('mainnet-beta', {
+    heliusApiKey: 'demo-key',
+    fallbackRpcUrls: 'https://extra-1.example, https://extra-2.example'
+  });
+  assert.ok(Array.isArray(cfg.readRpcPool) && cfg.readRpcPool.length >= 4);
+  assert.ok(cfg.writeRpcPool[0].includes('mainnet.helius-rpc.com'));
+  assert.ok(cfg.readRpcPool.includes('https://extra-1.example'));
+
+  let quoteCalls = 0;
+  let sawProKey = false;
+  const swapMock = async (url, init) => {
+    const u = String(url);
+    quoteCalls++;
+    if (u.startsWith('https://api.jup.ag/swap/v1/quote')) {
+      if (init?.headers?.['x-api-key'] === 'jup-pro-key') sawProKey = true;
+      if (quoteCalls === 1) return new Response('rate limited', { status: 429 });
+      return Response.json({
+        inputMint: 'So11111111111111111111111111111111111111112',
+        outputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        inAmount: '100000000',
+        outAmount: '15000000',
+        otherAmountThreshold: '14900000',
+        priceImpactPct: '0.0001',
+        routePlan: []
+      });
+    }
+    return new Response('unexpected ' + u, { status: 404 });
+  };
+
+  const q = await fetchMainnetSwapQuote({
+    inputMint: 'SOL',
+    outputMint: 'USDC',
+    amountRaw: '100000000',
+    feeBps: 20,
+    apiKey: 'jup-pro-key',
+    fetchImpl: swapMock
+  });
+  assert.equal(q.mode, 'v1');
+  assert.equal(q.outAmount, '15000000');
+  assert.equal(sawProKey, true);
+  assert.equal(quoteCalls, 2);
+
+  let rpcAttempts = [];
+  const rpcMock = async (url, init) => {
+    rpcAttempts.push(url);
+    if (String(url).includes('primary-rpc.example')) {
+      return new Response('too many requests', { status: 429 });
+    }
+    const body = JSON.parse(init?.body || '{}');
+    if (body.method === 'getBalance') {
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: { value: 1_500_000_000 } });
+    }
+    return Response.json({ jsonrpc: '2.0', id: body.id, result: { value: [] } });
+  };
+  const spotBal = await fetchWalletSpotBalances(
+    ['https://primary-rpc.example', 'https://backup-rpc.example'],
+    'So11111111111111111111111111111111111111112',
+    rpcMock
+  );
+  assert.equal(spotBal.sol, 1.5);
+  assert.ok(rpcAttempts.includes('https://primary-rpc.example'));
+  assert.ok(rpcAttempts.includes('https://backup-rpc.example'));
 });

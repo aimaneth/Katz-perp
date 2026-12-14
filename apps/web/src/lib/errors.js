@@ -26,6 +26,9 @@ export function formatUserError(err, fallback = 'Something went wrong. Please re
 
   const lower = raw.toLowerCase();
 
+  if (lower.includes('429') || lower.includes('rate limit') || lower.includes('rate-limited') || lower.includes('too many requests')) {
+    return 'Public RPC/quote router is temporarily busy — wait a moment and retry, or add a dedicated RPC key in Settings.';
+  }
   if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('abort')) {
     return 'Network timeout — check your connection and try again.';
   }

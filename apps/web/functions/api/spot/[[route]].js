@@ -24,7 +24,7 @@ export async function onRequest(context) {
   const subAction = parts[1] || '';
 
   if (action === 'tokens') {
-    const out = await handleSpotTokensGet(request.url, url.origin);
+    const out = await handleSpotTokensGet(request.url, url.origin, env);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
   if (action === 'candles') {

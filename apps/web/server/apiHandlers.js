@@ -137,6 +137,12 @@ const candlesCache = new Map();
 const bookCache = new Map();
 const tradesCache = new Map();
 const poolInfoCache = new Map();
+const rpcEndpointCooldown = new Map();
+const rpcReadCache = new Map();
+const balancesCache = new Map();
+const spotBalancesCache = new Map();
+const swapQuoteCache = new Map();
+const spotSearchCache = new Map();
 
 export function buildTransportFromEnv(env = {}) {
   const cluster = env.KATZ_CLUSTER || env.VITE_SOLANA_CLUSTER || 'devnet';
@@ -152,6 +158,7 @@ export function buildTransportFromEnv(env = {}) {
     orbitflareDevnetRpcUrl: env.ORBITFLARE_DEVNET_RPC_URL || env.VITE_ORBITFLARE_DEVNET_RPC_URL || '',
     orbitflareDevnetWsUrl: env.ORBITFLARE_DEVNET_WS_URL || env.VITE_ORBITFLARE_DEVNET_WS_URL || '',
     orbitflareCluster: env.ORBITFLARE_CLUSTER || env.VITE_ORBITFLARE_CLUSTER || '',
+    fallbackRpcUrls: env.SOLANA_FALLBACK_RPC_URLS || env.VITE_SOLANA_FALLBACK_RPC_URLS || '',
     magicblockErRpcUrl: env.MAGICBLOCK_ER_RPC_URL || env.VITE_MAGICBLOCK_ER_RPC_URL || '',
     magicblockErWsUrl: env.MAGICBLOCK_ER_WS_URL || env.VITE_MAGICBLOCK_ER_WS_URL || '',
     pythHermesUrl: env.PYTH_HERMES_URL || env.VITE_PYTH_HERMES_URL || ''
@@ -357,15 +364,32 @@ function resolveClusterRpcUrl(cluster = 'mainnet-beta', env = {}) {
       : explicitMainRpc.includes('mainnet')
         ? explicitMainRpc
         : transport.config.readRpcUrl;
-    return { rpcUrl, config: transport.config };
+    const rpcPool = Array.from(new Set([rpcUrl, ...(transport.config.readRpcPool || [])].filter(Boolean)));
+    return { rpcUrl, rpcPool, config: transport.config };
   }
-  return { rpcUrl: transport.config.readRpcUrl, config: transport.config };
+  const rpcUrl = transport.config.readRpcUrl;
+  const rpcPool = Array.from(new Set([rpcUrl, ...(transport.config.readRpcPool || [])].filter(Boolean)));
+  return { rpcUrl, rpcPool, config: transport.config };
 }
 
 const rpcRateBuckets = new Map();
 
+const RPC_READ_CACHE_TTL_MS = {
+  getSlot: 1500,
+  getLatestBlockhash: 2000,
+  getRecentPrioritizationFees: 8000,
+  getEpochInfo: 15000,
+  getMinimumBalanceForRentExemption: 60000
+};
+
 export function resetRpcRateLimitForTests() {
   rpcRateBuckets.clear();
+  rpcEndpointCooldown.clear();
+  rpcReadCache.clear();
+  balancesCache.clear();
+  spotBalancesCache.clear();
+  swapQuoteCache.clear();
+  spotSearchCache.clear();
 }
 
 function getHeader(headers, name) {
@@ -545,43 +569,101 @@ export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}
     }
   }
 
-  try {
-    const upstream = await fetch(targetUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: bodyJson.id ?? 1,
-        method,
-        params: bodyJson.params ?? []
-      })
-    });
-    const text = await upstream.text();
-    let parsed = null;
-    try {
-      parsed = text ? JSON.parse(text) : null;
-    } catch {
-      parsed = null;
-    }
-    if (!upstream.ok || !parsed) {
+  const cacheTtlMs = RPC_READ_CACHE_TTL_MS[method] || 0;
+  const cacheKey = cacheTtlMs > 0 ? `${cluster}:${method}:${JSON.stringify(bodyJson.params ?? [])}` : '';
+  if (cacheKey) {
+    const hit = rpcReadCache.get(cacheKey);
+    if (hit && Date.now() - hit.ts <= cacheTtlMs) {
       return {
-        status: upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502,
+        status: 200,
         headers: rpcHeaders,
-        body: { jsonrpc: '2.0', id: bodyJson.id ?? null, error: { code: -32000, message: `Upstream RPC HTTP ${upstream.status}` } }
+        body: { ...hit.data, id: bodyJson.id ?? hit.data.id ?? null }
       };
     }
+  }
+
+  const basePool =
+    lane === 'write' || method === 'sendTransaction' || method === 'simulateTransaction'
+      ? (cfg.writeRpcPool || [])
+      : (cfg.readRpcPool || []);
+  const allCandidates = Array.from(new Set([targetUrl, ...basePool].filter(Boolean)));
+  const now = Date.now();
+  const readyCandidates = allCandidates.filter((u) => now >= (rpcEndpointCooldown.get(u) || 0));
+  const candidates = readyCandidates.length > 0 ? readyCandidates : allCandidates;
+
+  const dispatchRpc = async () => {
+    let lastStatus = 502;
+    let lastErrMsg = 'Upstream RPC unavailable';
+    for (let i = 0; i < candidates.length; i++) {
+      const ep = candidates[i];
+      try {
+        const upstream = await fetch(ep, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: bodyJson.id ?? 1,
+            method,
+            params: bodyJson.params ?? []
+          })
+        });
+        const text = await upstream.text();
+        let parsed = null;
+        try {
+          parsed = text ? JSON.parse(text) : null;
+        } catch {
+          parsed = null;
+        }
+        if (upstream.status === 429) {
+          rpcEndpointCooldown.set(ep, Date.now() + 15_000);
+          lastStatus = 429;
+          lastErrMsg = 'Upstream RPC HTTP 429';
+          continue;
+        }
+        if (!upstream.ok || !parsed) {
+          lastStatus = upstream.status >= 400 && upstream.status < 600 ? upstream.status : 502;
+          lastErrMsg = `Upstream RPC HTTP ${upstream.status}`;
+          if (i < candidates.length - 1 && (upstream.status >= 500 || upstream.status === 403 || upstream.status === 408)) {
+            continue;
+          }
+          return {
+            status: lastStatus,
+            headers: rpcHeaders,
+            body: { jsonrpc: '2.0', id: bodyJson.id ?? null, error: { code: -32000, message: lastErrMsg } }
+          };
+        }
+        if (cacheKey && parsed && !parsed.error) {
+          if (rpcReadCache.size >= 40) {
+            const oldest = rpcReadCache.keys().next().value;
+            if (oldest) rpcReadCache.delete(oldest);
+          }
+          rpcReadCache.set(cacheKey, { ts: Date.now(), data: parsed });
+        }
+        return {
+          status: 200,
+          headers: rpcHeaders,
+          body: { ...parsed, id: bodyJson.id ?? parsed.id ?? null }
+        };
+      } catch {
+        lastStatus = 502;
+        lastErrMsg = 'Upstream RPC unavailable';
+      }
+    }
     return {
-      status: 200,
+      status: lastStatus,
       headers: rpcHeaders,
-      body: parsed
+      body: { jsonrpc: '2.0', id: bodyJson.id ?? null, error: { code: -32000, message: lastErrMsg } }
     };
-  } catch {
+  };
+
+  if (cacheKey) {
+    const out = await singleFlight(`rpc-read:${cacheKey}`, dispatchRpc);
     return {
-      status: 502,
-      headers: rpcHeaders,
-      body: { jsonrpc: '2.0', id: bodyJson.id ?? null, error: { code: -32000, message: 'Upstream RPC unavailable' } }
+      ...out,
+      body: out?.body && !out.body.error ? { ...out.body, id: bodyJson.id ?? out.body.id ?? null } : out.body
     };
   }
+  return dispatchRpc();
 }
 
 export async function handleMainnetPoolInfoGet(reqUrl, origin) {
@@ -666,15 +748,39 @@ export async function handleMainnetBalancesGet(reqUrl, origin, env = {}) {
   const url = new URL(reqUrl, origin);
   const wallet = String(url.searchParams.get('wallet') || url.searchParams.get('walletAddress') || '').trim();
   const cluster = url.searchParams.get('cluster') === 'devnet' ? 'devnet' : 'mainnet-beta';
-  const { rpcUrl, config } = resolveClusterRpcUrl(cluster, env);
-  const balances = await fetchSolanaWalletBalances(rpcUrl, wallet, {
-    usdcMint: config.mints.USDC,
-    jitosolMint: config.mints.JITOSOL
-  });
+  const refresh = url.searchParams.get('refresh') === '1';
+  const cacheKey = `${cluster}:${wallet}`;
+  if (wallet && !refresh) {
+    const hit = balancesCache.get(cacheKey);
+    if (hit && Date.now() - hit.ts <= 4000) {
+      return {
+        status: 200,
+        headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
+        body: hit.data
+      };
+    }
+  }
+  const { rpcPool, config } = resolveClusterRpcUrl(cluster, env);
+  const load = async () => {
+    const balances = await fetchSolanaWalletBalances(rpcPool, wallet, {
+      usdcMint: config.mints.USDC,
+      jitosolMint: config.mints.JITOSOL
+    });
+    const body = { ok: true, cluster, ...balances };
+    if (wallet) {
+      if (balancesCache.size >= 80) {
+        const oldest = balancesCache.keys().next().value;
+        if (oldest) balancesCache.delete(oldest);
+      }
+      balancesCache.set(cacheKey, { ts: Date.now(), data: body });
+    }
+    return body;
+  };
+  const body = wallet && !refresh ? await singleFlight(`bal:${cacheKey}`, load) : await load();
   return {
     status: 200,
     headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
-    body: { ok: true, cluster, ...balances }
+    body
   };
 }
 
@@ -758,14 +864,40 @@ export async function handleMainnetSwapQuoteGet(reqUrl, origin, env = {}) {
     const slippageBps = Number(url.searchParams.get('slippageBps') || 50);
     const taker = url.searchParams.get('taker') || '';
     const feeCfg = await resolveSwapFeeEnv(env, taker);
-    const quote = await fetchMainnetSwapQuote({
-      inputMint,
-      outputMint,
-      amountRaw,
-      slippageBps,
-      taker,
-      ...feeCfg
-    });
+
+    const canCacheKey =
+      `${inputMint}:${outputMint}:${amountRaw}:${slippageBps}:${feeCfg.feeBps}:${feeCfg.feeWallet || ''}:${feeCfg.apiKey ? 'pro' : 'lite'}`;
+    if (!taker) {
+      const hit = swapQuoteCache.get(canCacheKey);
+      if (hit && Date.now() - hit.ts <= 3000) {
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
+          body: hit.data
+        };
+      }
+    }
+
+    const runQuote = async () => {
+      const quote = await fetchMainnetSwapQuote({
+        inputMint,
+        outputMint,
+        amountRaw,
+        slippageBps,
+        taker,
+        ...feeCfg
+      });
+      if (!quote?.transaction) {
+        if (swapQuoteCache.size >= 80) {
+          const oldest = swapQuoteCache.keys().next().value;
+          if (oldest) swapQuoteCache.delete(oldest);
+        }
+        swapQuoteCache.set(canCacheKey, { ts: Date.now(), data: quote });
+      }
+      return quote;
+    };
+
+    const quote = taker ? await runQuote() : await singleFlight(`swap-q:${canCacheKey}`, runQuote);
     return {
       status: 200,
       headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
@@ -1446,19 +1578,44 @@ export async function handleAdminAccountKycPost(bodyJson = {}, env = {}) {
 export function resetSpotCachesForTests() {
   spotCatalogCache = { ts: 0, data: null };
   spotCandlesCache.clear();
+  spotSearchCache.clear();
+  spotBalancesCache.clear();
+  balancesCache.clear();
+  swapQuoteCache.clear();
   resetSpotEngineCachesForTests();
 }
 
-export async function handleSpotTokensGet(reqUrl, origin) {
+export async function handleSpotTokensGet(reqUrl, origin, env = {}) {
   try {
     const url = new URL(reqUrl, origin);
     const q = String(url.searchParams.get('q') || url.searchParams.get('query') || '').trim();
+    const apiKey = String(env?.JUPITER_API_KEY || '').trim();
     if (q) {
-      const results = await searchSpotTokens(q);
+      const sKey = q.toLowerCase();
+      const sHit = spotSearchCache.get(sKey);
+      if (sHit && Date.now() - sHit.ts <= 15_000) {
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
+          body: sHit.data
+        };
+      }
+      const body = await singleFlight(`spot-search:${sKey}`, async () => {
+        const results = await searchSpotTokens(q, { apiKey });
+        const payload = { ok: true, query: q, tokens: results };
+        if (results.length > 0) {
+          if (spotSearchCache.size >= 50) {
+            const oldest = spotSearchCache.keys().next().value;
+            if (oldest) spotSearchCache.delete(oldest);
+          }
+          spotSearchCache.set(sKey, { ts: Date.now(), data: payload });
+        }
+        return payload;
+      });
       return {
         status: 200,
-        headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
-        body: { ok: true, query: q, tokens: results }
+        headers: { 'content-type': 'application/json', 'Cache-Control': body.tokens.length > 0 ? CACHE_SLOW : CACHE_PRIVATE, ...CORS_HEADERS },
+        body
       };
     }
 
@@ -1474,7 +1631,7 @@ export async function handleSpotTokensGet(reqUrl, origin) {
     const { payload, liveCount } = await singleFlight('spot-catalog', async () => {
       let priceMap = {};
       try {
-        priceMap = await fetchSpotTokenPrices(SPOT_TOKEN_CATALOG.map((t) => t.mint));
+        priceMap = await fetchSpotTokenPrices(SPOT_TOKEN_CATALOG.map((t) => t.mint), { apiKey });
       } catch {
         priceMap = {};
       }
@@ -1565,12 +1722,36 @@ export async function handleSpotBalancesGet(reqUrl, origin, env = {}) {
     const url = new URL(reqUrl, origin);
     const wallet = String(url.searchParams.get('wallet') || url.searchParams.get('owner') || '').trim();
     const cluster = url.searchParams.get('cluster') === 'devnet' ? 'devnet' : 'mainnet-beta';
-    const { rpcUrl } = resolveClusterRpcUrl(cluster, env);
-    const out = await fetchWalletSpotBalances(rpcUrl, wallet);
+    const refresh = url.searchParams.get('refresh') === '1';
+    const cacheKey = `${cluster}:${wallet}`;
+    if (wallet && !refresh) {
+      const hit = spotBalancesCache.get(cacheKey);
+      if (hit && Date.now() - hit.ts <= 4000) {
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
+          body: hit.data
+        };
+      }
+    }
+    const { rpcPool } = resolveClusterRpcUrl(cluster, env);
+    const load = async () => {
+      const out = await fetchWalletSpotBalances(rpcPool, wallet);
+      const body = { ok: true, cluster, ...out };
+      if (wallet) {
+        if (spotBalancesCache.size >= 80) {
+          const oldest = spotBalancesCache.keys().next().value;
+          if (oldest) spotBalancesCache.delete(oldest);
+        }
+        spotBalancesCache.set(cacheKey, { ts: Date.now(), data: body });
+      }
+      return body;
+    };
+    const body = wallet && !refresh ? await singleFlight(`spot-bal:${cacheKey}`, load) : await load();
     return {
       status: 200,
       headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
-      body: { ok: true, cluster, ...out }
+      body
     };
   } catch (err) {
     return {

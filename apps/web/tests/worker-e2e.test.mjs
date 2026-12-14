@@ -1384,6 +1384,78 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     const okCandlesBody = await okCandlesRes.json();
     assert.equal(okCandlesBody.candles.length, 2);
     assert.match(okCandlesRes.headers.get('cache-control') || '', /public.*s-maxage=15/);
+
+    // 5. Multi-RPC 429 Failover + Read Coalescing + Infrastructure Health Endpoint
+    const rpcCallUrls = [];
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u.includes('primary-fail.example')) {
+        rpcCallUrls.push('primary:429');
+        return new Response('Too Many Requests', { status: 429 });
+      }
+      if (u.includes('backup-ok.example')) {
+        rpcCallUrls.push('backup:200');
+        const reqBody = JSON.parse(init?.body || '{}');
+        return Response.json({ jsonrpc: '2.0', id: reqBody.id, result: { epoch: 888, slotIndex: 12 } });
+      }
+      return prevTestFetch(url, init);
+    };
+
+    const failEnv = {
+      ...env,
+      KATZ_CLUSTER: 'mainnet-beta',
+      HELIUS_RPC_URL: 'https://primary-fail.example',
+      SOLANA_FALLBACK_RPC_URLS: 'https://backup-ok.example',
+      JUPITER_API_KEY: 'pro-jup-secret-test',
+      KATZ_ALLOWED_ORIGINS: 'https://katz-perp.example'
+    };
+
+    const r1 = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/rpc?cluster=mainnet-beta', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://katz-perp.example',
+          'cf-connecting-ip': '203.0.113.200'
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 'epoch-1', method: 'getEpochInfo', params: [] })
+      }),
+      failEnv
+    );
+    assert.equal(r1.status, 200);
+    const j1 = await r1.json();
+    assert.equal(j1.id, 'epoch-1');
+    assert.equal(j1.result.epoch, 888);
+    assert.deepEqual(rpcCallUrls, ['primary:429', 'backup:200']);
+
+    const r2 = await workerMod.default.fetch(
+      new Request('https://katz-perp.example/api/rpc?cluster=mainnet-beta', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://katz-perp.example',
+          'cf-connecting-ip': '203.0.113.201'
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 'epoch-2', method: 'getEpochInfo', params: [] })
+      }),
+      failEnv
+    );
+    assert.equal(r2.status, 200);
+    const j2 = await r2.json();
+    assert.equal(j2.id, 'epoch-2');
+    assert.equal(j2.result.epoch, 888);
+    assert.equal(rpcCallUrls.length, 2, 'Cached read should serve without re-hitting upstream RPC');
+
+    const admRes = await workerMod.default.fetch(
+      new Request(`https://katz-perp.example/api/admin/overview?wallet=${admin.pubB58}`),
+      failEnv
+    );
+    assert.equal(admRes.status, 200);
+    const admJson = await admRes.json();
+    assert.equal(admJson.infrastructure.heliusConfigured, true);
+    assert.equal(admJson.infrastructure.jupiterKeyConfigured, true);
+    assert.equal(admJson.infrastructure.kycWebhookConfigured, true);
+    assert.ok(admJson.infrastructure.fallbackRpcsCount >= 3);
   } finally {
     globalThis.fetch = origFetch;
   }

@@ -5,11 +5,17 @@ import { formatUserError } from '../lib/errors';
 import {
   linkSecondaryWalletApi,
   requestComplianceUpgradeApi,
+  signLinkWalletProof,
   unlinkSecondaryWalletApi,
   updateAccountProfileApi
 } from '../lib/platformApi';
+import {
+  connectExtensionWallet,
+  discoverSolanaWallets,
+  subscribeSolanaWallets
+} from '../lib/walletStandard';
 import { CoinIcon } from '../components/ui/KatzMark';
-import { Award, CheckCircle2, KeyRound, Link2, Shield, ShieldCheck, UserCheck, Zap, Layers } from 'lucide-react';
+import { Award, CheckCircle2, ChevronDown, Copy, KeyRound, Link2, Shield, ShieldCheck, UserCheck, Wallet, Zap, Layers } from 'lucide-react';
 
 export const PortfolioView = () => {
   const {
@@ -63,6 +69,13 @@ export const PortfolioView = () => {
   const [countryInput, setCountryInput] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [showLinkForm, setShowLinkForm] = useState(false);
+  const [showManualLink, setShowManualLink] = useState(false);
+  const [installedWallets, setInstalledWallets] = useState(() =>
+    discoverSolanaWallets().filter((w) => w.installed)
+  );
+  const [guidedBusyId, setGuidedBusyId] = useState('');
+  const [sameAccountHint, setSameAccountHint] = useState('');
+  const [pendingProof, setPendingProof] = useState(null);
   const [secWallet, setSecWallet] = useState('');
   const [secLabel, setSecLabel] = useState('Trading Vault');
   const [secTimestamp, setSecTimestamp] = useState(() => String(Date.now()));
@@ -86,6 +99,18 @@ export const PortfolioView = () => {
     }
   }, [accountProfile?.account?.accountId]);
 
+  useEffect(() => {
+    if (!showLinkForm) {
+      setSameAccountHint('');
+      setPendingProof(null);
+      setShowManualLink(false);
+      return undefined;
+    }
+    const refresh = () => setInstalledWallets(discoverSolanaWallets().filter((w) => w.installed));
+    refresh();
+    return subscribeSolanaWallets(refresh);
+  }, [showLinkForm]);
+
   const acct = accountProfile?.account || null;
   const linkedWallets = accountProfile?.wallets || [];
   const auditRows = accountProfile?.auditLog || [];
@@ -107,6 +132,97 @@ export const PortfolioView = () => {
       pushToast('Profile Update Failed', formatUserError(err), 'error');
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleGuidedWalletPick = async (entry) => {
+    if (!wallet.isConnected) return;
+    setGuidedBusyId(entry.id);
+    setSameAccountHint('');
+    setPendingProof(null);
+    try {
+      const conn = await connectExtensionWallet(entry);
+      if (!conn?.address) {
+        throw new Error(`Could not read account address from ${entry.name}.`);
+      }
+      if (conn.address === wallet.address) {
+        setSameAccountHint(
+          `Returned your active primary wallet (${truncatePubkey(wallet.address)}). Switch to your second account inside ${entry.name} and click Retry, or pick another installed wallet.`
+        );
+        return;
+      }
+      if (linkedWallets.some((w) => w.wallet === conn.address)) {
+        pushToast('Already Linked', `${truncatePubkey(conn.address)} is already linked to this account.`, 'info');
+        return;
+      }
+
+      const proof = await signLinkWalletProof({
+        secondaryWalletObj: conn,
+        primaryWalletAddress: wallet.address
+      });
+
+      const label = secLabel.trim() || `${entry.name} Secondary`;
+      const sameExtension = entry.id === wallet.id;
+      if (sameExtension && !siwsSession.active) {
+        setPendingProof({
+          ...proof,
+          label,
+          extensionName: entry.name
+        });
+        pushToast('Step 2 Ready', `Switch back to Primary in ${entry.name} and click Complete Link.`, 'info');
+        return;
+      }
+
+      await linkSecondaryWalletApi({
+        wallet,
+        ...proof,
+        label,
+        custodyType: 'self_custody'
+      });
+      await refreshAccountProfile();
+      setShowLinkForm(false);
+      setPendingProof(null);
+      pushToast('Wallet Linked', `${truncatePubkey(conn.address)} merged into VIP volume & account.`, 'success');
+    } catch (err) {
+      pushToast('Guided Link Failed', formatUserError(err), 'error');
+    } finally {
+      setGuidedBusyId('');
+    }
+  };
+
+  const handleFinalizePendingLink = async () => {
+    if (!pendingProof || !wallet.isConnected) return;
+    setLinkingWallet(true);
+    try {
+      await linkSecondaryWalletApi({
+        wallet,
+        secondaryWallet: pendingProof.secondaryWallet,
+        secondaryTimestamp: pendingProof.secondaryTimestamp,
+        secondarySignature: pendingProof.secondarySignature,
+        label: pendingProof.label || 'Linked Wallet',
+        custodyType: 'self_custody'
+      });
+      await refreshAccountProfile();
+      setPendingProof(null);
+      setShowLinkForm(false);
+      pushToast('Wallet Linked', '30d VIP volume now aggregates across linked wallets.', 'success');
+    } catch (err) {
+      pushToast('Complete Link Failed', formatUserError(err), 'error');
+    } finally {
+      setLinkingWallet(false);
+    }
+  };
+
+  const handleCopyManualLinkPayload = async () => {
+    const freshTs = Date.now();
+    setSecTimestamp(String(freshTs));
+    const targetAddr = secWallet.trim() || '<secondaryWalletPubkey>';
+    const payload = `KATZ_AUTH_V1|link_wallet|${targetAddr}|${freshTs}|{"primaryWallet":"${wallet.address}"}`;
+    try {
+      await navigator.clipboard.writeText(payload);
+      pushToast('Auth String Copied', 'Sign this exact message with your secondary wallet.', 'info');
+    } catch {
+      pushToast('Auth String Ready', payload, 'info');
     }
   };
 
@@ -726,53 +842,181 @@ export const PortfolioView = () => {
                   </div>
 
                   {showLinkForm && (
-                    <form onSubmit={handleLinkWallet} className="katz-surface rounded-xl p-3 space-y-2 text-[11px]">
-                      <div className="text-zinc-400">
-                        Sign <code className="text-zinc-200">KATZ_AUTH_V1|link_wallet|&lt;secWallet&gt;|&lt;ts&gt;|{`{"primaryWallet":"${wallet.address}"}`}</code> with your secondary wallet to merge VIP volume tiers.
+                    <div className="katz-surface rounded-xl p-3 space-y-2.5 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-white flex items-center gap-1.5">
+                          <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Guided Secondary Wallet Connect</span>
+                        </span>
+                        <span className="text-[10px] text-zinc-500">Zero SOL gas</span>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          required
-                          value={secWallet}
-                          onChange={(e) => setSecWallet(e.target.value)}
-                          placeholder="Secondary Solana pubkey..."
-                          className="katz-input px-2.5 py-1.5 rounded-lg text-white"
-                        />
-                        <input
-                          type="text"
-                          value={secLabel}
-                          onChange={(e) => setSecLabel(e.target.value)}
-                          placeholder="Wallet label (e.g. Hardware)"
-                          className="katz-input px-2.5 py-1.5 rounded-lg text-white"
-                        />
+
+                      <input
+                        type="text"
+                        value={secLabel}
+                        onChange={(e) => setSecLabel(e.target.value)}
+                        placeholder="Label for secondary wallet (e.g. Hardware, Vault)"
+                        maxLength={32}
+                        className="w-full katz-input px-2.5 py-1.5 rounded-lg text-white"
+                      />
+
+                      {pendingProof ? (
+                        <div className="rounded-xl p-3 bg-emerald-500/10 border border-emerald-500/25 space-y-2">
+                          <div className="font-bold text-emerald-300">
+                            Proof Signed for {truncatePubkey(pendingProof.secondaryWallet, 6, 6)}
+                          </div>
+                          <p className="text-zinc-300 leading-relaxed">
+                            Step 2: Switch back to your primary account ({truncatePubkey(wallet.address, 5, 5)}) inside{' '}
+                            <strong>{pendingProof.extensionName}</strong>, then click <strong>Complete Link</strong>.
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={linkingWallet}
+                              onClick={handleFinalizePendingLink}
+                              className="flex-1 py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {linkingWallet ? 'Verifying Primary...' : 'Complete Link'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingProof(null)}
+                              className="px-3 py-2 rounded-lg katz-surface text-zinc-300 hover:text-white font-semibold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          {installedWallets.length > 0 ? (
+                            <div className="space-y-1.5">
+                              <div className="text-[10px] text-zinc-400">
+                                Pick an extension with your second wallet active (or switch accounts in your current extension and tap below):
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                {installedWallets.map((w) => {
+                                  const isBusy = guidedBusyId === w.id;
+                                  const isCurrentExt = w.id === wallet.id;
+                                  return (
+                                    <button
+                                      key={w.id}
+                                      type="button"
+                                      disabled={Boolean(guidedBusyId)}
+                                      onClick={() => handleGuidedWalletPick(w)}
+                                      className="px-2.5 py-2 rounded-lg katz-card-interactive flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-50"
+                                    >
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        {w.icon ? (
+                                          <img src={w.icon} alt={w.name} className="w-5 h-5 rounded object-contain shrink-0" />
+                                        ) : (
+                                          <Wallet className="w-4 h-4 text-zinc-400 shrink-0" />
+                                        )}
+                                        <div className="min-w-0">
+                                          <div className="font-bold text-white truncate">{w.name}</div>
+                                          <div className="text-[9px] text-zinc-500 truncate">
+                                            {isCurrentExt ? 'Switch acct & sign' : 'Connect & sign'}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <span className="text-[10px] font-bold text-emerald-400 shrink-0">
+                                        {isBusy ? '...' : 'Sign →'}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {!siwsSession.active && wallet.type === 'extension' && (
+                                <div className="text-[10px] text-zinc-500">
+                                  Tip: Enable <strong>1-Click SIWS Session</strong> above to link another account from the same wallet without switching back.
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="text-zinc-400">
+                              No browser wallet extensions detected — use offline signing below or install Solflare/Phantom/Backpack.
+                            </div>
+                          )}
+
+                          {sameAccountHint && (
+                            <div className="rounded-lg p-2.5 bg-amber-500/10 border border-amber-500/25 text-amber-200 flex items-start justify-between gap-2">
+                              <span className="leading-relaxed">{sameAccountHint}</span>
+                              {installedWallets.find((w) => w.id === wallet.id) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleGuidedWalletPick(installedWallets.find((w) => w.id === wallet.id))}
+                                  className="px-2 py-1 rounded bg-amber-400 text-zinc-950 font-bold shrink-0 cursor-pointer"
+                                >
+                                  Retry
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+
+                      <div className="pt-1 border-t border-white/[0.06]">
+                        <button
+                          type="button"
+                          onClick={() => setShowManualLink((v) => !v)}
+                          className="w-full flex items-center justify-between py-1 text-[10px] font-semibold text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                        >
+                          <span>Advanced: Paste Offline / CLI Signature</span>
+                          <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showManualLink ? 'rotate-180' : ''}`} />
+                        </button>
+
+                        {showManualLink && (
+                          <form onSubmit={handleLinkWallet} className="pt-2 space-y-2">
+                            <div className="flex items-start justify-between gap-2 text-zinc-400">
+                              <code className="text-zinc-300 break-all text-[10px]">
+                                KATZ_AUTH_V1|link_wallet|{secWallet.trim() || '<secWallet>'}|{secTimestamp}|{`{"primaryWallet":"${wallet.address}"}`}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={handleCopyManualLinkPayload}
+                                className="px-2 py-1 rounded katz-surface text-zinc-200 hover:text-white font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>Copy</span>
+                              </button>
+                            </div>
+                            <input
+                              type="text"
+                              required
+                              value={secWallet}
+                              onChange={(e) => setSecWallet(e.target.value)}
+                              placeholder="Secondary Solana pubkey..."
+                              className="w-full katz-input px-2.5 py-1.5 rounded-lg text-white"
+                            />
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <input
+                                type="text"
+                                required
+                                value={secTimestamp}
+                                onChange={(e) => setSecTimestamp(e.target.value)}
+                                placeholder="Timestamp ms"
+                                className="katz-input px-2.5 py-1.5 rounded-lg text-white tabular-nums"
+                              />
+                              <input
+                                type="text"
+                                required
+                                value={secSig}
+                                onChange={(e) => setSecSig(e.target.value)}
+                                placeholder="Base58 Ed25519 Signature"
+                                className="sm:col-span-2 katz-input px-2.5 py-1.5 rounded-lg text-white tabular-nums"
+                              />
+                            </div>
+                            <button
+                              type="submit"
+                              disabled={linkingWallet}
+                              className="w-full py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              {linkingWallet ? 'Verifying Signatures...' : 'Verify & Link Secondary Wallet'}
+                            </button>
+                          </form>
+                        )}
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input
-                          type="text"
-                          required
-                          value={secTimestamp}
-                          onChange={(e) => setSecTimestamp(e.target.value)}
-                          placeholder="Timestamp ms"
-                          className="katz-input px-2.5 py-1.5 rounded-lg text-white tabular-nums"
-                        />
-                        <input
-                          type="text"
-                          required
-                          value={secSig}
-                          onChange={(e) => setSecSig(e.target.value)}
-                          placeholder="Base58 Ed25519 Signature"
-                          className="sm:col-span-2 katz-input px-2.5 py-1.5 rounded-lg text-white tabular-nums"
-                        />
-                      </div>
-                      <button
-                        type="submit"
-                        disabled={linkingWallet}
-                        className="w-full py-2 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        {linkingWallet ? 'Verifying Signatures...' : 'Verify & Link Secondary Wallet'}
-                      </button>
-                    </form>
+                    </div>
                   )}
                 </div>
               </>

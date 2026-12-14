@@ -450,6 +450,25 @@ export async function updateAccountProfileApi({ wallet, handle, jurisdictionCoun
   });
 }
 
+export async function signLinkWalletProof({ secondaryWalletObj, primaryWalletAddress }) {
+  if (!secondaryWalletObj?.address) {
+    throw new Error('Secondary wallet connection is required.');
+  }
+  if (!primaryWalletAddress) {
+    throw new Error('Primary wallet address is required.');
+  }
+  const signed = await buildSignedPlatformRequest({
+    wallet: secondaryWalletObj,
+    action: 'link_wallet',
+    payload: { primaryWallet: primaryWalletAddress }
+  });
+  return {
+    secondaryWallet: secondaryWalletObj.address,
+    secondaryTimestamp: signed.timestamp,
+    secondarySignature: signed.signature
+  };
+}
+
 export async function linkSecondaryWalletApi({ wallet, secondaryWallet, secondaryTimestamp, secondarySignature, label, custodyType }) {
   return postWithSessionOrSignature({
     url: '/api/account/wallets/link',

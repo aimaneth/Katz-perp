@@ -709,18 +709,46 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
         )}
 
         {isMainnetDrift && wallet.isConnected && (!driftAccount.userExists || portfolioStats.availableBalance <= 0) && !reduceOnly && (
-          <button
-            type="button"
-            onClick={() => openDepositModal('deposit')}
-            className="w-full py-2.5 rounded-xl katz-surface border border-white/[0.1] hover:bg-white/[0.08] text-zinc-100 font-bold text-xs cursor-pointer transition-colors"
-          >
-            Deposit Collateral to Trade
-          </button>
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() => openDepositModal('deposit')}
+              className="w-full py-2.5 rounded-xl katz-surface border border-white/[0.1] hover:bg-white/[0.08] text-zinc-100 font-bold text-xs cursor-pointer transition-colors"
+            >
+              Deposit USDC ($10 Min) to Trade
+            </button>
+            {isJupMarket && (
+              <button
+                type="button"
+                onClick={() => setMainnetVenue('jupiter-perps')}
+                className="w-full py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-[10px] font-semibold text-emerald-300 cursor-pointer transition-colors"
+              >
+                Or Trade From Wallet (100x Pool · No Deposit) →
+              </button>
+            )}
+          </div>
         )}
 
         {isMainnetDrift && !reduceOnly && sizeUsd > 0 && sizeUsd < 10 && (
-          <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-300 font-semibold">
-            Minimum order notional on Cross-Margin Book is $10.00 USD.
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-300 font-semibold flex items-center justify-between gap-2">
+            <span>Min Cross-Margin order notional is $10.00 USD.</span>
+            <button
+              type="button"
+              onClick={() => {
+                setSliderPct(0);
+                if (sizeUnit === 'USD') {
+                  setSizeInput('10.00');
+                } else if (refPrice > 0) {
+                  setSizeInput((10.1 / refPrice).toFixed(Math.max(2, activeMarket?.szDecimals || 2)));
+                } else {
+                  setSizeUnit('USD');
+                  setSizeInput('10.00');
+                }
+              }}
+              className="px-2 py-0.5 rounded bg-amber-400 text-zinc-950 font-bold shrink-0 cursor-pointer"
+            >
+              Set $10 Min
+            </button>
           </div>
         )}
 

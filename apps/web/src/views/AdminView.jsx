@@ -219,6 +219,60 @@ export const AdminView = () => {
           </div>
         )}
 
+        {/* Infrastructure & Rate-Limit Health */}
+        {overview?.infrastructure && (
+          <div className="katz-card rounded-2xl p-4 space-y-2.5 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-white flex items-center gap-1.5">
+                <Database className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Infrastructure &amp; Rate-Limit Health</span>
+              </span>
+              <span className="text-zinc-500">Cluster: {overview.infrastructure.cluster}</span>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
+              {[
+                {
+                  label: 'Dedicated RPC',
+                  ok: overview.infrastructure.heliusConfigured || overview.infrastructure.orbitflareConfigured,
+                  okText: 'Dedicated Active',
+                  warnText: `Public Multi-RPC (${overview.infrastructure.fallbackRpcsCount || 2})`
+                },
+                {
+                  label: 'Swap Router API',
+                  ok: overview.infrastructure.jupiterKeyConfigured,
+                  okText: 'Pro Tier Key',
+                  warnText: 'Free Public Tier'
+                },
+                {
+                  label: 'Cloudflare D1',
+                  ok: overview.infrastructure.d1Bound,
+                  okText: 'D1 Persistent',
+                  warnText: 'Memory Fallback'
+                },
+                {
+                  label: 'Fee Treasury',
+                  ok: overview.infrastructure.swapFeeConfigured,
+                  okText: 'Wallet Set',
+                  warnText: 'Not Configured'
+                },
+                {
+                  label: 'KYC Webhook',
+                  ok: overview.infrastructure.kycWebhookConfigured,
+                  okText: 'HMAC Active',
+                  warnText: 'Optional (DeFi)'
+                }
+              ].map((item) => (
+                <div key={item.label} className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-zinc-400 truncate">{item.label}</span>
+                  <span className={`font-bold shrink-0 ${item.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
+                    {item.ok ? item.okText : item.warnText}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Revenue & Referral Parameters */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="katz-card rounded-2xl p-5 space-y-3">
