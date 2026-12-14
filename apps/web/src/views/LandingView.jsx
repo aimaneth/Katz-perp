@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Check,
   Copy,
+  Globe,
   KeyRound,
   Layers,
   Lock,
