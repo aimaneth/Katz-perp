@@ -40,19 +40,24 @@ import {
   submitSwiftOrderPayload
 } from '@katz/sdk';
 import {
+  adminManageInviteAccess,
   adminUpdateAccountCompliance,
   bindReferral,
   checkProductCompliance,
+  checkWaitlistAccess,
   createFeedPost,
   createSiwsSession,
   deleteFeedPost,
   getAccountProfile,
   getAdminOverview,
+  getAdminWaitlistOverview,
   getCompliancePolicy,
   getLeaderboard,
   getPlatformConfig,
   getReferralDashboard,
+  getWaitlistStats,
   isAdminWallet,
+  joinWaitlist,
   linkSecondaryWallet,
   listFeedPosts,
   processComplianceWebhook,
@@ -66,13 +71,14 @@ import {
   unlinkSecondaryWallet,
   updateAccountProfile,
   verifyAuthOrSignedAction,
+  verifyInviteCode,
   verifySignedWalletAction
 } from './platformStore.js';
 
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type,Authorization,Accept-Encoding,x-katz-cluster,x-katz-wallet,x-katz-session-key,x-katz-max-notional,x-katz-max-leverage,x-katz-allowed-markets'
+  'Access-Control-Allow-Headers': 'Content-Type,Authorization,Accept-Encoding,x-katz-cluster,x-katz-wallet,x-katz-session-key,x-katz-access-token,x-katz-max-notional,x-katz-max-leverage,x-katz-allowed-markets'
 };
 
 export function getActionHeaders(env = {}) {
@@ -143,6 +149,7 @@ const balancesCache = new Map();
 const spotBalancesCache = new Map();
 const swapQuoteCache = new Map();
 const spotSearchCache = new Map();
+const waitlistRateBuckets = new Map();
 
 export function buildTransportFromEnv(env = {}) {
   const cluster = env.KATZ_CLUSTER || env.VITE_SOLANA_CLUSTER || 'devnet';
@@ -384,6 +391,7 @@ const RPC_READ_CACHE_TTL_MS = {
 
 export function resetRpcRateLimitForTests() {
   rpcRateBuckets.clear();
+  waitlistRateBuckets.clear();
   rpcEndpointCooldown.clear();
   rpcReadCache.clear();
   balancesCache.clear();
@@ -431,16 +439,24 @@ function resolveRpcCorsOrigin(reqUrl, origin, env = {}, reqHeaders = {}) {
   return isLocal ? { allowed: true, allowOrigin: expectedOrigin } : { allowed: false, allowOrigin: null };
 }
 
-function checkRpcRateLimit(clientKey, maxReq = 90, windowMs = 10_000) {
+function resolveClientIp(reqHeaders = {}) {
+  return (
+    getHeader(reqHeaders, 'cf-connecting-ip') ||
+    getHeader(reqHeaders, 'x-forwarded-for').split(',')[0].trim() ||
+    'local'
+  );
+}
+
+function checkRateBucket(bucketMap, clientKey, maxReq = 90, windowMs = 10_000) {
   const now = Date.now();
-  if (rpcRateBuckets.size > 500) {
-    for (const [k, b] of rpcRateBuckets) {
-      if (now - b.windowStart >= windowMs) rpcRateBuckets.delete(k);
+  if (bucketMap.size > 500) {
+    for (const [k, b] of bucketMap) {
+      if (now - b.windowStart >= windowMs) bucketMap.delete(k);
     }
   }
-  const cur = rpcRateBuckets.get(clientKey);
+  const cur = bucketMap.get(clientKey);
   if (!cur || now - cur.windowStart >= windowMs) {
-    rpcRateBuckets.set(clientKey, { windowStart: now, count: 1 });
+    bucketMap.set(clientKey, { windowStart: now, count: 1 });
     return true;
   }
   if (cur.count >= maxReq) {
@@ -448,6 +464,10 @@ function checkRpcRateLimit(clientKey, maxReq = 90, windowMs = 10_000) {
   }
   cur.count += 1;
   return true;
+}
+
+function checkRpcRateLimit(clientKey, maxReq = 90, windowMs = 10_000) {
+  return checkRateBucket(rpcRateBuckets, clientKey, maxReq, windowMs);
 }
 
 export function handleRpcProxyOptions(reqUrl, origin, env = {}, reqHeaders = {}) {
@@ -2123,6 +2143,167 @@ export async function handleAccountComplianceWebhookPost(rawBody = '', env = {},
       status: err?.status || 400,
       headers: { 'content-type': 'application/json', ...CORS_HEADERS },
       body: { ok: false, error: err?.message || 'Compliance webhook verification failed' }
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Waitlist & Invite-Code Access Gate Handlers
+// ---------------------------------------------------------------------------
+
+export async function handleWaitlistStatsGet(env = {}) {
+  try {
+    const out = await getWaitlistStats(env);
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_FAST, ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 500,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load waitlist status' }
+    };
+  }
+}
+
+export async function handleWaitlistJoinPost(bodyJson = {}, env = {}, reqHeaders = {}) {
+  try {
+    const ip = resolveClientIp(reqHeaders);
+    if (!checkRateBucket(waitlistRateBuckets, `join:${ip}`, 30, 60_000)) {
+      return {
+        status: 429,
+        headers: { 'content-type': 'application/json', 'Retry-After': '60', ...CORS_HEADERS },
+        body: { ok: false, error: 'Too many waitlist submissions. Try again shortly.' }
+      };
+    }
+    const out = await joinWaitlist(env, bodyJson || {});
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to join waitlist' }
+    };
+  }
+}
+
+export async function handleWaitlistVerifyCodePost(bodyJson = {}, env = {}, reqHeaders = {}) {
+  try {
+    const ip = resolveClientIp(reqHeaders);
+    if (!checkRateBucket(waitlistRateBuckets, `verify:${ip}`, 25, 60_000)) {
+      return {
+        status: 429,
+        headers: { 'content-type': 'application/json', 'Retry-After': '60', ...CORS_HEADERS },
+        body: { ok: false, error: 'Too many verification attempts. Please wait a minute.' }
+      };
+    }
+    const out = await verifyInviteCode(env, {
+      code: bodyJson?.code,
+      wallet: bodyJson?.wallet,
+      email: bodyJson?.email
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to verify invite code' }
+    };
+  }
+}
+
+export async function handleWaitlistAccessGet(reqUrl, origin, env = {}, reqHeaders = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const passToken =
+      getHeader(reqHeaders, 'x-katz-access-token') ||
+      String(url.searchParams.get('token') || '').trim();
+    const wallet =
+      String(url.searchParams.get('wallet') || '').trim() ||
+      getHeader(reqHeaders, 'x-katz-wallet');
+    const out = await checkWaitlistAccess(env, { passToken, wallet });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 500,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to check access status' }
+    };
+  }
+}
+
+export async function handleAdminWaitlistGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const wallet = String(url.searchParams.get('wallet') || '').trim();
+    if (!isAdminWallet(wallet, env)) {
+      return {
+        status: 403,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Wallet is not authorized for platform admin access.' }
+      };
+    }
+    const out = await getAdminWaitlistOverview(env);
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 500,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load admin waitlist overview' }
+    };
+  }
+}
+
+export async function handleAdminInviteCodePost(bodyJson = {}, env = {}) {
+  try {
+    const wallet = await verifySignedWalletAction({
+      wallet: bodyJson?.wallet,
+      action: 'admin_invite_code',
+      timestamp: bodyJson?.timestamp,
+      signature: bodyJson?.signature,
+      payload: bodyJson?.payload || {}
+    });
+    if (!isAdminWallet(wallet, env)) {
+      return {
+        status: 403,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Wallet is not authorized for platform admin access.' }
+      };
+    }
+    const payload = bodyJson?.payload || {};
+    const out = await adminManageInviteAccess(env, {
+      actor: wallet,
+      action: payload.action,
+      payload
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to manage waitlist & invite access' }
     };
   }
 }

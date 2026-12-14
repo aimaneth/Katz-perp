@@ -54,11 +54,31 @@ import {
   fetchPublicPlatformConfig,
   fetchReferralDashboardData,
   fetchSpotBalancesData,
+  fetchWaitlistAccessData,
+  getStoredAccessPass,
   getStoredSiwsSession,
   loginSiwsSession,
   revokeSiwsSessionApi,
-  syncLeaderboardProfile
+  syncLeaderboardProfile,
+  verifyInviteCodeApi
 } from '../lib/platformApi';
+
+const TERMINAL_VIEWS = new Set(['trade', 'spot', 'markets', 'leaderboard', 'feed', 'admin', 'slab', 'portfolio']);
+
+function resolveRouteFromLocation() {
+  if (typeof window === 'undefined') return { surface: 'landing', view: null };
+  const path = (window.location.pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+  if (path === '/waitlist' || path === '/gate') return { surface: 'waitlist', view: null };
+  if (path === '/app' || path.startsWith('/app/')) {
+    const sub = path.slice(5).split('/')[0];
+    return { surface: 'app', view: TERMINAL_VIEWS.has(sub) ? sub : null };
+  }
+  const directView = path.slice(1);
+  if (TERMINAL_VIEWS.has(directView)) {
+    return { surface: 'app', view: directView };
+  }
+  return { surface: 'landing', view: null };
+}
 
 const KatzContext = createContext(null);
 
@@ -103,11 +123,15 @@ function loadSavedRpcSettings() {
 }
 
 export function KatzProvider({ children }) {
+  const initialRoute = useMemo(() => resolveRouteFromLocation(), []);
+  const [surfaceRoute, setSurfaceRoute] = useState(initialRoute.surface);
   const [cluster, setCluster] = useState(() => import.meta.env.VITE_SOLANA_CLUSTER || 'mainnet-beta');
   const [rpcOverrides, setRpcOverrides] = useState(() => ({ ...ENV_OVERRIDES, ...loadSavedRpcSettings() }));
-  const [activeView, setActiveView] = useState('trade'); // 'trade' | 'markets' | 'slab' | 'portfolio'
+  const [activeView, setActiveView] = useState(() => initialRoute.view || 'trade'); // 'trade' | 'markets' | 'slab' | 'portfolio'
   const activeViewRef = useRef(activeView);
   activeViewRef.current = activeView;
+  const surfaceRouteRef = useRef(surfaceRoute);
+  surfaceRouteRef.current = surfaceRoute;
   const [theme, setTheme] = useState(() => {
     if (typeof localStorage === 'undefined') return 'dark';
     try {
@@ -349,6 +373,61 @@ export function KatzProvider({ children }) {
     solBalance: 0,
     loading: false
   });
+  const [waitlistRefCode, setWaitlistRefCode] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const urlWref = new URLSearchParams(window.location.search).get('wref')?.trim().toUpperCase() || '';
+      if (/^[A-Z0-9-]{4,32}$/.test(urlWref)) {
+        localStorage.setItem('katz_waitlist_ref_v1', urlWref);
+        return urlWref;
+      }
+      return localStorage.getItem('katz_waitlist_ref_v1') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [accessState, setAccessState] = useState(() => {
+    const stored = getStoredAccessPass();
+    return {
+      checked: false,
+      loading: true,
+      gateEnabled: true,
+      granted: false,
+      isAdmin: false,
+      reason: '',
+      code: stored?.code || '',
+      tierLabel: stored?.tierLabel || ''
+    };
+  });
+  const accessGrantedRef = useRef(accessState.granted);
+  accessGrantedRef.current = accessState.granted;
+
+  const navigateRoute = useCallback((nextSurface, { view, replace = false } = {}) => {
+    const target = nextSurface === 'app' || nextSurface === 'waitlist' ? nextSurface : 'landing';
+    if (view && TERMINAL_VIEWS.has(view)) {
+      setActiveView(view);
+    }
+    setSurfaceRoute(target);
+    if (typeof window !== 'undefined') {
+      const targetPath = target === 'app' ? '/app' : target === 'waitlist' ? '/waitlist' : '/';
+      if (window.location.pathname !== targetPath) {
+        const fn = replace ? 'replaceState' : 'pushState';
+        window.history[fn]({ surface: target, view: view || null }, '', targetPath);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onPop = () => {
+      const resolved = resolveRouteFromLocation();
+      setSurfaceRoute(resolved.surface);
+      if (resolved.view) setActiveView(resolved.view);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
   const [referrerWallet, setReferrerWallet] = useState(() => {
     if (typeof window === 'undefined') return '';
     try {
@@ -500,6 +579,58 @@ export function KatzProvider({ children }) {
     }
   }, [wallet.isConnected, wallet.address, shouldTryApi, markApiUp]);
 
+  const refreshAccessStatus = useCallback(async () => {
+    const stored = getStoredAccessPass();
+    if (!shouldTryApi('platform')) {
+      setAccessState((prev) => ({ ...prev, checked: true, loading: false }));
+      return null;
+    }
+    try {
+      const status = await fetchWaitlistAccessData({
+        token: stored?.token || '',
+        wallet: wallet.isConnected ? wallet.address : ''
+      });
+      markApiUp('platform');
+      setAccessState({
+        checked: true,
+        loading: false,
+        gateEnabled: status.gateEnabled !== false,
+        granted: Boolean(status.granted),
+        isAdmin: Boolean(status.isAdmin),
+        reason: String(status.reason || ''),
+        code: String(status.code || stored?.code || ''),
+        tierLabel: String(status.tierLabel || stored?.tierLabel || '')
+      });
+      return status;
+    } catch {
+      setAccessState((prev) => ({ ...prev, checked: true, loading: false }));
+      return null;
+    }
+  }, [wallet.isConnected, wallet.address, shouldTryApi, markApiUp]);
+
+  const unlockWithInviteCode = useCallback(
+    async (code, email = '') => {
+      const res = await verifyInviteCodeApi({
+        code,
+        wallet: wallet.isConnected ? wallet.address : '',
+        email
+      });
+      setAccessState({
+        checked: true,
+        loading: false,
+        gateEnabled: true,
+        granted: true,
+        isAdmin: false,
+        reason: 'invite_code',
+        code: String(res.code || ''),
+        tierLabel: String(res.tierLabel || 'GENESIS')
+      });
+      pushToast('Access Unlocked', `${res.code} (${res.tierLabel || 'GENESIS'}) verified.`, 'success');
+      return res;
+    },
+    [wallet.isConnected, wallet.address, pushToast]
+  );
+
   const refreshReferralStats = useCallback(async () => {
     if (!wallet.isConnected || !wallet.address || !shouldTryApi('platform')) {
       setReferralStats((prev) => ({ ...prev, invitedCount: 0, referredVolumeUsd: 0, kickbackEarnedUsd: 0, invitedTraders: [] }));
@@ -563,10 +694,21 @@ export function KatzProvider({ children }) {
 
   useEffect(() => {
     refreshPlatformConfig();
-    refreshReferralStats();
-    refreshAccountProfile();
-    refreshSpotBalances();
-  }, [refreshPlatformConfig, refreshReferralStats, refreshAccountProfile, refreshSpotBalances]);
+    refreshAccessStatus();
+    if (surfaceRoute === 'app' && accessState.granted) {
+      refreshReferralStats();
+      refreshAccountProfile();
+      refreshSpotBalances();
+    }
+  }, [
+    surfaceRoute,
+    accessState.granted,
+    refreshPlatformConfig,
+    refreshAccessStatus,
+    refreshReferralStats,
+    refreshAccountProfile,
+    refreshSpotBalances
+  ]);
 
   const signInWithSolana = useCallback(async () => {
     if (!wallet.isConnected || !wallet.address) {
@@ -989,10 +1131,10 @@ export function KatzProvider({ children }) {
     };
   }, [activeMarket.marketId, clusterConfig, priorityTier, isMainnetDrift]);
 
-  // Poll live L2 Order Book & Recent Trades ONLY while Perps workstation is visible & active tab
+  // Poll live L2 Order Book & Recent Trades ONLY while Perps workstation is visible & unlocked
   const lastBookMarketIdRef = useRef('');
   useEffect(() => {
-    if (activeView !== 'trade') return undefined;
+    if (surfaceRoute !== 'app' || !accessState.granted || activeView !== 'trade') return undefined;
     let active = true;
     if (lastBookMarketIdRef.current !== activeMarket.id) {
       lastBookMarketIdRef.current = activeMarket.id;
@@ -1065,7 +1207,7 @@ export function KatzProvider({ children }) {
       active = false;
       clearInterval(timer);
     };
-  }, [activeView, activeMarket, shouldTryApi, markApiDown, markApiUp]);
+  }, [surfaceRoute, accessState.granted, activeView, activeMarket, shouldTryApi, markApiDown, markApiUp]);
 
   // Poll real Mainnet balances, pool liquidity & on-chain positions (/api/mainnet/* -> direct browser fallback)
   const refreshMainnetState = useCallback(async () => {
@@ -1265,6 +1407,7 @@ export function KatzProvider({ children }) {
   ]);
 
   useEffect(() => {
+    if (surfaceRoute !== 'app' || !accessState.granted) return undefined;
     refreshMainnetState();
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -1284,7 +1427,7 @@ export function KatzProvider({ children }) {
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, [refreshMainnetState]);
+  }, [surfaceRoute, accessState.granted, refreshMainnetState]);
 
   const trackMainnetConfirmation = useCallback(
     (signature, actionLabel = 'Order') => {
@@ -2276,7 +2419,7 @@ export function KatzProvider({ children }) {
 
   const referralLink = useMemo(() => {
     if (!wallet.isConnected || !wallet.address || typeof window === 'undefined') return '';
-    return `${window.location.origin}/?ref=${wallet.address}`;
+    return `${window.location.origin}/app?ref=${wallet.address}`;
   }, [wallet.isConnected, wallet.address]);
 
   const copyReferralLink = useCallback(async () => {
@@ -3650,6 +3793,12 @@ export function KatzProvider({ children }) {
       refreshMainnetState,
       rpcOverrides,
       setRpcOverrides,
+      surfaceRoute,
+      navigateRoute,
+      waitlistRefCode,
+      accessState,
+      refreshAccessStatus,
+      unlockWithInviteCode,
       activeView,
       setActiveView,
       theme,
@@ -3766,6 +3915,12 @@ export function KatzProvider({ children }) {
       mainnetBalances,
       refreshMainnetState,
       rpcOverrides,
+      surfaceRoute,
+      navigateRoute,
+      waitlistRefCode,
+      accessState,
+      refreshAccessStatus,
+      unlockWithInviteCode,
       activeView,
       theme,
       toggleTheme,

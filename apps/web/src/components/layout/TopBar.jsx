@@ -10,6 +10,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
   const {
     activeView,
     setActiveView,
+    navigateRoute,
     wallet,
     portfolioStats,
     theme,
@@ -61,8 +62,9 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
 
             <button
               type="button"
-              onClick={() => setActiveView('trade')}
+              onClick={() => navigateRoute?.('landing')}
               className="flex items-center gap-2 cursor-pointer group shrink-0"
+              title="Back to Katz Overview"
             >
               <KatzMark className="w-5 h-5 text-zinc-100 group-hover:text-white transition-colors" />
               <span className="font-extrabold text-[15px] tracking-tight text-white">Katz</span>

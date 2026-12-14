@@ -6,18 +6,23 @@ import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { TradeView } from './views/TradeView';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ToastContainer } from './components/ui/ToastContainer';
+import { KatzMark } from './components/ui/KatzMark';
 
 import {
   loadAdminView,
   loadFeedView,
+  loadLandingView,
   loadLeaderboardView,
   loadMarketsView,
   loadPortfolioView,
   loadSlabRiskView,
   loadSpotView,
+  loadWaitlistGateView,
   prefetchView
 } from './lib/viewLoaders';
 
+const LandingView = lazy(loadLandingView);
+const WaitlistGateView = lazy(loadWaitlistGateView);
 const MarketsView = lazy(loadMarketsView);
 const SpotView = lazy(loadSpotView);
 const LeaderboardView = lazy(loadLeaderboardView);
@@ -45,8 +50,6 @@ function MainShell() {
     activeView,
     setActiveView,
     isMainnetLive,
-    isConnectModalOpen,
-    setIsConnectModalOpen,
     isDepositModalOpen,
     setIsDepositModalOpen,
     depositModalTab,
@@ -144,7 +147,6 @@ function MainShell() {
       <ErrorBoundary>
         <Suspense fallback={null}>
           {isSearchOpen && <MarketSelectorModal isOpen={isSearchOpen} onClose={() => setIsSearchOpen(false)} />}
-          {isConnectModalOpen && <ConnectModal isOpen={isConnectModalOpen} onClose={() => setIsConnectModalOpen(false)} />}
           {isDepositModalOpen && (
             <DepositWithdrawModal
               isOpen={isDepositModalOpen}
@@ -157,7 +159,59 @@ function MainShell() {
           {isSettingsOpen && <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />}
         </Suspense>
       </ErrorBoundary>
+    </div>
+  );
+}
 
+function SurfaceFallback() {
+  return (
+    <div className="h-screen h-[100dvh] w-full flex flex-col items-center justify-center bg-[#07080b] text-zinc-400 gap-3">
+      <KatzMark className="w-7 h-7 text-zinc-200 animate-pulse" />
+      <span className="text-[11px] uppercase tracking-[0.22em] font-semibold text-zinc-500">
+        Verifying Access
+      </span>
+    </div>
+  );
+}
+
+function AppRouter() {
+  const { surfaceRoute, navigateRoute, accessState, isConnectModalOpen, setIsConnectModalOpen } = useKatz();
+
+  let content = null;
+  if (surfaceRoute === 'landing') {
+    content = (
+      <Suspense fallback={<SurfaceFallback />}>
+        <LandingView />
+      </Suspense>
+    );
+  } else if (surfaceRoute === 'waitlist') {
+    content = (
+      <Suspense fallback={<SurfaceFallback />}>
+        <WaitlistGateView />
+      </Suspense>
+    );
+  } else if (!accessState.checked && accessState.loading) {
+    content = <SurfaceFallback />;
+  } else if (!accessState.granted) {
+    content = (
+      <Suspense fallback={<SurfaceFallback />}>
+        <WaitlistGateView />
+      </Suspense>
+    );
+  } else {
+    content = <MainShell />;
+  }
+
+  return (
+    <div className="h-screen h-[100dvh] w-full bg-[#07080b] overflow-hidden relative">
+      <ErrorBoundary onReset={() => navigateRoute('landing')}>{content}</ErrorBoundary>
+      <ErrorBoundary>
+        <Suspense fallback={null}>
+          {isConnectModalOpen && (
+            <ConnectModal isOpen={isConnectModalOpen} onClose={() => setIsConnectModalOpen(false)} />
+          )}
+        </Suspense>
+      </ErrorBoundary>
       <ToastContainer />
     </div>
   );
@@ -166,7 +220,7 @@ function MainShell() {
 export default function App() {
   return (
     <KatzProvider>
-      <MainShell />
+      <AppRouter />
     </KatzProvider>
   );
 }

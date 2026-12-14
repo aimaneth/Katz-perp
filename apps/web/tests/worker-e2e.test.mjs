@@ -1460,3 +1460,239 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     globalThis.fetch = origFetch;
   }
 });
+
+test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin Controls', async () => {
+  const admin = await makeSignedWallet();
+  const outsider = await makeSignedWallet();
+  const env = {
+    ASSETS: mockAssets,
+    KATZ_ADMIN_WALLETS: admin.pubB58
+  };
+
+  // 1. Invite gate locked by default; admin wallet bypasses cleanly
+  const unauthAccessRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/waitlist/access'),
+    env
+  );
+  assert.equal(unauthAccessRes.status, 200);
+  const unauthAccess = await unauthAccessRes.json();
+  assert.equal(unauthAccess.gateEnabled, true);
+  assert.equal(unauthAccess.granted, false);
+  assert.equal(unauthAccess.reason, 'invite_required');
+
+  const adminAccessRes = await workerMod.default.fetch(
+    new Request(`https://katz-perp.example/api/waitlist/access?wallet=${admin.pubB58}`),
+    env
+  );
+  assert.equal(adminAccessRes.status, 200);
+  const adminAccess = await adminAccessRes.json();
+  assert.equal(adminAccess.granted, true);
+  assert.equal(adminAccess.isAdmin, true);
+
+  // 2. Join waitlist -> referral boost -> idempotent duplicate email
+  const jAliceRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/waitlist/join', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.210' },
+      body: JSON.stringify({
+        email: 'Alice@Desk.xyz',
+        role: 'Trader',
+        monthlyVolumeBand: '< $50K',
+        primaryVenue: 'Hyperliquid'
+      })
+    }),
+    env
+  );
+  assert.equal(jAliceRes.status, 200);
+  const jAlice = await jAliceRes.json();
+  assert.equal(jAlice.ok, true);
+  assert.equal(jAlice.alreadyRegistered, false);
+  assert.equal(jAlice.position, 1);
+  assert.ok(jAlice.referralCode.startsWith('KZ-'));
+
+  // Referred applicant earns referral boost for Alice & outranks base tier by volume/role
+  const jBobRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/waitlist/join', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.211' },
+      body: JSON.stringify({
+        email: 'bob@mm.xyz',
+        wallet: outsider.pubB58,
+        role: 'Market Maker',
+        monthlyVolumeBand: '$100M',
+        primaryVenue: 'dYdX',
+        referredByCode: jAlice.referralCode
+      })
+    }),
+    env
+  );
+  assert.equal(jBobRes.status, 200);
+  const jBob = await jBobRes.json();
+  assert.equal(jBob.position, 1);
+
+  // Duplicate email updates idempotently without duplicate row or inflating referrals
+  const jAliceDupRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/waitlist/join', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.212' },
+      body: JSON.stringify({
+        email: 'alice@desk.xyz',
+        role: 'Trader',
+        monthlyVolumeBand: '$100K',
+        primaryVenue: 'Hyperliquid'
+      })
+    }),
+    env
+  );
+  assert.equal(jAliceDupRes.status, 200);
+  const jAliceDup = await jAliceDupRes.json();
+  assert.equal(jAliceDup.alreadyRegistered, true);
+  assert.equal(jAliceDup.totalApplicants, 2);
+  assert.equal(jAliceDup.entry.referralsCount, 1);
+
+  // 3. Non-admin rejected from admin waitlist routes
+  const nonAdminListRes = await workerMod.default.fetch(
+    new Request(`https://katz-perp.example/api/admin/waitlist?wallet=${outsider.pubB58}`),
+    env
+  );
+  assert.equal(nonAdminListRes.status, 403);
+
+  const nonAdminPostPayload = { action: 'create_code', code: 'HACK-9999', maxUses: 1 };
+  const nonAdminSig = await signAuth(outsider, 'admin_invite_code', nonAdminPostPayload);
+  const nonAdminPostRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/admin/invite-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(nonAdminSig)
+    }),
+    env
+  );
+  assert.equal(nonAdminPostRes.status, 403);
+
+  // 4. Signed Admin create_code + approve_applicant
+  const createPayload = { action: 'create_code', code: 'KATZ-TEST-0001', tierLabel: 'GENESIS', maxUses: 1, note: 'QA' };
+  const createAuth = await signAuth(admin, 'admin_invite_code', createPayload);
+  const createRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/admin/invite-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(createAuth)
+    }),
+    env
+  );
+  assert.equal(createRes.status, 200);
+  const createJson = await createRes.json();
+  assert.equal(createJson.inviteCode.code, 'KATZ-TEST-0001');
+
+  const approvePayload = { action: 'approve_applicant', email: 'alice@desk.xyz', tierLabel: 'PRIME' };
+  const approveAuth = await signAuth(admin, 'admin_invite_code', approvePayload);
+  const approveRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/admin/invite-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(approveAuth)
+    }),
+    env
+  );
+  assert.equal(approveRes.status, 200);
+  const approveJson = await approveRes.json();
+  assert.equal(approveJson.applicant.status, 'approved');
+  assert.ok(approveJson.inviteCode.code.startsWith('KATZ-'));
+
+  // 5. Invalid code fails; valid code unlocks passToken; second use blocked; revoke invalidates pass
+  const badCodeRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/waitlist/verify-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.213' },
+      body: JSON.stringify({ code: 'KATZ-XXXX-0000' })
+    }),
+    env
+  );
+  assert.equal(badCodeRes.status, 404);
+
+  const redeemRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/waitlist/verify-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.214' },
+      body: JSON.stringify({ code: 'katz-test-0001', wallet: outsider.pubB58 })
+    }),
+    env
+  );
+  assert.equal(redeemRes.status, 200);
+  const redeemJson = await redeemRes.json();
+  assert.equal(redeemJson.granted, true);
+  assert.ok(redeemJson.passToken);
+
+  const passCheckRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/waitlist/access', {
+      headers: { 'x-katz-access-token': redeemJson.passToken }
+    }),
+    env
+  );
+  assert.equal(passCheckRes.status, 200);
+  const passCheck = await passCheckRes.json();
+  assert.equal(passCheck.granted, true);
+  assert.equal(passCheck.reason, 'invite_pass');
+
+  const exhaustedRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/waitlist/verify-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.215' },
+      body: JSON.stringify({ code: 'KATZ-TEST-0001' })
+    }),
+    env
+  );
+  assert.equal(exhaustedRes.status, 403);
+
+  const revokePayload = { action: 'revoke_code', code: 'KATZ-TEST-0001' };
+  const revokeAuth = await signAuth(admin, 'admin_invite_code', revokePayload);
+  const revokeRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/admin/invite-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(revokeAuth)
+    }),
+    env
+  );
+  assert.equal(revokeRes.status, 200);
+
+  const revokedCheckRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/waitlist/access', {
+      headers: { 'x-katz-access-token': redeemJson.passToken }
+    }),
+    env
+  );
+  const revokedCheck = await revokedCheckRes.json();
+  assert.equal(revokedCheck.granted, false);
+
+  // 6. Toggle gate open grants access without code, stats endpoint safe & non-PII
+  const openGatePayload = { action: 'toggle_gate', enabled: false };
+  const openGateAuth = await signAuth(admin, 'admin_invite_code', openGatePayload);
+  const openGateRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/admin/invite-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(openGateAuth)
+    }),
+    env
+  );
+  assert.equal(openGateRes.status, 200);
+
+  const openAccessRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/waitlist/access'),
+    env
+  );
+  const openAccess = await openAccessRes.json();
+  assert.equal(openAccess.gateEnabled, false);
+  assert.equal(openAccess.granted, true);
+  assert.equal(openAccess.reason, 'gate_open');
+
+  const statsRes = await workerMod.default.fetch(
+    new Request('https://katz-perp.example/api/waitlist/stats'),
+    env
+  );
+  assert.equal(statsRes.status, 200);
+  const stats = await statsRes.json();
+  assert.equal(stats.totalApplicants, 2);
+  assert.equal(stats.gateEnabled, false);
+});

@@ -479,6 +479,126 @@ export async function linkSecondaryWalletApi({ wallet, secondaryWallet, secondar
   });
 }
 
+// ---------------------------------------------------------------------------
+// Waitlist, Priority Referrals & Invite-Code Access API
+// ---------------------------------------------------------------------------
+
+const ACCESS_PASS_STORAGE_KEY = 'katz_access_pass_v1';
+
+export function getStoredAccessPass() {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(ACCESS_PASS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.token) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAccessPass(pass) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (!pass?.token) return;
+    localStorage.setItem(
+      ACCESS_PASS_STORAGE_KEY,
+      JSON.stringify({
+        token: String(pass.token),
+        code: String(pass.code || ''),
+        tierLabel: String(pass.tierLabel || 'GENESIS'),
+        redeemedAt: Number(pass.redeemedAt || Date.now())
+      })
+    );
+  } catch {}
+}
+
+export function clearStoredAccessPass() {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(ACCESS_PASS_STORAGE_KEY);
+  } catch {}
+}
+
+export async function fetchWaitlistStatsData() {
+  const res = await fetch('/api/waitlist/stats');
+  return parseJsonResponse(res, 'Failed to fetch waitlist status');
+}
+
+export async function joinWaitlistApi({
+  email,
+  wallet = '',
+  twitterHandle = '',
+  role = 'Trader',
+  monthlyVolumeBand = '$100K',
+  primaryVenue = 'Other',
+  referredByCode = ''
+}) {
+  const res = await fetch('/api/waitlist/join', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      email,
+      wallet,
+      twitterHandle,
+      role,
+      monthlyVolumeBand,
+      primaryVenue,
+      referredByCode
+    })
+  });
+  return parseJsonResponse(res, 'Failed to submit waitlist application');
+}
+
+export async function verifyInviteCodeApi({ code, wallet = '', email = '' }) {
+  const res = await fetch('/api/waitlist/verify-code', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code, wallet, email })
+  });
+  const data = await parseJsonResponse(res, 'Invalid invite code');
+  if (data?.passToken) {
+    setStoredAccessPass({
+      token: data.passToken,
+      code: data.code,
+      tierLabel: data.tierLabel,
+      redeemedAt: data.redeemedAt
+    });
+  }
+  return data;
+}
+
+export async function fetchWaitlistAccessData({ token = '', wallet = '' } = {}) {
+  const params = new URLSearchParams();
+  if (wallet) params.set('wallet', wallet);
+  const qs = params.toString();
+  const headers = {};
+  if (token) headers['x-katz-access-token'] = token;
+  const res = await fetch(`/api/waitlist/access${qs ? `?${qs}` : ''}`, { headers });
+  return parseJsonResponse(res, 'Failed to verify access gate status');
+}
+
+export async function fetchAdminWaitlistData(wallet) {
+  const res = await fetch(`/api/admin/waitlist?wallet=${encodeURIComponent(wallet || '')}`);
+  return parseJsonResponse(res, 'Failed to load waitlist admin overview');
+}
+
+export async function adminManageInviteAccessSigned({ wallet, action, payload = {} }) {
+  const fullPayload = { action, ...(payload || {}) };
+  const body = await buildSignedPlatformRequest({
+    wallet,
+    action: 'admin_invite_code',
+    payload: fullPayload
+  });
+  const res = await fetch('/api/admin/invite-code', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  return parseJsonResponse(res, 'Failed to update waitlist / invite configuration');
+}
+
 export async function unlinkSecondaryWalletApi({ wallet, targetWallet }) {
   return postWithSessionOrSignature({
     url: '/api/account/wallets/unlink',

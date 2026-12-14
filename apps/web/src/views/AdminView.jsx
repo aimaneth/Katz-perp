@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useKatz } from '../context/KatzContext';
 import {
+  adminManageInviteAccessSigned,
   adminUpdateAccountKycSigned,
   fetchAdminOverviewData,
+  fetchAdminWaitlistData,
   saveAdminConfigSigned,
   saveCompliancePolicySigned
 } from '../lib/platformApi';
 import { formatCompactUsd } from '../lib/format';
 import { formatUserError } from '../lib/errors';
-import { Database, Lock, Save, Settings, ShieldCheck, UserCheck } from 'lucide-react';
+import { Copy, Database, KeyRound, Lock, Plus, Save, Settings, ShieldCheck, Unlock, UserCheck, Users } from 'lucide-react';
 
 export const AdminView = () => {
   const {
@@ -16,10 +18,17 @@ export const AdminView = () => {
     setIsConnectModalOpen,
     platformConfig,
     refreshPlatformConfig,
+    refreshAccessStatus,
     pushToast
   } = useKatz();
 
   const [overview, setOverview] = useState(null);
+  const [waitlistData, setWaitlistData] = useState(null);
+  const [newInviteCode, setNewInviteCode] = useState('');
+  const [newInviteTier, setNewInviteTier] = useState('GENESIS');
+  const [newInviteMaxUses, setNewInviteMaxUses] = useState('5');
+  const [newInviteNote, setNewInviteNote] = useState('');
+  const [busyWaitlistAction, setBusyWaitlistAction] = useState('');
   const [builderCode, setBuilderCode] = useState(platformConfig.builderCode || '');
   const [baseBuilderFeeBps, setBaseBuilderFeeBps] = useState(String(platformConfig.baseBuilderFeeBps ?? 5));
   const [swapFeeWallet, setSwapFeeWallet] = useState(platformConfig.swapFeeWallet || '');
@@ -51,8 +60,12 @@ export const AdminView = () => {
   const loadOverview = useCallback(async () => {
     if (!wallet.isConnected || !platformConfig.isAdmin) return;
     try {
-      const res = await fetchAdminOverviewData(wallet.address);
+      const [res, wlRes] = await Promise.all([
+        fetchAdminOverviewData(wallet.address),
+        fetchAdminWaitlistData(wallet.address).catch(() => null)
+      ]);
       setOverview(res);
+      if (wlRes) setWaitlistData(wlRes);
       const c = res.config;
       if (c) {
         setBuilderCode(c.builderCode || '');
@@ -120,6 +133,21 @@ export const AdminView = () => {
       pushToast('Admin Save Failed', formatUserError(err), 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const runSignedWaitlistAction = async ({ action, payload, busyKey, okTitle, getOkMsg, errTitle = 'Action Failed' }) => {
+    setBusyWaitlistAction(busyKey);
+    try {
+      const res = await adminManageInviteAccessSigned({ wallet, action, payload });
+      await Promise.all([loadOverview(), refreshAccessStatus?.()]);
+      pushToast(okTitle, typeof getOkMsg === 'function' ? getOkMsg(res) : getOkMsg || '', 'success');
+      return res;
+    } catch (err) {
+      pushToast(errTitle, formatUserError(err), 'error');
+      return null;
+    } finally {
+      setBusyWaitlistAction('');
     }
   };
 
@@ -667,6 +695,301 @@ export const AdminView = () => {
             >
               {savingKycOverride ? 'Sign in Wallet...' : 'Apply Verification Status'}
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Waitlist & Private Access Gate Management */}
+      <div className="katz-card rounded-2xl p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-zinc-200" />
+            <div>
+              <h2 className="text-sm font-bold text-white">Waitlist &amp; Private Access Gate</h2>
+              <p className="text-[11px] text-zinc-500">
+                Manage invite-only Mainnet gating, generate access codes, and admit queued applicants.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11px] font-mono uppercase tracking-wider ${
+                waitlistData?.gate?.enabled !== false
+                  ? 'bg-white/[0.12] text-white'
+                  : 'bg-white/[0.05] text-zinc-400'
+              }`}
+            >
+              {waitlistData?.gate?.enabled !== false ? 'Gate Locked (Invite-Only)' : 'Gate Open (Public)'}
+            </span>
+            <button
+              type="button"
+              disabled={busyWaitlistAction === 'toggle_gate'}
+              onClick={() => {
+                const nextEnabled = waitlistData?.gate?.enabled === false;
+                return runSignedWaitlistAction({
+                  action: 'toggle_gate',
+                  payload: { enabled: nextEnabled },
+                  busyKey: 'toggle_gate',
+                  okTitle: 'Access Gate Updated',
+                  getOkMsg: nextEnabled
+                    ? 'Invite-only gate enabled for /app.'
+                    : 'Gate opened for public access.',
+                  errTitle: 'Gate Update Failed'
+                });
+              }}
+              className="px-3.5 py-1.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {waitlistData?.gate?.enabled !== false ? (
+                <>
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>{busyWaitlistAction === 'toggle_gate' ? 'Signing...' : 'Open Gate'}</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>{busyWaitlistAction === 'toggle_gate' ? 'Signing...' : 'Enable Gate'}</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Issue Invite Code + Codes Inventory */}
+          <div className="lg:col-span-5 space-y-3">
+            <div className="katz-surface rounded-xl p-4 space-y-3">
+              <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Plus className="w-3.5 h-3.5 text-zinc-300" />
+                <span>Create Invite Code</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <input
+                  type="text"
+                  value={newInviteCode}
+                  onChange={(e) => setNewInviteCode(e.target.value.toUpperCase())}
+                  placeholder="Auto (KATZ-...)"
+                  className="col-span-2 katz-input px-3 py-2 rounded-xl text-xs font-mono text-white uppercase"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={10000}
+                  value={newInviteMaxUses}
+                  onChange={(e) => setNewInviteMaxUses(e.target.value)}
+                  placeholder="Uses"
+                  className="katz-input px-3 py-2 rounded-xl text-xs font-mono text-white text-center"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <select
+                  value={newInviteTier}
+                  onChange={(e) => setNewInviteTier(e.target.value)}
+                  className="katz-input px-2.5 py-2 rounded-xl text-xs text-white"
+                >
+                  <option value="GENESIS" className="bg-[#0b0d12]">GENESIS</option>
+                  <option value="PRIME" className="bg-[#0b0d12]">PRIME</option>
+                  <option value="MM" className="bg-[#0b0d12]">MM</option>
+                  <option value="PARTNER" className="bg-[#0b0d12]">PARTNER</option>
+                </select>
+                <input
+                  type="text"
+                  value={newInviteNote}
+                  onChange={(e) => setNewInviteNote(e.target.value)}
+                  placeholder="Optional cohort note..."
+                  className="col-span-2 katz-input px-3 py-2 rounded-xl text-xs text-white"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={busyWaitlistAction === 'create_code'}
+                onClick={async () => {
+                  const res = await runSignedWaitlistAction({
+                    action: 'create_code',
+                    payload: {
+                      code: newInviteCode.trim(),
+                      tierLabel: newInviteTier,
+                      maxUses: Number(newInviteMaxUses || 1),
+                      note: newInviteNote.trim()
+                    },
+                    busyKey: 'create_code',
+                    okTitle: 'Invite Code Issued',
+                    getOkMsg: (r) => `${r.inviteCode?.code} (${r.inviteCode?.maxUses} uses)`,
+                    errTitle: 'Failed to Create Code'
+                  });
+                  if (res) {
+                    setNewInviteCode('');
+                    setNewInviteNote('');
+                  }
+                }}
+                className="w-full py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                {busyWaitlistAction === 'create_code' ? 'Sign in Wallet...' : 'Generate & Sign Code'}
+              </button>
+            </div>
+
+            <div className="katz-surface rounded-xl p-4 space-y-2.5 max-h-72 overflow-y-auto thin-scrollbar">
+              <div className="flex items-center justify-between text-[11px] font-mono uppercase text-zinc-400">
+                <span>Invite Codes ({waitlistData?.codes?.length || 0})</span>
+                <span>{waitlistData?.stats?.redeemedCount || 0} Redeemed</span>
+              </div>
+              {(waitlistData?.codes || []).length === 0 ? (
+                <div className="text-xs text-zinc-500 py-4 text-center">No invite codes created yet.</div>
+              ) : (
+                (waitlistData?.codes || []).map((c) => (
+                  <div key={c.code} className="katz-input rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-white truncate">{c.code}</span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-300">
+                          {c.tierLabel}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-zinc-500 truncate">
+                        {c.usedCount}/{c.maxUses} used {c.issuedToEmail ? `· ${c.issuedToEmail}` : c.note ? `· ${c.note}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(c.code);
+                            pushToast('Copied Code', c.code, 'success');
+                          } catch {}
+                        }}
+                        className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
+                        title="Copy invite code"
+                      >
+                        <Copy className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyWaitlistAction === `code:${c.code}`}
+                        onClick={() =>
+                          runSignedWaitlistAction({
+                            action: c.active ? 'revoke_code' : 'restore_code',
+                            payload: { code: c.code },
+                            busyKey: `code:${c.code}`,
+                            okTitle: c.active ? 'Code Revoked' : 'Code Restored',
+                            getOkMsg: c.code
+                          })
+                        }
+                        className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[10px] font-semibold text-zinc-300 cursor-pointer"
+                      >
+                        {c.active ? 'Revoke' : 'Restore'}
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* Ranked Waitlist Applicants */}
+          <div className="lg:col-span-7 katz-surface rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2 font-bold text-white">
+                <Users className="w-3.5 h-3.5 text-zinc-300" />
+                <span>Priority Waitlist Queue ({waitlistData?.stats?.totalApplicants || 0})</span>
+              </div>
+              <span className="text-[11px] font-mono text-zinc-400">
+                {waitlistData?.stats?.approvedCount || 0} Approved
+              </span>
+            </div>
+
+            <div className="space-y-2 max-h-[370px] overflow-y-auto thin-scrollbar pr-1">
+              {(waitlistData?.applicants || []).length === 0 ? (
+                <div className="text-xs text-zinc-500 py-10 text-center">
+                  No waitlist applications recorded yet.
+                </div>
+              ) : (
+                (waitlistData?.applicants || []).map((app) => (
+                  <div key={app.id} className="katz-input rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono text-[11px] text-zinc-400">#{app.position}</span>
+                        <span className="font-semibold text-white truncate">{app.email}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] text-zinc-300">
+                          {app.role}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-white/[0.08] text-[10px] font-mono text-zinc-200">
+                          {app.monthlyVolumeBand}
+                        </span>
+                      </div>
+                      <div className="text-[10px] font-mono text-zinc-500 flex flex-wrap gap-x-2">
+                        <span>Score {app.priorityScore}</span>
+                        <span>· {app.primaryVenue}</span>
+                        <span>· Refs {app.referralsCount}</span>
+                        {app.wallet && <span>· {app.wallet.slice(0, 6)}...</span>}
+                        {app.assignedInviteCode && <span className="text-zinc-300">· Code {app.assignedInviteCode}</span>}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {app.status === 'queued' || app.status === 'rejected' ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busyWaitlistAction === `approve:${app.id}`}
+                            onClick={() =>
+                              runSignedWaitlistAction({
+                                action: 'approve_applicant',
+                                payload: { id: app.id, tierLabel: 'PRIME' },
+                                busyKey: `approve:${app.id}`,
+                                okTitle: 'Applicant Approved',
+                                getOkMsg: (res) => `${app.email} -> ${res.inviteCode?.code}`,
+                                errTitle: 'Approve Failed'
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-bold cursor-pointer"
+                          >
+                            {busyWaitlistAction === `approve:${app.id}` ? 'Signing...' : 'Approve + Code'}
+                          </button>
+                          {app.status === 'queued' && (
+                            <button
+                              type="button"
+                              disabled={busyWaitlistAction === `reject:${app.id}`}
+                              onClick={() =>
+                                runSignedWaitlistAction({
+                                  action: 'reject_applicant',
+                                  payload: { id: app.id },
+                                  busyKey: `reject:${app.id}`,
+                                  okTitle: 'Applicant Rejected',
+                                  getOkMsg: app.email
+                                })
+                              }
+                              className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-400 hover:text-zinc-200 text-[10px] font-semibold cursor-pointer"
+                            >
+                              {busyWaitlistAction === `reject:${app.id}` ? '...' : 'Reject'}
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <span className="px-2 py-1 rounded-lg bg-white/[0.06] text-[10px] font-mono uppercase text-zinc-200">
+                          {app.status}
+                        </span>
+                      )}
+                      {app.assignedInviteCode && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(app.assignedInviteCode);
+                              pushToast('Code Copied', app.assignedInviteCode, 'success');
+                            } catch {}
+                          }}
+                          className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
+                          title="Copy assigned code"
+                        >
+                          <Copy className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       </div>

@@ -15,7 +15,9 @@ import {
   handleAdminAccountKycPost,
   handleAdminCompliancePolicyPost,
   handleAdminConfigPost,
+  handleAdminInviteCodePost,
   handleAdminOverviewGet,
+  handleAdminWaitlistGet,
   handleBookGet,
   handleCandlesGet,
   handleFeedDelete,
@@ -54,7 +56,11 @@ import {
   handleSpotLimitOrdersGet,
   handleSpotTokensGet,
   handleTradesGet,
-  handleVenuesGet
+  handleVenuesGet,
+  handleWaitlistAccessGet,
+  handleWaitlistJoinPost,
+  handleWaitlistStatsGet,
+  handleWaitlistVerifyCodePost
 } from './apiHandlers.js';
 
 const EDGE_CACHEABLE_PATHS = new Set([
@@ -346,6 +352,30 @@ async function handleApiRequest(request, env) {
   }
   if (pathname === '/api/admin/account-kyc' && request.method === 'POST') {
     const out = await handleAdminAccountKycPost(await request.json().catch(() => ({})), env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/admin/waitlist') {
+    const out = await handleAdminWaitlistGet(request.url, origin, env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/admin/invite-code' && request.method === 'POST') {
+    const out = await handleAdminInviteCodePost(await request.json().catch(() => ({})), env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/waitlist/stats') {
+    const out = await handleWaitlistStatsGet(env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/waitlist/access') {
+    const out = await handleWaitlistAccessGet(request.url, origin, env, headers);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/waitlist/join' && request.method === 'POST') {
+    const out = await handleWaitlistJoinPost(await request.json().catch(() => ({})), env, headers);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/waitlist/verify-code' && request.method === 'POST') {
+    const out = await handleWaitlistVerifyCodePost(await request.json().catch(() => ({})), env, headers);
     return jsonResponse(out.body, out.status, out.headers);
   }
 

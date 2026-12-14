@@ -169,6 +169,54 @@ const SCHEMA_STATEMENTS = [
     products_json TEXT NOT NULL,
     updated_by TEXT NOT NULL DEFAULT '',
     updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS waitlist_entries (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    wallet TEXT NOT NULL DEFAULT '',
+    twitter_handle TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'Trader',
+    monthly_volume_band TEXT NOT NULL DEFAULT '$100K',
+    monthly_volume_usd REAL NOT NULL DEFAULT 100000,
+    primary_venue TEXT NOT NULL DEFAULT 'Other',
+    referral_code TEXT NOT NULL UNIQUE,
+    referred_by_code TEXT NOT NULL DEFAULT '',
+    referrals_count INTEGER NOT NULL DEFAULT 0,
+    priority_score INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'queued',
+    assigned_invite_code TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_waitlist_score ON waitlist_entries(priority_score DESC, created_at ASC)`,
+  `CREATE INDEX IF NOT EXISTS idx_waitlist_ref ON waitlist_entries(referral_code)`,
+  `CREATE TABLE IF NOT EXISTS invite_codes (
+    code TEXT PRIMARY KEY,
+    tier_label TEXT NOT NULL DEFAULT 'GENESIS',
+    note TEXT NOT NULL DEFAULT '',
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    issued_to_email TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    active INTEGER NOT NULL DEFAULT 1,
+    expires_at INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS invite_redemptions (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL,
+    pass_token_hash TEXT NOT NULL UNIQUE,
+    wallet TEXT NOT NULL DEFAULT '',
+    email TEXT NOT NULL DEFAULT '',
+    redeemed_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_invite_redemptions_hash ON invite_redemptions(pass_token_hash)`,
+  `CREATE TABLE IF NOT EXISTS access_gate_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    headline TEXT NOT NULL DEFAULT 'Private Mainnet Access',
+    updated_by TEXT NOT NULL DEFAULT '',
+    updated_at INTEGER NOT NULL
   )`
 ];
 
@@ -187,7 +235,12 @@ const memoryStore = {
   accountSessions: new Map(),
   complianceAttestations: new Map(),
   auditLogs: [],
-  compliancePolicy: null
+  compliancePolicy: null,
+  waitlistEntries: new Map(),
+  waitlistByRefCode: new Map(),
+  inviteCodes: new Map(),
+  inviteRedemptions: new Map(),
+  accessGateConfig: null
 };
 
 export function resetMemoryPlatformStore() {
@@ -204,6 +257,11 @@ export function resetMemoryPlatformStore() {
   memoryStore.complianceAttestations.clear();
   memoryStore.auditLogs.length = 0;
   memoryStore.compliancePolicy = null;
+  memoryStore.waitlistEntries.clear();
+  memoryStore.waitlistByRefCode.clear();
+  memoryStore.inviteCodes.clear();
+  memoryStore.inviteRedemptions.clear();
+  memoryStore.accessGateConfig = null;
 }
 
 function makeHttpError(message, status = 400) {
@@ -1251,7 +1309,11 @@ export async function deleteFeedPost(env = {}, { wallet, postId, isAdmin = false
 }
 
 export async function getAdminOverview(env = {}) {
-  const [cfg, compliancePolicy] = await Promise.all([getPlatformConfig(env), getCompliancePolicy(env)]);
+  const [cfg, compliancePolicy, accessGate] = await Promise.all([
+    getPlatformConfig(env),
+    getCompliancePolicy(env),
+    getAccessGateConfig(env)
+  ]);
   const db = getDb(env);
   let tradersCount = 0;
   let totalVolumeUsd = 0;
@@ -1259,16 +1321,18 @@ export async function getAdminOverview(env = {}) {
   let postsCount = 0;
   let accountsCount = 0;
   let verifiedAccountsCount = 0;
+  let waitlistCount = 0;
 
   if (db) {
     await ensureD1Schema(db);
-    const [tRow, rRow, pRow, aRow] = await Promise.all([
+    const [tRow, rRow, pRow, aRow, wRow] = await Promise.all([
       db.prepare('SELECT COUNT(*) AS cnt, COALESCE(SUM(volume_all), 0) AS vol FROM trader_stats').first(),
       db.prepare('SELECT COUNT(*) AS cnt FROM referrals').first(),
       db.prepare('SELECT COUNT(*) AS cnt FROM feed_posts').first(),
       db
         .prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(CASE WHEN kyc_tier >= 1 AND kyc_status = 'approved' THEN 1 ELSE 0 END), 0) AS ver FROM accounts")
-        .first()
+        .first(),
+      db.prepare('SELECT COUNT(*) AS cnt FROM waitlist_entries').first()
     ]);
     tradersCount = Number(tRow?.cnt || 0);
     totalVolumeUsd = Number(tRow?.vol || 0);
@@ -1276,6 +1340,7 @@ export async function getAdminOverview(env = {}) {
     postsCount = Number(pRow?.cnt || 0);
     accountsCount = Number(aRow?.cnt || 0);
     verifiedAccountsCount = Number(aRow?.ver || 0);
+    waitlistCount = Number(wRow?.cnt || 0);
   } else {
     tradersCount = memoryStore.traders.size;
     for (const t of memoryStore.traders.values()) totalVolumeUsd += Number(t.volume_all || 0);
@@ -1285,6 +1350,7 @@ export async function getAdminOverview(env = {}) {
     for (const a of memoryStore.accounts.values()) {
       if (Number(a.kyc_tier || 0) >= 1 && a.kyc_status === 'approved') verifiedAccountsCount++;
     }
+    waitlistCount = memoryStore.waitlistEntries.size;
   }
 
   const fallbackEnvCount = String(env?.SOLANA_FALLBACK_RPC_URLS || '')
@@ -1301,7 +1367,9 @@ export async function getAdminOverview(env = {}) {
       referralsCount,
       postsCount,
       accountsCount,
-      verifiedAccountsCount
+      verifiedAccountsCount,
+      waitlistCount,
+      accessGateEnabled: accessGate.enabled
     },
     infrastructure: {
       cluster: String(env?.KATZ_CLUSTER || env?.VITE_SOLANA_CLUSTER || 'mainnet-beta').trim() || 'mainnet-beta',
@@ -2336,4 +2404,940 @@ export async function checkProductCompliance(env = {}, { wallet = '', productKey
     currentTier,
     jurisdictionCountry: resolvedCountry
   };
+}
+
+// ---------------------------------------------------------------------------
+// Waitlist, Referral Priority Queue & Invite-Code Access Gate (D1 + Memory)
+// ---------------------------------------------------------------------------
+
+const WAITLIST_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+const WAITLIST_VOLUME_SPECS = [
+  { band: '< $50K', usd: 25_000, score: 10 },
+  { band: '$100K', usd: 100_000, score: 20 },
+  { band: '$1M', usd: 1_000_000, score: 35 },
+  { band: '$10M', usd: 10_000_000, score: 55 },
+  { band: '$100M', usd: 100_000_000, score: 80 },
+  { band: '$500M', usd: 500_000_000, score: 100 },
+  { band: '$1B+', usd: 1_000_000_000, score: 130 }
+];
+
+const WAITLIST_ROLE_SET = new Set(['Trader', 'Market Maker', 'Builder', 'Institutional']);
+
+function randomFromAlphabet(len) {
+  const bytes = new Uint8Array(len);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < len; i++) {
+    out += WAITLIST_CODE_ALPHABET[bytes[i] % WAITLIST_CODE_ALPHABET.length];
+  }
+  return out;
+}
+
+function generateWaitlistReferralCode() {
+  return `KZ-${randomFromAlphabet(6)}`;
+}
+
+function generateInviteCodeString() {
+  return `KATZ-${randomFromAlphabet(4)}-${randomFromAlphabet(4)}`;
+}
+
+function normalizeInviteCodeInput(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+}
+
+function resolveVolumeSpec(rawBand) {
+  const cleaned = String(rawBand || '').trim().toUpperCase();
+  const exact = WAITLIST_VOLUME_SPECS.find((v) => v.band.toUpperCase() === cleaned);
+  if (exact) return exact;
+  if (cleaned.includes('50K')) return WAITLIST_VOLUME_SPECS[0];
+  if (cleaned.includes('100K')) return WAITLIST_VOLUME_SPECS[1];
+  if (cleaned.includes('500M')) return WAITLIST_VOLUME_SPECS[5];
+  if (cleaned.includes('100M')) return WAITLIST_VOLUME_SPECS[4];
+  if (cleaned.includes('10M')) return WAITLIST_VOLUME_SPECS[3];
+  if (cleaned.includes('1B')) return WAITLIST_VOLUME_SPECS[6];
+  if (cleaned.includes('1M')) return WAITLIST_VOLUME_SPECS[2];
+  return WAITLIST_VOLUME_SPECS[1];
+}
+
+function normalizeWaitlistEmail(raw) {
+  const email = String(raw || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 160) {
+    throw makeHttpError('Please enter a valid email address.', 400);
+  }
+  return email;
+}
+
+function normalizeWaitlistRole(raw) {
+  const clean = String(raw || 'Trader').trim();
+  return WAITLIST_ROLE_SET.has(clean) ? clean : 'Trader';
+}
+
+function normalizeSocialHandle(raw) {
+  const clean = String(raw || '').trim().replace(/^@+/, '').slice(0, 32);
+  return clean ? `@${clean}` : '';
+}
+
+function computePriorityScore({ volumeBand, referralsCount = 0, wallet = '', role = 'Trader' }) {
+  const spec = resolveVolumeSpec(volumeBand);
+  const refBoost = Math.max(0, Number(referralsCount || 0)) * 50;
+  const walletBoost = isValidSolanaPubkey(wallet) ? 15 : 0;
+  const roleBoost = role === 'Market Maker' || role === 'Institutional' ? 20 : role === 'Builder' ? 10 : 0;
+  return spec.score + refBoost + walletBoost + roleBoost;
+}
+
+function formatWaitlistRow(row, rank = null) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    email: row.email,
+    wallet: row.wallet || '',
+    twitterHandle: row.twitter_handle || '',
+    role: row.role || 'Trader',
+    monthlyVolumeBand: row.monthly_volume_band || '$100K',
+    monthlyVolumeUsd: Number(row.monthly_volume_usd || 100_000),
+    primaryVenue: row.primary_venue || 'Other',
+    referralCode: row.referral_code,
+    referredByCode: row.referred_by_code || '',
+    referralsCount: Number(row.referrals_count || 0),
+    priorityScore: Number(row.priority_score || 0),
+    status: row.status || 'queued',
+    assignedInviteCode: row.assigned_invite_code || '',
+    createdAt: Number(row.created_at || 0),
+    updatedAt: Number(row.updated_at || 0),
+    ...(rank !== null ? { position: rank } : {})
+  };
+}
+
+function formatInviteCodeRow(row) {
+  if (!row) return null;
+  return {
+    code: row.code,
+    tierLabel: row.tier_label || 'GENESIS',
+    note: row.note || '',
+    maxUses: Number(row.max_uses || 1),
+    usedCount: Number(row.used_count || 0),
+    issuedToEmail: row.issued_to_email || '',
+    createdBy: row.created_by || '',
+    active: Number(row.active ?? 1) === 1,
+    expiresAt: Number(row.expires_at || 0),
+    createdAt: Number(row.created_at || 0)
+  };
+}
+
+function parseBootstrapInviteCodes(env = {}) {
+  const raw = String(env?.KATZ_BOOTSTRAP_INVITE_CODES || '').trim();
+  if (!raw) return new Set();
+  return new Set(
+    raw
+      .split(/[\s,;]+/)
+      .map((c) => normalizeInviteCodeInput(c))
+      .filter((c) => /^[A-Z0-9-]{4,32}$/.test(c))
+  );
+}
+
+function getDefaultGateEnabled(env = {}) {
+  const raw = String(env?.KATZ_ACCESS_GATE ?? '').trim().toLowerCase();
+  if (raw === '0' || raw === 'false' || raw === 'off') return false;
+  return true;
+}
+
+export async function getAccessGateConfig(env = {}) {
+  const db = getDb(env);
+  const fallbackEnabled = getDefaultGateEnabled(env);
+  let row = null;
+  if (db) {
+    await ensureD1Schema(db);
+    row = await db.prepare('SELECT * FROM access_gate_config WHERE id = 1').first();
+  } else {
+    row = memoryStore.accessGateConfig;
+  }
+
+  if (!row) {
+    return {
+      enabled: fallbackEnabled,
+      headline: 'Private Mainnet Access',
+      updatedBy: '',
+      updatedAt: 0,
+      storageMode: db ? 'd1' : 'memory'
+    };
+  }
+  return {
+    enabled: Number(row.enabled ?? (fallbackEnabled ? 1 : 0)) === 1,
+    headline: String(row.headline || 'Private Mainnet Access'),
+    updatedBy: String(row.updated_by || ''),
+    updatedAt: Number(row.updated_at || 0),
+    storageMode: db ? 'd1' : 'memory'
+  };
+}
+
+export async function getWaitlistStats(env = {}) {
+  const gate = await getAccessGateConfig(env);
+  const db = getDb(env);
+  let totalApplicants = 0;
+  let approvedCount = 0;
+  let activeCodesCount = 0;
+  let redeemedCount = 0;
+
+  if (db) {
+    await ensureD1Schema(db);
+    const [wRow, cRow, rRow] = await Promise.all([
+      db
+        .prepare("SELECT COUNT(*) AS cnt, COALESCE(SUM(CASE WHEN status IN ('approved','admitted') THEN 1 ELSE 0 END), 0) AS app FROM waitlist_entries")
+        .first(),
+      db.prepare('SELECT COUNT(*) AS cnt FROM invite_codes WHERE active = 1').first(),
+      db.prepare('SELECT COUNT(*) AS cnt FROM invite_redemptions').first()
+    ]);
+    totalApplicants = Number(wRow?.cnt || 0);
+    approvedCount = Number(wRow?.app || 0);
+    activeCodesCount = Number(cRow?.cnt || 0);
+    redeemedCount = Number(rRow?.cnt || 0);
+  } else {
+    totalApplicants = memoryStore.waitlistEntries.size;
+    for (const entry of memoryStore.waitlistEntries.values()) {
+      if (entry.status === 'approved' || entry.status === 'admitted') approvedCount++;
+    }
+    for (const codeRow of memoryStore.inviteCodes.values()) {
+      if (Number(codeRow.active ?? 1) === 1) activeCodesCount++;
+    }
+    redeemedCount = memoryStore.inviteRedemptions.size;
+  }
+
+  return {
+    ok: true,
+    storageMode: gate.storageMode,
+    gateEnabled: gate.enabled,
+    headline: gate.headline,
+    totalApplicants,
+    approvedCount,
+    activeCodesCount,
+    redeemedCount
+  };
+}
+
+async function computeWaitlistRank(db, entry) {
+  if (!entry) return { position: 1, totalApplicants: 1 };
+  if (db) {
+    const [aheadRow, totalRow] = await Promise.all([
+      db
+        .prepare(
+          'SELECT COUNT(*) AS ahead FROM waitlist_entries WHERE priority_score > ? OR (priority_score = ? AND created_at < ?)'
+        )
+        .bind(entry.priority_score, entry.priority_score, entry.created_at)
+        .first(),
+      db.prepare('SELECT COUNT(*) AS cnt FROM waitlist_entries').first()
+    ]);
+    return {
+      position: Number(aheadRow?.ahead || 0) + 1,
+      totalApplicants: Number(totalRow?.cnt || 1)
+    };
+  }
+  let ahead = 0;
+  for (const other of memoryStore.waitlistEntries.values()) {
+    if (
+      other.priority_score > entry.priority_score ||
+      (other.priority_score === entry.priority_score && other.created_at < entry.created_at)
+    ) {
+      ahead++;
+    }
+  }
+  return {
+    position: ahead + 1,
+    totalApplicants: memoryStore.waitlistEntries.size
+  };
+}
+
+export async function joinWaitlist(env = {}, payload = {}) {
+  const email = normalizeWaitlistEmail(payload.email);
+  const rawWallet = String(payload.wallet || '').trim();
+  if (rawWallet && !isValidSolanaPubkey(rawWallet)) {
+    throw makeHttpError('Connected Solana wallet address is invalid.', 400);
+  }
+  const role = normalizeWaitlistRole(payload.role);
+  const volSpec = resolveVolumeSpec(payload.monthlyVolumeBand);
+  const primaryVenue = String(payload.primaryVenue || 'Other').trim().slice(0, 32) || 'Other';
+  const twitterHandle = normalizeSocialHandle(payload.twitterHandle);
+  const referredByCode = normalizeInviteCodeInput(payload.referredByCode || '');
+  const now = Date.now();
+  const db = getDb(env);
+
+  if (db) {
+    await ensureD1Schema(db);
+    const existing = await db.prepare('SELECT * FROM waitlist_entries WHERE email = ?').bind(email).first();
+    if (existing) {
+      const nextWallet = rawWallet || existing.wallet || '';
+      const nextTwitter = twitterHandle || existing.twitter_handle || '';
+      const nextPriority = computePriorityScore({
+        volumeBand: volSpec.band,
+        referralsCount: existing.referrals_count,
+        wallet: nextWallet,
+        role
+      });
+      await db
+        .prepare(
+          `UPDATE waitlist_entries
+           SET wallet = ?, twitter_handle = ?, role = ?, monthly_volume_band = ?,
+               monthly_volume_usd = ?, primary_venue = ?, priority_score = ?, updated_at = ?
+           WHERE id = ?`
+        )
+        .bind(nextWallet, nextTwitter, role, volSpec.band, volSpec.usd, primaryVenue, nextPriority, now, existing.id)
+        .run();
+      const updated = await db.prepare('SELECT * FROM waitlist_entries WHERE id = ?').bind(existing.id).first();
+      const rank = await computeWaitlistRank(db, updated);
+      return {
+        ok: true,
+        alreadyRegistered: true,
+        entry: formatWaitlistRow(updated, rank.position),
+        position: rank.position,
+        totalApplicants: rank.totalApplicants,
+        referralCode: updated.referral_code
+      };
+    }
+
+    let refRow = null;
+    if (referredByCode) {
+      refRow = await db.prepare('SELECT * FROM waitlist_entries WHERE referral_code = ?').bind(referredByCode).first();
+    }
+    const cleanRefCode = refRow ? refRow.referral_code : '';
+
+    let referralCode = generateWaitlistReferralCode();
+    for (let i = 0; i < 5; i++) {
+      const clash = await db.prepare('SELECT 1 FROM waitlist_entries WHERE referral_code = ?').bind(referralCode).first();
+      if (!clash) break;
+      referralCode = generateWaitlistReferralCode();
+    }
+
+    const id = makeUuid();
+    const priorityScore = computePriorityScore({
+      volumeBand: volSpec.band,
+      referralsCount: 0,
+      wallet: rawWallet,
+      role
+    });
+    await db
+      .prepare(
+        `INSERT INTO waitlist_entries (
+          id, email, wallet, twitter_handle, role, monthly_volume_band, monthly_volume_usd,
+          primary_venue, referral_code, referred_by_code, referrals_count, priority_score,
+          status, assigned_invite_code, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'queued', '', ?, ?)`
+      )
+      .bind(
+        id,
+        email,
+        rawWallet,
+        twitterHandle,
+        role,
+        volSpec.band,
+        volSpec.usd,
+        primaryVenue,
+        referralCode,
+        cleanRefCode,
+        priorityScore,
+        now,
+        now
+      )
+      .run();
+
+    if (refRow) {
+      await db
+        .prepare(
+          'UPDATE waitlist_entries SET referrals_count = referrals_count + 1, priority_score = priority_score + 50, updated_at = ? WHERE id = ?'
+        )
+        .bind(now, refRow.id)
+        .run();
+    }
+
+    const created = await db.prepare('SELECT * FROM waitlist_entries WHERE id = ?').bind(id).first();
+    const rank = await computeWaitlistRank(db, created);
+    return {
+      ok: true,
+      alreadyRegistered: false,
+      entry: formatWaitlistRow(created, rank.position),
+      position: rank.position,
+      totalApplicants: rank.totalApplicants,
+      referralCode: created.referral_code
+    };
+  }
+
+  // Memory fallback
+  const existing = memoryStore.waitlistEntries.get(email);
+  if (existing) {
+    const nextWallet = rawWallet || existing.wallet || '';
+    const nextTwitter = twitterHandle || existing.twitter_handle || '';
+    const updated = {
+      ...existing,
+      wallet: nextWallet,
+      twitter_handle: nextTwitter,
+      role,
+      monthly_volume_band: volSpec.band,
+      monthly_volume_usd: volSpec.usd,
+      primary_venue: primaryVenue,
+      priority_score: computePriorityScore({
+        volumeBand: volSpec.band,
+        referralsCount: existing.referrals_count,
+        wallet: nextWallet,
+        role
+      }),
+      updated_at: now
+    };
+    memoryStore.waitlistEntries.set(email, updated);
+    const rank = await computeWaitlistRank(null, updated);
+    return {
+      ok: true,
+      alreadyRegistered: true,
+      entry: formatWaitlistRow(updated, rank.position),
+      position: rank.position,
+      totalApplicants: rank.totalApplicants,
+      referralCode: updated.referral_code
+    };
+  }
+
+  const refEmail = referredByCode ? memoryStore.waitlistByRefCode.get(referredByCode) : null;
+  const refRow = refEmail ? memoryStore.waitlistEntries.get(refEmail) : null;
+  let referralCode = generateWaitlistReferralCode();
+  while (memoryStore.waitlistByRefCode.has(referralCode)) {
+    referralCode = generateWaitlistReferralCode();
+  }
+
+  const row = {
+    id: makeUuid(),
+    email,
+    wallet: rawWallet,
+    twitter_handle: twitterHandle,
+    role,
+    monthly_volume_band: volSpec.band,
+    monthly_volume_usd: volSpec.usd,
+    primary_venue: primaryVenue,
+    referral_code: referralCode,
+    referred_by_code: refRow ? refRow.referral_code : '',
+    referrals_count: 0,
+    priority_score: computePriorityScore({
+      volumeBand: volSpec.band,
+      referralsCount: 0,
+      wallet: rawWallet,
+      role
+    }),
+    status: 'queued',
+    assigned_invite_code: '',
+    created_at: now,
+    updated_at: now
+  };
+  memoryStore.waitlistEntries.set(email, row);
+  memoryStore.waitlistByRefCode.set(referralCode, email);
+
+  if (refRow) {
+    memoryStore.waitlistEntries.set(refRow.email, {
+      ...refRow,
+      referrals_count: Number(refRow.referrals_count || 0) + 1,
+      priority_score: Number(refRow.priority_score || 0) + 50,
+      updated_at: now
+    });
+  }
+
+  const rank = await computeWaitlistRank(null, row);
+  return {
+    ok: true,
+    alreadyRegistered: false,
+    entry: formatWaitlistRow(row, rank.position),
+    position: rank.position,
+    totalApplicants: rank.totalApplicants,
+    referralCode: row.referral_code
+  };
+}
+
+async function ensureBootstrapCodeIfEligible(db, code, env, now) {
+  const bootstrapSet = parseBootstrapInviteCodes(env);
+  if (!bootstrapSet.has(code)) return null;
+  const seed = {
+    code,
+    tier_label: 'BOOTSTRAP',
+    note: 'Environment bootstrap access code',
+    max_uses: 25,
+    used_count: 0,
+    issued_to_email: '',
+    created_by: 'env:bootstrap',
+    active: 1,
+    expires_at: 0,
+    created_at: now
+  };
+  if (db) {
+    await db
+      .prepare(
+        `INSERT OR IGNORE INTO invite_codes (
+          code, tier_label, note, max_uses, used_count, issued_to_email, created_by, active, expires_at, created_at
+        ) VALUES (?, ?, ?, ?, 0, '', ?, 1, 0, ?)`
+      )
+      .bind(seed.code, seed.tier_label, seed.note, seed.max_uses, seed.created_by, seed.created_at)
+      .run();
+    return db.prepare('SELECT * FROM invite_codes WHERE code = ?').bind(code).first();
+  }
+  if (!memoryStore.inviteCodes.has(code)) {
+    memoryStore.inviteCodes.set(code, seed);
+  }
+  return memoryStore.inviteCodes.get(code);
+}
+
+export async function verifyInviteCode(env = {}, { code = '', wallet = '', email = '' } = {}) {
+  const normalizedCode = normalizeInviteCodeInput(code);
+  if (!normalizedCode || !/^[A-Z0-9-]{4,32}$/.test(normalizedCode)) {
+    throw makeHttpError('Enter a valid invite code (letters, numbers, hyphens).', 400);
+  }
+  const cleanWallet = String(wallet || '').trim();
+  if (cleanWallet && !isValidSolanaPubkey(cleanWallet)) {
+    throw makeHttpError('Connected Solana wallet is invalid.', 400);
+  }
+  const cleanEmail = email ? normalizeWaitlistEmail(email) : '';
+  const now = Date.now();
+  const db = getDb(env);
+
+  const passToken = generateSessionSecretHex();
+  const passTokenHash = await sha256Hex(passToken);
+  const redemptionId = makeUuid();
+
+  if (db) {
+    await ensureD1Schema(db);
+    let codeRow = await db.prepare('SELECT * FROM invite_codes WHERE code = ?').bind(normalizedCode).first();
+    if (!codeRow) {
+      codeRow = await ensureBootstrapCodeIfEligible(db, normalizedCode, env, now);
+    }
+    if (!codeRow) {
+      throw makeHttpError('Invite code not found. Request access on the waitlist.', 404);
+    }
+    if (Number(codeRow.active ?? 1) !== 1) {
+      throw makeHttpError('This invite code has been revoked.', 403);
+    }
+    if (Number(codeRow.expires_at || 0) > 0 && Number(codeRow.expires_at) <= now) {
+      throw makeHttpError('This invite code has expired.', 403);
+    }
+    if (Number(codeRow.used_count || 0) >= Number(codeRow.max_uses || 1)) {
+      throw makeHttpError('This invite code has reached its redemption limit.', 403);
+    }
+
+    const upd = await db
+      .prepare(
+        `UPDATE invite_codes
+         SET used_count = used_count + 1
+         WHERE code = ? AND active = 1 AND used_count < max_uses AND (expires_at = 0 OR expires_at > ?)`
+      )
+      .bind(normalizedCode, now)
+      .run();
+    if (!upd?.meta?.changes) {
+      throw makeHttpError('This invite code is no longer available for redemption.', 403);
+    }
+
+    const linkedEmail = cleanEmail || String(codeRow.issued_to_email || '').trim().toLowerCase();
+    await db
+      .prepare(
+        `INSERT INTO invite_redemptions (id, code, pass_token_hash, wallet, email, redeemed_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .bind(redemptionId, normalizedCode, passTokenHash, cleanWallet, linkedEmail, now)
+      .run();
+
+    if (linkedEmail) {
+      await db
+        .prepare(
+          `UPDATE waitlist_entries
+           SET status = 'admitted', assigned_invite_code = ?, updated_at = ?
+           WHERE email = ?`
+        )
+        .bind(normalizedCode, now, linkedEmail)
+        .run();
+    }
+
+    return {
+      ok: true,
+      granted: true,
+      reason: 'invite_code',
+      code: normalizedCode,
+      tierLabel: codeRow.tier_label || 'GENESIS',
+      passToken,
+      wallet: cleanWallet,
+      redeemedAt: now
+    };
+  }
+
+  // Memory fallback
+  let codeRow = memoryStore.inviteCodes.get(normalizedCode);
+  if (!codeRow) {
+    codeRow = await ensureBootstrapCodeIfEligible(null, normalizedCode, env, now);
+  }
+  if (!codeRow) {
+    throw makeHttpError('Invite code not found. Request access on the waitlist.', 404);
+  }
+  if (Number(codeRow.active ?? 1) !== 1) {
+    throw makeHttpError('This invite code has been revoked.', 403);
+  }
+  if (Number(codeRow.expires_at || 0) > 0 && Number(codeRow.expires_at) <= now) {
+    throw makeHttpError('This invite code has expired.', 403);
+  }
+  if (Number(codeRow.used_count || 0) >= Number(codeRow.max_uses || 1)) {
+    throw makeHttpError('This invite code has reached its redemption limit.', 403);
+  }
+
+  const nextUsed = Number(codeRow.used_count || 0) + 1;
+  memoryStore.inviteCodes.set(normalizedCode, { ...codeRow, used_count: nextUsed });
+
+  const linkedEmail = cleanEmail || String(codeRow.issued_to_email || '').trim().toLowerCase();
+  memoryStore.inviteRedemptions.set(passTokenHash, {
+    id: redemptionId,
+    code: normalizedCode,
+    pass_token_hash: passTokenHash,
+    wallet: cleanWallet,
+    email: linkedEmail,
+    redeemed_at: now
+  });
+
+  if (linkedEmail && memoryStore.waitlistEntries.has(linkedEmail)) {
+    const entry = memoryStore.waitlistEntries.get(linkedEmail);
+    memoryStore.waitlistEntries.set(linkedEmail, {
+      ...entry,
+      status: 'admitted',
+      assigned_invite_code: normalizedCode,
+      updated_at: now
+    });
+  }
+
+  return {
+    ok: true,
+    granted: true,
+    reason: 'invite_code',
+    code: normalizedCode,
+    tierLabel: codeRow.tier_label || 'GENESIS',
+    passToken,
+    wallet: cleanWallet,
+    redeemedAt: now
+  };
+}
+
+export async function checkWaitlistAccess(env = {}, { passToken = '', wallet = '' } = {}) {
+  const gate = await getAccessGateConfig(env);
+  const cleanWallet = String(wallet || '').trim();
+  const isAdmin = isAdminWallet(cleanWallet, env);
+
+  if (isAdmin) {
+    return {
+      ok: true,
+      gateEnabled: gate.enabled,
+      granted: true,
+      isAdmin: true,
+      reason: 'admin_wallet',
+      code: '',
+      tierLabel: 'ADMIN',
+      storageMode: gate.storageMode
+    };
+  }
+
+  if (!gate.enabled) {
+    return {
+      ok: true,
+      gateEnabled: false,
+      granted: true,
+      isAdmin: false,
+      reason: 'gate_open',
+      code: '',
+      tierLabel: 'OPEN',
+      storageMode: gate.storageMode
+    };
+  }
+
+  const cleanToken = String(passToken || '').trim();
+  if (cleanToken) {
+    const tokenHash = await sha256Hex(cleanToken);
+    const db = getDb(env);
+    if (db) {
+      await ensureD1Schema(db);
+      const row = await db
+        .prepare(
+          `SELECT r.code, c.tier_label, c.active
+           FROM invite_redemptions r
+           LEFT JOIN invite_codes c ON c.code = r.code
+           WHERE r.pass_token_hash = ?`
+        )
+        .bind(tokenHash)
+        .first();
+      if (row && Number(row.active ?? 1) === 1) {
+        return {
+          ok: true,
+          gateEnabled: true,
+          granted: true,
+          isAdmin: false,
+          reason: 'invite_pass',
+          code: row.code || '',
+          tierLabel: row.tier_label || 'GENESIS',
+          storageMode: gate.storageMode
+        };
+      }
+    } else {
+      const redemption = memoryStore.inviteRedemptions.get(tokenHash);
+      const codeRow = redemption ? memoryStore.inviteCodes.get(redemption.code) : null;
+      if (redemption && Number(codeRow?.active ?? 1) === 1) {
+        return {
+          ok: true,
+          gateEnabled: true,
+          granted: true,
+          isAdmin: false,
+          reason: 'invite_pass',
+          code: redemption.code || '',
+          tierLabel: codeRow?.tier_label || 'GENESIS',
+          storageMode: gate.storageMode
+        };
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    gateEnabled: true,
+    granted: false,
+    isAdmin: false,
+    reason: 'invite_required',
+    code: '',
+    tierLabel: '',
+    storageMode: gate.storageMode
+  };
+}
+
+export async function getAdminWaitlistOverview(env = {}) {
+  const [gate, stats] = await Promise.all([getAccessGateConfig(env), getWaitlistStats(env)]);
+  const db = getDb(env);
+
+  if (db) {
+    await ensureD1Schema(db);
+    const [appRes, codeRes, redRes] = await Promise.all([
+      db.prepare('SELECT * FROM waitlist_entries ORDER BY priority_score DESC, created_at ASC LIMIT 150').all(),
+      db.prepare('SELECT * FROM invite_codes ORDER BY created_at DESC LIMIT 150').all(),
+      db.prepare('SELECT id, code, wallet, email, redeemed_at FROM invite_redemptions ORDER BY redeemed_at DESC LIMIT 50').all()
+    ]);
+    return {
+      ok: true,
+      gate,
+      stats,
+      applicants: (appRes?.results || []).map((r, i) => formatWaitlistRow(r, i + 1)),
+      codes: (codeRes?.results || []).map(formatInviteCodeRow),
+      recentRedemptions: (redRes?.results || []).map((r) => ({
+        id: r.id,
+        code: r.code,
+        wallet: r.wallet || '',
+        email: r.email || '',
+        redeemedAt: Number(r.redeemed_at || 0)
+      }))
+    };
+  }
+
+  const sortedApplicants = Array.from(memoryStore.waitlistEntries.values()).sort(
+    (a, b) => b.priority_score - a.priority_score || a.created_at - b.created_at
+  );
+  const sortedCodes = Array.from(memoryStore.inviteCodes.values()).sort((a, b) => b.created_at - a.created_at);
+  const sortedRedemptions = Array.from(memoryStore.inviteRedemptions.values()).sort((a, b) => b.redeemed_at - a.redeemed_at);
+
+  return {
+    ok: true,
+    gate,
+    stats,
+    applicants: sortedApplicants.slice(0, 150).map((r, i) => formatWaitlistRow(r, i + 1)),
+    codes: sortedCodes.slice(0, 150).map(formatInviteCodeRow),
+    recentRedemptions: sortedRedemptions.slice(0, 50).map((r) => ({
+      id: r.id,
+      code: r.code,
+      wallet: r.wallet || '',
+      email: r.email || '',
+      redeemedAt: Number(r.redeemed_at || 0)
+    }))
+  };
+}
+
+export async function adminManageInviteAccess(env = {}, { actor = '', action = '', payload = {} } = {}) {
+  const cleanAction = String(action || '').trim();
+  const now = Date.now();
+  const db = getDb(env);
+  if (db) await ensureD1Schema(db);
+
+  if (cleanAction === 'toggle_gate') {
+    const enabled = Boolean(payload?.enabled ?? true);
+    const headline = String(payload?.headline || 'Private Mainnet Access').trim().slice(0, 80) || 'Private Mainnet Access';
+    if (db) {
+      await db
+        .prepare(
+          `INSERT INTO access_gate_config (id, enabled, headline, updated_by, updated_at)
+           VALUES (1, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, headline = excluded.headline, updated_by = excluded.updated_by, updated_at = excluded.updated_at`
+        )
+        .bind(enabled ? 1 : 0, headline, String(actor || ''), now)
+        .run();
+    } else {
+      memoryStore.accessGateConfig = { id: 1, enabled: enabled ? 1 : 0, headline, updated_by: String(actor || ''), updated_at: now };
+    }
+    return { ok: true, gate: await getAccessGateConfig(env) };
+  }
+
+  if (cleanAction === 'create_code') {
+    const rawCode = normalizeInviteCodeInput(payload?.code || '');
+    const code = rawCode || generateInviteCodeString();
+    if (!/^[A-Z0-9-]{4,32}$/.test(code)) {
+      throw makeHttpError('Code must be 4-32 characters (letters, numbers, hyphens).', 400);
+    }
+    const maxUses = Math.round(clampNum(payload?.maxUses ?? 1, 1, 10_000, 1));
+    const tierLabel = String(payload?.tierLabel || 'GENESIS').trim().toUpperCase().slice(0, 24) || 'GENESIS';
+    const note = String(payload?.note || '').trim().slice(0, 120);
+    const issuedToEmail = payload?.issuedToEmail ? normalizeWaitlistEmail(payload.issuedToEmail) : '';
+    const expiresHours = Number(payload?.expiresInHours || 0);
+    const expiresAt = Number.isFinite(expiresHours) && expiresHours > 0 ? now + Math.round(expiresHours * 3_600_000) : 0;
+
+    const record = {
+      code,
+      tier_label: tierLabel,
+      note,
+      max_uses: maxUses,
+      used_count: 0,
+      issued_to_email: issuedToEmail,
+      created_by: String(actor || ''),
+      active: 1,
+      expires_at: expiresAt,
+      created_at: now
+    };
+
+    if (db) {
+      const existing = await db.prepare('SELECT 1 FROM invite_codes WHERE code = ?').bind(code).first();
+      if (existing) throw makeHttpError(`Invite code ${code} already exists.`, 409);
+      await db
+        .prepare(
+          `INSERT INTO invite_codes (
+            code, tier_label, note, max_uses, used_count, issued_to_email, created_by, active, expires_at, created_at
+          ) VALUES (?, ?, ?, ?, 0, ?, ?, 1, ?, ?)`
+        )
+        .bind(record.code, record.tier_label, record.note, record.max_uses, record.issued_to_email, record.created_by, record.expires_at, record.created_at)
+        .run();
+    } else {
+      if (memoryStore.inviteCodes.has(code)) throw makeHttpError(`Invite code ${code} already exists.`, 409);
+      memoryStore.inviteCodes.set(code, record);
+    }
+    return { ok: true, inviteCode: formatInviteCodeRow(record) };
+  }
+
+  if (cleanAction === 'revoke_code' || cleanAction === 'restore_code') {
+    const code = normalizeInviteCodeInput(payload?.code || '');
+    if (!code) throw makeHttpError('Missing invite code.', 400);
+    const nextActive = cleanAction === 'restore_code' ? 1 : 0;
+    if (db) {
+      const res = await db.prepare('UPDATE invite_codes SET active = ? WHERE code = ?').bind(nextActive, code).run();
+      if (!res?.meta?.changes) throw makeHttpError('Invite code not found.', 404);
+      const updated = await db.prepare('SELECT * FROM invite_codes WHERE code = ?').bind(code).first();
+      return { ok: true, inviteCode: formatInviteCodeRow(updated) };
+    }
+    const existing = memoryStore.inviteCodes.get(code);
+    if (!existing) throw makeHttpError('Invite code not found.', 404);
+    const updated = { ...existing, active: nextActive };
+    memoryStore.inviteCodes.set(code, updated);
+    return { ok: true, inviteCode: formatInviteCodeRow(updated) };
+  }
+
+  if (cleanAction === 'approve_applicant' || cleanAction === 'reject_applicant') {
+    const targetEmail = payload?.email ? String(payload.email).trim().toLowerCase() : '';
+    const targetId = String(payload?.id || '').trim();
+    if (!targetEmail && !targetId) {
+      throw makeHttpError('Applicant email or id is required.', 400);
+    }
+
+    let applicant = null;
+    if (db) {
+      applicant = targetId
+        ? await db.prepare('SELECT * FROM waitlist_entries WHERE id = ?').bind(targetId).first()
+        : await db.prepare('SELECT * FROM waitlist_entries WHERE email = ?').bind(targetEmail).first();
+    } else {
+      if (targetEmail && memoryStore.waitlistEntries.has(targetEmail)) {
+        applicant = memoryStore.waitlistEntries.get(targetEmail);
+      } else {
+        for (const item of memoryStore.waitlistEntries.values()) {
+          if (item.id === targetId || (targetEmail && item.email === targetEmail)) {
+            applicant = item;
+            break;
+          }
+        }
+      }
+    }
+    if (!applicant) throw makeHttpError('Waitlist applicant not found.', 404);
+
+    if (cleanAction === 'reject_applicant') {
+      if (db) {
+        await db
+          .prepare("UPDATE waitlist_entries SET status = 'rejected', updated_at = ? WHERE id = ?")
+          .bind(now, applicant.id)
+          .run();
+        applicant = await db.prepare('SELECT * FROM waitlist_entries WHERE id = ?').bind(applicant.id).first();
+      } else {
+        applicant = { ...applicant, status: 'rejected', updated_at: now };
+        memoryStore.waitlistEntries.set(applicant.email, applicant);
+      }
+      return { ok: true, applicant: formatWaitlistRow(applicant), inviteCode: null };
+    }
+
+    const tierLabel = String(payload?.tierLabel || 'PRIME').trim().toUpperCase().slice(0, 24) || 'PRIME';
+    let inviteCodeRow = null;
+    let codeToAssign = String(applicant.assigned_invite_code || '').trim();
+
+    if (codeToAssign) {
+      inviteCodeRow = db
+        ? await db.prepare('SELECT * FROM invite_codes WHERE code = ?').bind(codeToAssign).first()
+        : memoryStore.inviteCodes.get(codeToAssign);
+    }
+
+    if (!inviteCodeRow) {
+      codeToAssign = generateInviteCodeString();
+      inviteCodeRow = {
+        code: codeToAssign,
+        tier_label: tierLabel,
+        note: `Issued to ${applicant.email}`,
+        max_uses: 1,
+        used_count: 0,
+        issued_to_email: applicant.email,
+        created_by: String(actor || ''),
+        active: 1,
+        expires_at: 0,
+        created_at: now
+      };
+      if (db) {
+        await db
+          .prepare(
+            `INSERT INTO invite_codes (
+              code, tier_label, note, max_uses, used_count, issued_to_email, created_by, active, expires_at, created_at
+            ) VALUES (?, ?, ?, 1, 0, ?, ?, 1, 0, ?)`
+          )
+          .bind(
+            inviteCodeRow.code,
+            inviteCodeRow.tier_label,
+            inviteCodeRow.note,
+            inviteCodeRow.issued_to_email,
+            inviteCodeRow.created_by,
+            inviteCodeRow.created_at
+          )
+          .run();
+      } else {
+        memoryStore.inviteCodes.set(codeToAssign, inviteCodeRow);
+      }
+    }
+
+    if (db) {
+      await db
+        .prepare("UPDATE waitlist_entries SET status = 'approved', assigned_invite_code = ?, updated_at = ? WHERE id = ?")
+        .bind(codeToAssign, now, applicant.id)
+        .run();
+      applicant = await db.prepare('SELECT * FROM waitlist_entries WHERE id = ?').bind(applicant.id).first();
+    } else {
+      applicant = { ...applicant, status: 'approved', assigned_invite_code: codeToAssign, updated_at: now };
+      memoryStore.waitlistEntries.set(applicant.email, applicant);
+    }
+
+    return {
+      ok: true,
+      applicant: formatWaitlistRow(applicant),
+      inviteCode: formatInviteCodeRow(inviteCodeRow)
+    };
+  }
+
+  throw makeHttpError(`Unsupported invite access action: ${cleanAction || 'unknown'}`, 400);
 }

@@ -15,7 +15,9 @@ import {
   handleAdminAccountKycPost,
   handleAdminCompliancePolicyPost,
   handleAdminConfigPost,
+  handleAdminInviteCodePost,
   handleAdminOverviewGet,
+  handleAdminWaitlistGet,
   handleBookGet,
   handleCandlesGet,
   handleFeedDelete,
@@ -54,7 +56,11 @@ import {
   handleSpotLimitOrdersGet,
   handleSpotTokensGet,
   handleTradesGet,
-  handleVenuesGet
+  handleVenuesGet,
+  handleWaitlistAccessGet,
+  handleWaitlistJoinPost,
+  handleWaitlistStatsGet,
+  handleWaitlistVerifyCodePost
 } from './apiHandlers.js';
 
 export * from './apiHandlers.js';
@@ -503,6 +509,48 @@ export function katzApiVitePlugin() {
 
         if (urlPath === '/api/admin/account-kyc' && req.method === 'POST') {
           const out = await handleAdminAccountKycPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/admin/waitlist') {
+          const out = await handleAdminWaitlistGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/admin/invite-code' && req.method === 'POST') {
+          const out = await handleAdminInviteCodePost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/waitlist/stats') {
+          const out = await handleWaitlistStatsGet(resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/waitlist/access') {
+          const out = await handleWaitlistAccessGet(req.url, origin, resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/waitlist/join' && req.method === 'POST') {
+          const out = await handleWaitlistJoinPost(await readNodeBody(req), resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/waitlist/verify-code' && req.method === 'POST') {
+          const out = await handleWaitlistVerifyCodePost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
