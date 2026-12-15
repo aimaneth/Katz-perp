@@ -12,7 +12,7 @@ function drawRoundRect(ctx, x, y, w, h, r) {
 }
 
 /**
- * Renders a 1200x675 monochrome Katz Perps PnL share card to a PNG data URL.
+ * Renders a 1200x675 monochrome Bitmae Perps PnL share card to a PNG data URL.
  */
 export function renderPnlShareCard({
   pair = 'SOL-PERP',
@@ -24,7 +24,7 @@ export function renderPnlShareCard({
   markPrice = 0,
   sizeUsd = 0,
   referralCode = '',
-  originHost = 'katz-perp'
+  originHost = 'bitmae'
 }) {
   if (typeof document === 'undefined') return '';
   const width = 1200;
@@ -75,10 +75,11 @@ export function renderPnlShareCard({
   // Header brand badge
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 30px Inter, system-ui, -apple-system, sans-serif';
-  ctx.fillText('KATZ', 92, 112);
+  ctx.fillText('BITMAE', 92, 112);
+  const subX = 92 + Math.round(ctx.measureText('BITMAE').width) + 18;
   ctx.fillStyle = '#71717a';
   ctx.font = '600 18px Inter, system-ui, -apple-system, sans-serif';
-  ctx.fillText('PERPS TERMINAL · SOLANA', 184, 111);
+  ctx.fillText('PERPS & SPOT · SOLANA', subX, 111);
 
   const dateLabel = new Date().toISOString().slice(0, 10);
   ctx.fillStyle = '#a1a1aa';
@@ -160,7 +161,7 @@ export function renderPnlShareCard({
   return canvas.toDataURL('image/png');
 }
 
-export function downloadPnlCardPng(dataUrl, filename = 'katz-pnl.png') {
+export function downloadPnlCardPng(dataUrl, filename = 'bitmae-pnl.png') {
   if (!dataUrl || typeof document === 'undefined') return false;
   const link = document.createElement('a');
   link.href = dataUrl;

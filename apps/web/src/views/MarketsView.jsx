@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { MARKET_SLAB_SIZE, isDriftSupportedMarket } from '@katz/sdk';
-import { useKatz } from '../context/KatzContext';
+import { MARKET_SLAB_SIZE, isDriftSupportedMarket } from '@bitmae/sdk';
+import { useBitmae } from '../context/BitmaeContext';
 import { fetchSpotCatalogData, getCachedSpotCatalog } from '../lib/platformApi';
 import { formatCompactUsd, formatPairText, formatPercent, formatPrice, formatUsd } from '../lib/format';
-import { CoinIcon } from '../components/ui/KatzMark';
+import { CoinIcon } from '../components/ui/BitmaeMark';
 import { MarketPairLabel } from '../components/ui/MarketPairLabel';
 import { Plus, Search, X } from 'lucide-react';
 
@@ -49,7 +49,7 @@ export const MarketsView = () => {
     isMainnetLive,
     isMainnetDrift,
     isMainnetJupiter
-  } = useKatz();
+  } = useBitmae();
   const isMainnetEngine = isMainnetDrift || isMainnetJupiter;
 
   const [marketTab, setMarketTab] = useState('perps'); // 'perps' | 'spot'
@@ -176,7 +176,7 @@ export const MarketsView = () => {
     <div className="flex-1 overflow-y-auto thin-scrollbar px-4 py-5 pb-20 sm:pb-6 bg-[#07080b] select-none">
       <div className="max-w-6xl mx-auto space-y-4">
         {/* Top Metrics Strip */}
-        <div className="katz-card rounded-2xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="bitmae-card rounded-2xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">
             <h1 className="text-lg font-extrabold text-white tracking-tight">
               {isMainnetLive ? 'Solana Perpetuals & Spot Markets' : 'Devnet Sharded Slab Markets'}
@@ -240,7 +240,7 @@ export const MarketsView = () => {
             ))}
           </div>
 
-          <div className="katz-input px-3 py-2 rounded-xl flex items-center gap-2 sm:w-72">
+          <div className="bitmae-input px-3 py-2 rounded-xl flex items-center gap-2 sm:w-72">
             <Search className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
             <input
               type="text"
@@ -264,7 +264,7 @@ export const MarketsView = () => {
               type="button"
               onClick={() => setCategory(c.id)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                category === c.id ? 'bg-white/[0.1] text-white' : 'katz-surface text-zinc-400 hover:text-white'
+                category === c.id ? 'bg-white/[0.1] text-white' : 'bitmae-surface text-zinc-400 hover:text-white'
               }`}
             >
               {c.label}
@@ -295,7 +295,7 @@ export const MarketsView = () => {
                       setActiveMarketId(m.id);
                       setActiveView('trade');
                     }}
-                    className="w-full text-left katz-card rounded-xl p-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] transition-colors"
+                    className="w-full text-left bitmae-card rounded-xl p-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] transition-colors"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <CoinIcon symbol={m.symbol} size="w-7 h-7" />
@@ -323,7 +323,7 @@ export const MarketsView = () => {
             </div>
 
             {/* Desktop Perp Table */}
-            <div className="hidden md:block katz-card rounded-2xl overflow-hidden">
+            <div className="hidden md:block bitmae-card rounded-2xl overflow-hidden">
               <div className="overflow-x-auto thin-scrollbar">
                 <table className="w-full text-left text-xs tabular-nums">
                   <thead>
@@ -433,7 +433,7 @@ export const MarketsView = () => {
                   <div
                     key={`${tok.mint}-mobile`}
                     onClick={() => openSpotMarket(tok)}
-                    className="w-full text-left katz-card rounded-xl p-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] transition-colors"
+                    className="w-full text-left bitmae-card rounded-xl p-3 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.03] transition-colors"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <CoinIcon symbol={tok.symbol} size="w-7 h-7" logoUrl={tok.logoUrl} />
@@ -466,7 +466,7 @@ export const MarketsView = () => {
             </div>
 
             {/* Desktop Spot & Stocks Table */}
-            <div className="hidden md:block katz-card rounded-2xl overflow-hidden">
+            <div className="hidden md:block bitmae-card rounded-2xl overflow-hidden">
               <div className="overflow-x-auto thin-scrollbar">
                 <table className="w-full text-left text-xs tabular-nums">
                   <thead>
@@ -542,7 +542,7 @@ export const MarketsView = () => {
                                     setActiveMarketId(tok.perpMarketId);
                                     setActiveView('trade');
                                   }}
-                                  className="px-2.5 py-1 rounded-lg katz-surface text-[11px] font-bold text-emerald-300 hover:text-white cursor-pointer"
+                                  className="px-2.5 py-1 rounded-lg bitmae-surface text-[11px] font-bold text-emerald-300 hover:text-white cursor-pointer"
                                 >
                                   Perp →
                                 </button>
@@ -576,7 +576,7 @@ export const MarketsView = () => {
           <form
             onSubmit={handleDeploy}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar bitmae-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
           >
             <div className="flex items-center justify-between">
               <span className="text-sm font-extrabold text-white">Deploy Isolated Market Slab</span>
@@ -604,7 +604,7 @@ export const MarketsView = () => {
                       }
                     }}
                     className={`py-2 rounded-xl font-semibold cursor-pointer ${
-                      newKind === k.id ? 'bg-zinc-100 text-zinc-950' : 'katz-surface text-zinc-400'
+                      newKind === k.id ? 'bg-zinc-100 text-zinc-950' : 'bitmae-surface text-zinc-400'
                     }`}
                   >
                     {k.label}
@@ -617,14 +617,14 @@ export const MarketsView = () => {
                 value={newSym}
                 onChange={(e) => setNewSym(e.target.value)}
                 placeholder={newKind === 1 ? 'Symbol (e.g. BTC-150K)' : 'Symbol (e.g. PYTH-PERP)'}
-                className="w-full katz-input px-3 py-2.5 rounded-xl text-white"
+                className="w-full bitmae-input px-3 py-2.5 rounded-xl text-white"
               />
               <input
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder="Market description"
-                className="w-full katz-input px-3 py-2.5 rounded-xl text-white"
+                className="w-full bitmae-input px-3 py-2.5 rounded-xl text-white"
               />
               <div className="grid grid-cols-2 gap-2">
                 <input
@@ -634,7 +634,7 @@ export const MarketsView = () => {
                   value={newPrice}
                   onChange={(e) => setNewPrice(e.target.value)}
                   placeholder="Initial Price ($)"
-                  className="katz-input px-3 py-2.5 rounded-xl text-white tabular-nums"
+                  className="bitmae-input px-3 py-2.5 rounded-xl text-white tabular-nums"
                 />
                 <input
                   type="number"
@@ -644,7 +644,7 @@ export const MarketsView = () => {
                   value={newLev}
                   onChange={(e) => setNewLev(e.target.value)}
                   placeholder="Max Leverage"
-                  className="katz-input px-3 py-2.5 rounded-xl text-white tabular-nums"
+                  className="bitmae-input px-3 py-2.5 rounded-xl text-white tabular-nums"
                 />
               </div>
             </div>

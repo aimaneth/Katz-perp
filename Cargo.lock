@@ -34,6 +34,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "bitmae-matcher"
+version = "0.1.0"
+dependencies = [
+ "bitmae-math",
+ "bytemuck",
+ "pinocchio",
+]
+
+[[package]]
+name = "bitmae-math"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "proptest",
+]
+
+[[package]]
+name = "bitmae-program"
+version = "0.1.0"
+dependencies = [
+ "bitmae-matcher",
+ "bitmae-math",
+ "bytemuck",
+ "pinocchio",
+]
+
+[[package]]
 name = "borsh"
 version = "1.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -175,33 +202,6 @@ checksum = "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855"
 dependencies = [
  "equivalent",
  "hashbrown",
-]
-
-[[package]]
-name = "katz-matcher"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "katz-math",
- "pinocchio",
-]
-
-[[package]]
-name = "katz-math"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "proptest",
-]
-
-[[package]]
-name = "katz-program"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "katz-matcher",
- "katz-math",
- "pinocchio",
 ]
 
 [[package]]

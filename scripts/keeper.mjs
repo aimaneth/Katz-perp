@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Autonomous Katz Keeper Bot (`SettleMakerFills` + Permissionless `Liquidate`)
+ * Autonomous Bitmae Keeper Bot (`SettleMakerFills` + Permissionless `Liquidate`)
  *
  * - Scans initialized `MarketSlab` PDAs (`pendingFills`) for unsettled maker trades and dispatches `SettleMakerFills` (ix #13).
  * - Scans active `MarginAccount` PDAs (`equity < MMR`) across ALL cross-market slabs and dispatches partial `Liquidate` (ix #8).
@@ -9,8 +9,8 @@
 
 import './load-env.mjs';
 import {
-  KATZ_MARKETS,
-  KatzTransport,
+  BITMAE_MARKETS,
+  BitmaeTransport,
   compileTransaction,
   computeMarginHealth,
   computePositionPnl,
@@ -19,14 +19,14 @@ import {
   getBase64EncodedWireTransaction,
   isLiveDeployedProgram,
   signTransaction
-} from '../packages/katz-sdk/src/index.js';
+} from '../packages/bitmae-sdk/src/index.js';
 
 const args = process.argv.slice(2);
 const runOnce = args.includes('--once');
 const dryRunFlag = args.includes('--dry-run');
 const clusterArg =
   args.find((a) => a.startsWith('--cluster='))?.split('=')[1] ||
-  process.env.KATZ_CLUSTER ||
+  process.env.BITMAE_CLUSTER ||
   process.env.VITE_SOLANA_CLUSTER ||
   'devnet';
 const intervalMs = Math.max(
@@ -34,9 +34,9 @@ const intervalMs = Math.max(
   Number(args.find((a) => a.startsWith('--interval-ms='))?.split('=')[1] || 4000)
 );
 
-const transport = new KatzTransport(clusterArg, {
-  katzCoreProgramId: process.env.KATZ_PROGRAM_ID || process.env.VITE_KATZ_PROGRAM_ID || '',
-  katzMatcherProgramId: process.env.KATZ_MATCHER_PROGRAM_ID || process.env.VITE_KATZ_MATCHER_PROGRAM_ID || '',
+const transport = new BitmaeTransport(clusterArg, {
+  bitmaeCoreProgramId: process.env.BITMAE_PROGRAM_ID || process.env.VITE_BITMAE_PROGRAM_ID || '',
+  bitmaeMatcherProgramId: process.env.BITMAE_MATCHER_PROGRAM_ID || process.env.VITE_BITMAE_MATCHER_PROGRAM_ID || '',
   heliusApiKey: process.env.VITE_HELIUS_API_KEY || '',
   heliusRpcUrl: process.env.VITE_HELIUS_RPC_URL || '',
   orbitflareRpcUrl: process.env.VITE_ORBITFLARE_RPC_URL || '',
@@ -45,7 +45,7 @@ const transport = new KatzTransport(clusterArg, {
 });
 
 async function loadKeeperSigner() {
-  const rawKey = String(process.env.KATZ_KEEPER_KEYPAIR || '').trim();
+  const rawKey = String(process.env.BITMAE_KEEPER_KEYPAIR || '').trim();
   if (!rawKey) return null;
   try {
     const parsed = JSON.parse(rawKey);
@@ -79,7 +79,7 @@ async function runDrySimulation(keeperPubkey) {
   });
 
   const slabAddrs = [];
-  for (const m of KATZ_MARKETS.slice(0, 2)) {
+  for (const m of BITMAE_MARKETS.slice(0, 2)) {
     const s = await transport.buildSettleMakerFillsIx({ makerOwner: simulatedTarget, marketId: m.marketId });
     slabAddrs.push(s.accounts[0].address);
   }
@@ -92,20 +92,20 @@ async function runDrySimulation(keeperPubkey) {
   });
 
   console.log(
-    `[katz-keeper] DRY-RUN tick OK | cluster=${transport.config.id} | settleMakerIx=${settleIx.data.length}B (${settleIx.accounts.length} accs) | liquidateIx=${liqIx.data.length}B (${liqIx.accounts.length} accs, equity=$${health.equityUsd.toFixed(2)}, liquidatable=${health.isLiquidatable})`
+    `[bitmae-keeper] DRY-RUN tick OK | cluster=${transport.config.id} | settleMakerIx=${settleIx.data.length}B (${settleIx.accounts.length} accs) | liquidateIx=${liqIx.data.length}B (${liqIx.accounts.length} accs, equity=$${health.equityUsd.toFixed(2)}, liquidatable=${health.isLiquidatable})`
   );
 }
 
 async function executeKeeperTick(keeperSigner) {
-  const liveDeployed = isLiveDeployedProgram(transport.config.katzCoreProgramId);
-  const keeperPubkey = keeperSigner?.address || process.env.KATZ_KEEPER_PUBKEY || '11111111111111111111111111111111';
+  const liveDeployed = isLiveDeployedProgram(transport.config.bitmaeCoreProgramId);
+  const keeperPubkey = keeperSigner?.address || process.env.BITMAE_KEEPER_PUBKEY || '11111111111111111111111111111111';
 
   if (dryRunFlag || !liveDeployed) {
     await runDrySimulation(keeperPubkey);
     return;
   }
 
-  const slabs = await transport.fetchAllMarketSlabs(KATZ_MARKETS);
+  const slabs = await transport.fetchAllMarketSlabs(BITMAE_MARKETS);
   const slabById = new Map(slabs.map((s) => [s.market.marketId, s]));
   const margins = await transport.fetchProgramMarginAccounts();
 
@@ -175,12 +175,12 @@ async function executeKeeperTick(keeperSigner) {
   }
 
   console.log(
-    `[katz-keeper] Scanned ${slabs.length} slabs, ${margins.length} margin accounts -> ${pendingIxs.length} actionable instructions`
+    `[bitmae-keeper] Scanned ${slabs.length} slabs, ${margins.length} margin accounts -> ${pendingIxs.length} actionable instructions`
   );
 
   for (const job of pendingIxs) {
     if (!keeperSigner) {
-      console.log(`[katz-keeper] Prepared ${job.kind} (${job.label}) — set KATZ_KEEPER_KEYPAIR to auto-submit`);
+      console.log(`[bitmae-keeper] Prepared ${job.kind} (${job.label}) — set BITMAE_KEEPER_KEYPAIR to auto-submit`);
       continue;
     }
     const fee = await transport.getPriorityFeeEstimate(
@@ -196,7 +196,7 @@ async function executeKeeperTick(keeperSigner) {
     const compiled = compileTransaction(msg);
     const signed = await signTransaction([keeperSigner.keyPair], compiled);
     const sent = await transport.sendSignedTransactionBase64(getBase64EncodedWireTransaction(signed));
-    console.log(`[katz-keeper] Confirmed ${job.kind} (${job.label}) | sig=${sent.signature} | ${sent.latencyMs}ms`);
+    console.log(`[bitmae-keeper] Confirmed ${job.kind} (${job.label}) | sig=${sent.signature} | ${sent.latencyMs}ms`);
   }
 }
 
@@ -205,6 +205,6 @@ await executeKeeperTick(signer);
 
 if (!runOnce) {
   setInterval(() => {
-    executeKeeperTick(signer).catch((err) => console.error('[katz-keeper] tick error:', err?.message || err));
+    executeKeeperTick(signer).catch((err) => console.error('[bitmae-keeper] tick error:', err?.message || err));
   }, intervalMs);
 }

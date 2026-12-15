@@ -1,5 +1,5 @@
 {
-  "name": "katz-protocol",
+  "name": "bitmae-protocol",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -8,8 +8,8 @@
     "build:web": "npm --prefix apps/web run build",
     "test:rust": "cargo test --workspace",
     "lint:rust": "cargo clippy --workspace --all-targets -- -D warnings",
-    "test:sdk": "npm --prefix packages/katz-sdk test",
-    "test:mcp": "npm --prefix packages/katz-mcp test",
+    "test:sdk": "npm --prefix packages/bitmae-sdk test",
+    "test:mcp": "npm --prefix packages/bitmae-mcp test",
     "test": "npm run test:rust && npm run test:sdk && npm run test:mcp",
     "init:slabs": "node scripts/init-slabs.mjs",
     "keeper": "node scripts/keeper.mjs",

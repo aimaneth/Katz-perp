@@ -15,9 +15,9 @@ import {
   X
 } from 'lucide-react';
 import { formatPrice } from '../../lib/format';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 
-const STORAGE_PREFIX = 'katz_chart_drawings_v1:';
+const STORAGE_PREFIX = 'bitmae_chart_drawings_v1:';
 const FIB_LEVELS = [
   { r: 0, color: '#9ca3af' },
   { r: 0.236, color: '#60a5fa' },
@@ -59,7 +59,7 @@ export default function ChartDrawingOverlay({
   onCloseMobile,
   children
 }) {
-  const { theme } = useKatz();
+  const { theme } = useBitmae();
   const isLight = theme === 'light';
   const overlayRef = useRef(null);
   const [activeTool, setActiveTool] = useState('cursor');

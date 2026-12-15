@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useKatz } from '../context/KatzContext';
+import { useBitmae } from '../context/BitmaeContext';
 import { formatCompactUsd, formatSignedUsd, formatUsd, truncatePubkey } from '../lib/format';
 import { formatUserError } from '../lib/errors';
 import {
@@ -14,7 +14,7 @@ import {
   discoverSolanaWallets,
   subscribeSolanaWallets
 } from '../lib/walletStandard';
-import { CoinIcon } from '../components/ui/KatzMark';
+import { CoinIcon } from '../components/ui/BitmaeMark';
 import { Award, CheckCircle2, ChevronDown, Copy, KeyRound, Link2, Shield, ShieldCheck, UserCheck, Wallet, Zap, Layers } from 'lucide-react';
 
 export const PortfolioView = () => {
@@ -59,7 +59,7 @@ export const PortfolioView = () => {
     clusterConfig,
     refreshMainnetState,
     pushToast
-  } = useKatz();
+  } = useBitmae();
 
   const [refInput, setRefInput] = useState(referrerWallet || '');
   const [bindingRef, setBindingRef] = useState(false);
@@ -217,7 +217,7 @@ export const PortfolioView = () => {
     const freshTs = Date.now();
     setSecTimestamp(String(freshTs));
     const targetAddr = secWallet.trim() || '<secondaryWalletPubkey>';
-    const payload = `KATZ_AUTH_V1|link_wallet|${targetAddr}|${freshTs}|{"primaryWallet":"${wallet.address}"}`;
+    const payload = `BITMAE_AUTH_V1|link_wallet|${targetAddr}|${freshTs}|{"primaryWallet":"${wallet.address}"}`;
     try {
       await navigator.clipboard.writeText(payload);
       pushToast('Auth String Copied', 'Sign this exact message with your secondary wallet.', 'info');
@@ -289,7 +289,7 @@ export const PortfolioView = () => {
     <div className="flex-1 overflow-y-auto thin-scrollbar px-4 py-5 bg-[#07080b] select-none">
       <div className="max-w-5xl mx-auto space-y-4">
         {/* Account Overview Header */}
-        <div className="katz-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="bitmae-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="text-xs text-zinc-500">
               {isMainnetJupiter
@@ -317,7 +317,7 @@ export const PortfolioView = () => {
                 <button
                   type="button"
                   onClick={disconnectWallet}
-                  className="px-3.5 py-2 rounded-xl katz-surface text-zinc-300 hover:text-white font-semibold text-xs cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl bitmae-surface text-zinc-300 hover:text-white font-semibold text-xs cursor-pointer"
                 >
                   Disconnect
                 </button>
@@ -336,7 +336,7 @@ export const PortfolioView = () => {
 
         {/* Equity Stats Grid */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 tabular-nums">
-          <div className="katz-card rounded-2xl p-4 space-y-1">
+          <div className="bitmae-card rounded-2xl p-4 space-y-1">
             <div className="text-[11px] text-zinc-500">{isMainnetJupiter ? 'Wallet Balance' : 'Weighted Account Equity'}</div>
             <div className="text-xl font-extrabold text-white">
               {formatUsd(isMainnetJupiter ? portfolioStats.rawCollateralUsd : portfolioStats.equity)}
@@ -345,7 +345,7 @@ export const PortfolioView = () => {
               {isMainnetJupiter ? 'Spot SOL · USDC · jitoSOL' : `Raw: ${formatUsd(portfolioStats.rawCollateralUsd)}`}
             </div>
           </div>
-          <div className="katz-card rounded-2xl p-4 space-y-1">
+          <div className="bitmae-card rounded-2xl p-4 space-y-1">
             <div className="text-[11px] text-zinc-500">{isMainnetJupiter ? 'Active Position Margin' : 'Available Margin'}</div>
             <div className="text-xl font-extrabold text-white">
               {formatUsd(isMainnetJupiter ? portfolioStats.totalMarginUsed : portfolioStats.availableBalance)}
@@ -356,14 +356,14 @@ export const PortfolioView = () => {
                 : `Used: ${formatUsd(portfolioStats.totalMarginUsed)}`}
             </div>
           </div>
-          <div className="katz-card rounded-2xl p-4 space-y-1">
+          <div className="bitmae-card rounded-2xl p-4 space-y-1">
             <div className="text-[11px] text-zinc-500">Unrealized PnL</div>
             <div className={`text-xl font-extrabold ${portfolioStats.unrealizedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
               {formatSignedUsd(portfolioStats.unrealizedPnl)}
             </div>
             <div className="text-[11px] text-zinc-500">{livePositions.length} Open Positions</div>
           </div>
-          <div className="katz-card rounded-2xl p-4 space-y-1">
+          <div className="bitmae-card rounded-2xl p-4 space-y-1">
             <div className="text-[11px] text-zinc-500">{isMainnetJupiter ? 'Available to Trade' : 'Maintenance Margin Ratio'}</div>
             <div className="text-xl font-extrabold text-white">
               {isMainnetJupiter ? formatUsd(portfolioStats.availableBalance) : `${Math.min(999, portfolioStats.marginRatio).toFixed(1)}%`}
@@ -376,7 +376,7 @@ export const PortfolioView = () => {
 
         {/* Multi-Collateral Breakdown + On-Chain SessionKey + MagicBlock ER */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="katz-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
+          <div className="bitmae-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
             <div className="flex items-center justify-between">
               <span className="text-sm font-bold text-white flex items-center gap-2">
                 <Layers className="w-4 h-4 text-zinc-400" />
@@ -396,7 +396,7 @@ export const PortfolioView = () => {
                 { sym: 'SOL', amt: collateral.sol, spot: mainnetBalances.sol, raw: collateral.sol * solPx, w: '85%', val: collateralValuation.solWeightedUsd, px: solPx },
                 { sym: 'jitoSOL', amt: collateral.jitosol, spot: mainnetBalances.jitosol, raw: collateral.jitosol * jitoPx, w: '80%', val: collateralValuation.jitosolWeightedUsd, px: jitoPx }
               ].map((row) => (
-                <div key={row.sym} className="katz-surface rounded-xl p-3 flex items-center justify-between">
+                <div key={row.sym} className="bitmae-surface rounded-xl p-3 flex items-center justify-between">
                   <div>
                     <div className="font-bold text-white">{row.sym}</div>
                     <div className="text-[11px] text-zinc-500">
@@ -420,7 +420,7 @@ export const PortfolioView = () => {
 
           <div className="space-y-4">
             {/* 1-Click Trading Agent (Mainnet) or SessionKey PDA Inspector (Devnet) */}
-            <div className="katz-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
+            <div className="bitmae-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-white flex items-center gap-2">
                   <Shield className="w-4 h-4 text-zinc-400" />
@@ -458,7 +458,7 @@ export const PortfolioView = () => {
                       : 'Orders settle atomically from your connected Solana wallet with zero intermediary custody.'}
                   </p>
                   {isMainnetDrift && mainnetDelegate.active && (
-                    <div className="katz-surface rounded-xl p-3 space-y-1 text-[11px]">
+                    <div className="bitmae-surface rounded-xl p-3 space-y-1 text-[11px]">
                       <div className="flex justify-between">
                         <span className="text-zinc-500">1-Click Agent Key</span>
                         <span className="text-emerald-400 font-bold">{truncatePubkey(mainnetDelegate.delegatePubkey, 6, 6)}</span>
@@ -482,7 +482,7 @@ export const PortfolioView = () => {
                         <button
                           type="button"
                           onClick={revokeMainnetDelegate}
-                          className="px-3.5 py-2.5 rounded-xl katz-surface text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
+                          className="px-3.5 py-2.5 rounded-xl bitmae-surface text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
                         >
                           Revoke
                         </button>
@@ -493,7 +493,7 @@ export const PortfolioView = () => {
                     <button
                       type="button"
                       onClick={approveMainnetBuilder}
-                      className="w-full py-2.5 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
+                      className="w-full py-2.5 rounded-xl bitmae-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
                     >
                       Approve Platform Routing Fee
                     </button>
@@ -501,7 +501,7 @@ export const PortfolioView = () => {
                 </div>
               ) : sessionKey.active ? (
                 <div className="space-y-2">
-                  <div className="katz-surface rounded-xl p-3 space-y-1 text-[11px]">
+                  <div className="bitmae-surface rounded-xl p-3 space-y-1 text-[11px]">
                     <div className="flex justify-between">
                       <span className="text-zinc-500">Delegate Pubkey</span>
                       <span className="text-zinc-200 font-semibold">{truncatePubkey(sessionKey.delegatePubkey, 6, 6)}</span>
@@ -522,7 +522,7 @@ export const PortfolioView = () => {
                   <button
                     type="button"
                     onClick={revokeSessionKey}
-                    className="w-full py-2 rounded-xl katz-surface text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
+                    className="w-full py-2 rounded-xl bitmae-surface text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
                   >
                     Revoke SessionKey Immediately
                   </button>
@@ -544,7 +544,7 @@ export const PortfolioView = () => {
             </div>
 
             {/* VIP Fee Tier Card */}
-            <div className="katz-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
+            <div className="bitmae-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-white flex items-center gap-2">
                   <Award className="w-4 h-4 text-amber-400" />
@@ -555,19 +555,19 @@ export const PortfolioView = () => {
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                <div className="katz-surface rounded-xl p-2.5">
+                <div className="bitmae-surface rounded-xl p-2.5">
                   <div className="text-[10px] text-zinc-500">Builder Fee</div>
                   <div className="font-bold text-white">
                     {platformConfig?.userFeeProfile?.effectiveBuilderFeeBps ?? platformConfig?.baseBuilderFeeBps ?? 5} bps
                   </div>
                 </div>
-                <div className="katz-surface rounded-xl p-2.5">
+                <div className="bitmae-surface rounded-xl p-2.5">
                   <div className="text-[10px] text-zinc-500">Swap Fee</div>
                   <div className="font-bold text-white">
                     {platformConfig?.userFeeProfile?.effectiveSwapFeeBps ?? platformConfig?.swapFeeBps ?? 20} bps
                   </div>
                 </div>
-                <div className="katz-surface rounded-xl p-2.5">
+                <div className="bitmae-surface rounded-xl p-2.5">
                   <div className="text-[10px] text-zinc-500">30d Volume</div>
                   <div className="font-bold text-white">
                     {formatCompactUsd(platformConfig?.userFeeProfile?.volume30d || 0)}
@@ -601,14 +601,14 @@ export const PortfolioView = () => {
                 <button
                   type="button"
                   onClick={() => syncTraderLeaderboardStats()}
-                  className="flex-1 py-2 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
+                  className="flex-1 py-2 rounded-xl bitmae-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
                 >
                   Sync Tier &amp; Points
                 </button>
                 <button
                   type="button"
                   onClick={() => setActiveView('leaderboard')}
-                  className="px-3.5 py-2 rounded-xl katz-surface text-zinc-300 hover:text-white font-semibold cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl bitmae-surface text-zinc-300 hover:text-white font-semibold cursor-pointer"
                 >
                   Ranks →
                 </button>
@@ -616,7 +616,7 @@ export const PortfolioView = () => {
             </div>
 
             {/* Referral Program Card */}
-            <div className="katz-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
+            <div className="bitmae-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-white">Referral Program</span>
                 {referralStats?.referrerWallet || referrerWallet ? (
@@ -635,22 +635,22 @@ export const PortfolioView = () => {
               </p>
 
               <div className="grid grid-cols-3 gap-2">
-                <div className="katz-surface rounded-xl p-2.5">
+                <div className="bitmae-surface rounded-xl p-2.5">
                   <div className="text-[10px] text-zinc-500">Invited</div>
                   <div className="font-bold text-white">{referralStats?.invitedCount || 0}</div>
                 </div>
-                <div className="katz-surface rounded-xl p-2.5">
+                <div className="bitmae-surface rounded-xl p-2.5">
                   <div className="text-[10px] text-zinc-500">Ref Volume</div>
                   <div className="font-bold text-white">{formatCompactUsd(referralStats?.referredVolumeUsd || 0)}</div>
                 </div>
-                <div className="katz-surface rounded-xl p-2.5">
+                <div className="bitmae-surface rounded-xl p-2.5">
                   <div className="text-[10px] text-zinc-500">Kickback</div>
                   <div className="font-bold text-emerald-400">{formatUsd(referralStats?.kickbackEarnedUsd || 0)}</div>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
-                <div className="flex-1 katz-surface rounded-xl px-3 py-2 text-[11px] text-zinc-300 truncate">
+                <div className="flex-1 bitmae-surface rounded-xl px-3 py-2 text-[11px] text-zinc-300 truncate">
                   {referralLink || 'Connect wallet to generate personal ?ref= link'}
                 </div>
                 <button
@@ -669,7 +669,7 @@ export const PortfolioView = () => {
                     value={refInput}
                     onChange={(e) => setRefInput(e.target.value)}
                     placeholder="Enter referrer Solana address to bind discount..."
-                    className="flex-1 katz-input px-3 py-2 rounded-xl text-[11px] text-white placeholder-zinc-500"
+                    className="flex-1 bitmae-input px-3 py-2 rounded-xl text-[11px] text-white placeholder-zinc-500"
                   />
                   <button
                     type="button"
@@ -682,7 +682,7 @@ export const PortfolioView = () => {
                         setBindingRef(false);
                       }
                     }}
-                    className="px-3 py-2 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                    className="px-3 py-2 rounded-xl bitmae-surface text-zinc-100 hover:text-white font-bold cursor-pointer disabled:opacity-50 shrink-0"
                   >
                     {bindingRef ? '...' : 'Bind Code'}
                   </button>
@@ -697,7 +697,7 @@ export const PortfolioView = () => {
 
             {/* MagicBlock Ephemeral Rollup Delegation (Devnet · Beta only) */}
             {!isMainnetLive && (
-            <div className="katz-card rounded-2xl p-5 space-y-3 text-xs">
+            <div className="bitmae-card rounded-2xl p-5 space-y-3 text-xs">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-white flex items-center gap-2">
                   <Zap className="w-4 h-4 text-zinc-400" />
@@ -713,7 +713,7 @@ export const PortfolioView = () => {
               <button
                 type="button"
                 onClick={toggleEphemeralDelegation}
-                className="w-full py-2 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
+                className="w-full py-2 rounded-xl bitmae-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
               >
                 {isDelegatedEr ? 'Commit & Undelegate to L1' : 'Delegate Account to MagicBlock ER'}
               </button>
@@ -725,7 +725,7 @@ export const PortfolioView = () => {
         {/* Unified DeFi -> CeDeFi Account, Multi-Wallet & Compliance System */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
           {/* Canonical Identity, SIWS Session & Multi-Wallet Linking */}
-          <div className="katz-card rounded-2xl p-5 space-y-3.5">
+          <div className="bitmae-card rounded-2xl p-5 space-y-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-emerald-400" />
@@ -740,7 +740,7 @@ export const PortfolioView = () => {
 
             {wallet.isConnected ? (
               <>
-                <div className="katz-surface rounded-xl p-3 flex items-center justify-between gap-3">
+                <div className="bitmae-surface rounded-xl p-3 flex items-center justify-between gap-3">
                   <div>
                     <div className="font-bold text-white flex items-center gap-1.5">
                       <span>1-Click Sign-In Session (SIWS)</span>
@@ -756,7 +756,7 @@ export const PortfolioView = () => {
                     <button
                       type="button"
                       onClick={() => signOutSiws(false)}
-                      className="px-3 py-1.5 rounded-lg katz-surface text-rose-300 hover:text-rose-200 font-bold shrink-0 cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bitmae-surface text-rose-300 hover:text-rose-200 font-bold shrink-0 cursor-pointer"
                     >
                       Sign Out
                     </button>
@@ -778,7 +778,7 @@ export const PortfolioView = () => {
                     onChange={(e) => setHandleInput(e.target.value)}
                     placeholder="Trader handle..."
                     maxLength={28}
-                    className="sm:col-span-2 katz-input px-3 py-2 rounded-xl text-white"
+                    className="sm:col-span-2 bitmae-input px-3 py-2 rounded-xl text-white"
                   />
                   <div className="flex gap-2">
                     <input
@@ -787,12 +787,12 @@ export const PortfolioView = () => {
                       onChange={(e) => setCountryInput(e.target.value.toUpperCase().slice(0, 2))}
                       placeholder="ISO (SG)"
                       maxLength={2}
-                      className="w-20 katz-input px-2.5 py-2 rounded-xl text-white uppercase text-center"
+                      className="w-20 bitmae-input px-2.5 py-2 rounded-xl text-white uppercase text-center"
                     />
                     <button
                       type="submit"
                       disabled={savingProfile}
-                      className="flex-1 py-2 rounded-xl katz-surface text-white font-bold cursor-pointer disabled:opacity-50"
+                      className="flex-1 py-2 rounded-xl bitmae-surface text-white font-bold cursor-pointer disabled:opacity-50"
                     >
                       {savingProfile ? '...' : 'Save'}
                     </button>
@@ -816,7 +816,7 @@ export const PortfolioView = () => {
                   </div>
                   <div className="space-y-1.5">
                     {linkedWallets.map((w) => (
-                      <div key={w.wallet} className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2 tabular-nums">
+                      <div key={w.wallet} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2 tabular-nums">
                         <div className="min-w-0">
                           <div className="font-bold text-white flex items-center gap-1.5">
                             <span>{truncatePubkey(w.wallet, 6, 6)}</span>
@@ -842,7 +842,7 @@ export const PortfolioView = () => {
                   </div>
 
                   {showLinkForm && (
-                    <div className="katz-surface rounded-xl p-3 space-y-2.5 text-[11px]">
+                    <div className="bitmae-surface rounded-xl p-3 space-y-2.5 text-[11px]">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold text-white flex items-center gap-1.5">
                           <Wallet className="w-3.5 h-3.5 text-emerald-400" />
@@ -857,7 +857,7 @@ export const PortfolioView = () => {
                         onChange={(e) => setSecLabel(e.target.value)}
                         placeholder="Label for secondary wallet (e.g. Hardware, Vault)"
                         maxLength={32}
-                        className="w-full katz-input px-2.5 py-1.5 rounded-lg text-white"
+                        className="w-full bitmae-input px-2.5 py-1.5 rounded-lg text-white"
                       />
 
                       {pendingProof ? (
@@ -881,7 +881,7 @@ export const PortfolioView = () => {
                             <button
                               type="button"
                               onClick={() => setPendingProof(null)}
-                              className="px-3 py-2 rounded-lg katz-surface text-zinc-300 hover:text-white font-semibold cursor-pointer"
+                              className="px-3 py-2 rounded-lg bitmae-surface text-zinc-300 hover:text-white font-semibold cursor-pointer"
                             >
                               Cancel
                             </button>
@@ -904,7 +904,7 @@ export const PortfolioView = () => {
                                       type="button"
                                       disabled={Boolean(guidedBusyId)}
                                       onClick={() => handleGuidedWalletPick(w)}
-                                      className="px-2.5 py-2 rounded-lg katz-card-interactive flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-50"
+                                      className="px-2.5 py-2 rounded-lg bitmae-card-interactive flex items-center justify-between gap-2 text-left cursor-pointer disabled:opacity-50"
                                     >
                                       <div className="flex items-center gap-2 min-w-0">
                                         {w.icon ? (
@@ -969,12 +969,12 @@ export const PortfolioView = () => {
                           <form onSubmit={handleLinkWallet} className="pt-2 space-y-2">
                             <div className="flex items-start justify-between gap-2 text-zinc-400">
                               <code className="text-zinc-300 break-all text-[10px]">
-                                KATZ_AUTH_V1|link_wallet|{secWallet.trim() || '<secWallet>'}|{secTimestamp}|{`{"primaryWallet":"${wallet.address}"}`}
+                                BITMAE_AUTH_V1|link_wallet|{secWallet.trim() || '<secWallet>'}|{secTimestamp}|{`{"primaryWallet":"${wallet.address}"}`}
                               </code>
                               <button
                                 type="button"
                                 onClick={handleCopyManualLinkPayload}
-                                className="px-2 py-1 rounded katz-surface text-zinc-200 hover:text-white font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
+                                className="px-2 py-1 rounded bitmae-surface text-zinc-200 hover:text-white font-semibold flex items-center gap-1 shrink-0 cursor-pointer"
                               >
                                 <Copy className="w-3 h-3" />
                                 <span>Copy</span>
@@ -986,7 +986,7 @@ export const PortfolioView = () => {
                               value={secWallet}
                               onChange={(e) => setSecWallet(e.target.value)}
                               placeholder="Secondary Solana pubkey..."
-                              className="w-full katz-input px-2.5 py-1.5 rounded-lg text-white"
+                              className="w-full bitmae-input px-2.5 py-1.5 rounded-lg text-white"
                             />
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                               <input
@@ -995,7 +995,7 @@ export const PortfolioView = () => {
                                 value={secTimestamp}
                                 onChange={(e) => setSecTimestamp(e.target.value)}
                                 placeholder="Timestamp ms"
-                                className="katz-input px-2.5 py-1.5 rounded-lg text-white tabular-nums"
+                                className="bitmae-input px-2.5 py-1.5 rounded-lg text-white tabular-nums"
                               />
                               <input
                                 type="text"
@@ -1003,7 +1003,7 @@ export const PortfolioView = () => {
                                 value={secSig}
                                 onChange={(e) => setSecSig(e.target.value)}
                                 placeholder="Base58 Ed25519 Signature"
-                                className="sm:col-span-2 katz-input px-2.5 py-1.5 rounded-lg text-white tabular-nums"
+                                className="sm:col-span-2 bitmae-input px-2.5 py-1.5 rounded-lg text-white tabular-nums"
                               />
                             </div>
                             <button
@@ -1029,7 +1029,7 @@ export const PortfolioView = () => {
 
           {/* CeDeFi Compliance Tier, Spot Holdings & Security Audit Log */}
           <div className="space-y-4">
-            <div className="katz-card rounded-2xl p-5 space-y-3">
+            <div className="bitmae-card rounded-2xl p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <UserCheck className="w-4 h-4 text-sky-400" />
@@ -1053,7 +1053,7 @@ export const PortfolioView = () => {
                   const userTier = acct?.kycStatus === 'approved' ? Number(acct.kycTier || 0) : 0;
                   const unlocked = userTier >= Number(prod.minKycTier || 0);
                   return (
-                    <div key={key} className="katz-surface rounded-xl p-2.5 flex items-center justify-between gap-1.5">
+                    <div key={key} className="bitmae-surface rounded-xl p-2.5 flex items-center justify-between gap-1.5">
                       <span className="text-[11px] font-semibold text-zinc-200 truncate">{prod.label}</span>
                       {unlocked ? (
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -1070,7 +1070,7 @@ export const PortfolioView = () => {
                   <button
                     type="button"
                     onClick={() => setShowKycForm((v) => !v)}
-                    className="px-3 py-2 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-2 rounded-xl bitmae-surface text-zinc-100 hover:text-white font-bold flex items-center gap-1.5 cursor-pointer"
                   >
                     <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
                     <span>{showKycForm ? 'Hide Verification Form' : 'Submit SAS / KYC Attestation'}</span>
@@ -1086,7 +1086,7 @@ export const PortfolioView = () => {
               )}
 
               {showKycForm && (
-                <form onSubmit={handleSubmitKyc} className="katz-surface rounded-xl p-3 space-y-2.5 text-[11px]">
+                <form onSubmit={handleSubmitKyc} className="bitmae-surface rounded-xl p-3 space-y-2.5 text-[11px]">
                   <p className="text-zinc-400">
                     Zero PII is ever stored on-chain or in D1. Link a privacy-preserving Solana Attestation Service (SAS), Civic Pass, or off-chain Sumsub/Persona verification when CeDeFi gates are enabled.
                   </p>
@@ -1094,7 +1094,7 @@ export const PortfolioView = () => {
                     <select
                       value={kycProvider}
                       onChange={(e) => setKycProvider(e.target.value)}
-                      className="katz-input px-2.5 py-1.5 rounded-lg text-white"
+                      className="bitmae-input px-2.5 py-1.5 rounded-lg text-white"
                     >
                       <option value="sas" className="bg-[#0b0d12]">Solana Attestation Service (SAS)</option>
                       <option value="civic" className="bg-[#0b0d12]">Civic Pass Gateway</option>
@@ -1104,7 +1104,7 @@ export const PortfolioView = () => {
                     <select
                       value={kycTierTarget}
                       onChange={(e) => setKycTierTarget(e.target.value)}
-                      className="katz-input px-2.5 py-1.5 rounded-lg text-white"
+                      className="bitmae-input px-2.5 py-1.5 rounded-lg text-white"
                     >
                       <option value="1" className="bg-[#0b0d12]">Tier 1 — Verified Individual</option>
                       <option value="2" className="bg-[#0b0d12]">Tier 2 — Accredited / Pro</option>
@@ -1115,7 +1115,7 @@ export const PortfolioView = () => {
                     value={kycPda}
                     onChange={(e) => setKycPda(e.target.value)}
                     placeholder="Optional On-Chain SAS / Civic Attestation PDA..."
-                    className="w-full katz-input px-2.5 py-1.5 rounded-lg text-white"
+                    className="w-full bitmae-input px-2.5 py-1.5 rounded-lg text-white"
                   />
                   <button
                     type="submit"
@@ -1130,7 +1130,7 @@ export const PortfolioView = () => {
               {showAudit && (
                 <div className="max-h-40 overflow-y-auto thin-scrollbar space-y-1 pt-1">
                   {auditRows.map((ev) => (
-                    <div key={ev.id} className="katz-surface rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[10px]">
+                    <div key={ev.id} className="bitmae-surface rounded-lg px-2.5 py-1.5 flex items-center justify-between text-[10px]">
                       <span className="font-bold text-zinc-200">{ev.eventType}</span>
                       <span className="text-zinc-500 tabular-nums">
                         {new Date(ev.createdAt).toLocaleString()}
@@ -1143,7 +1143,7 @@ export const PortfolioView = () => {
             </div>
 
             {/* Spot & Tokenized Stock Holdings Summary */}
-            <div className="katz-card rounded-2xl p-5 space-y-3">
+            <div className="bitmae-card rounded-2xl p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-white">Spot &amp; Tokenized Stock Holdings</span>
                 <button
@@ -1156,7 +1156,7 @@ export const PortfolioView = () => {
               </div>
               <div className="space-y-1.5 tabular-nums">
                 {(spotBalances?.tokens || []).slice(0, 5).map((tok) => (
-                  <div key={tok.mint} className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between">
+                  <div key={tok.mint} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <CoinIcon symbol={tok.symbol} size="w-5 h-5" />
                       <div>

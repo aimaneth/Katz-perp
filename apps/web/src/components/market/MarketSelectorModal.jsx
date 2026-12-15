@@ -1,10 +1,10 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { isDriftSupportedMarket } from '@katz/sdk';
-import { useKatz } from '../../context/KatzContext';
+import { isDriftSupportedMarket } from '@bitmae/sdk';
+import { useBitmae } from '../../context/BitmaeContext';
 import { fetchSpotCatalogData, getCachedSpotCatalog } from '../../lib/platformApi';
 import { formatPrice, formatPercent, formatCompactUsd, formatPairText } from '../../lib/format';
-import { CoinIcon } from '../ui/KatzMark';
+import { CoinIcon } from '../ui/BitmaeMark';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
 import { Search, X } from 'lucide-react';
 
@@ -39,7 +39,7 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
     isMainnetLive,
     isMainnetDrift,
     isMainnetJupiter
-  } = useKatz();
+  } = useBitmae();
   const [marketTab, setMarketTab] = useState('perps'); // 'perps' | 'spot'
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('ALL');
@@ -124,7 +124,7 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
   return createPortal(
     <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-start justify-center pt-14 px-3" onClick={onClose}>
       <div
-        className="w-full max-w-md sm:max-w-[460px] katz-panel rounded-2xl overflow-hidden shadow-2xl"
+        className="w-full max-w-md sm:max-w-[460px] bitmae-panel rounded-2xl overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-3.5 pt-3 pb-2 border-b border-white/[0.05]">

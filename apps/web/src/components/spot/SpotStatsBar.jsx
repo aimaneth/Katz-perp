@@ -1,6 +1,6 @@
 import React, { memo, useRef, useState } from 'react';
 import { formatCompactUsd, formatPercent, formatPrice } from '../../lib/format';
-import { CoinIcon } from '../ui/KatzMark';
+import { CoinIcon } from '../ui/BitmaeMark';
 import { SpotMarketDropdown } from './SpotMarketDropdown';
 import { ArrowRight, ChevronDown } from 'lucide-react';
 
@@ -65,7 +65,7 @@ export const SpotStatsBar = memo(({
   return (
     <div
       className={`relative ${
-        edgeToEdge ? 'bg-[#07090d] px-3 py-2' : 'katz-card rounded-xl px-4 py-2 lg:py-0 lg:h-[52px]'
+        edgeToEdge ? 'bg-[#07090d] px-3 py-2' : 'bitmae-card rounded-xl px-4 py-2 lg:py-0 lg:h-[52px]'
       } flex items-center justify-between gap-4 shrink-0 select-none text-sm w-full z-30`}
     >
       <div className="flex items-center justify-between lg:justify-start lg:gap-5 xl:gap-7 min-w-0 w-full">
@@ -152,7 +152,7 @@ export const SpotStatsBar = memo(({
             <button
               type="button"
               onClick={() => onTradePerp?.(selectedToken.perpMarketId)}
-              className="ml-auto shrink-0 px-2.5 py-1.5 rounded-lg katz-surface text-[11px] font-bold text-emerald-300 hover:text-white flex items-center gap-1 cursor-pointer"
+              className="ml-auto shrink-0 px-2.5 py-1.5 rounded-lg bitmae-surface text-[11px] font-bold text-emerald-300 hover:text-white flex items-center gap-1 cursor-pointer"
             >
               <span>Trade Perp</span>
               <ArrowRight className="w-3 h-3" />

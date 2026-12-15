@@ -1,11 +1,11 @@
 import React from 'react';
-import { getSolscanAccountUrl, isLiveDeployedProgram } from '@katz/sdk';
-import { useKatz } from '../../context/KatzContext';
+import { getSolscanAccountUrl, isLiveDeployedProgram } from '@bitmae/sdk';
+import { useBitmae } from '../../context/BitmaeContext';
 import { useViewportLayout } from '../../hooks/useMediaQuery';
 import { truncatePubkey } from '../../lib/format';
 
 export const GlobalBottomBar = () => {
-  const { cluster, setCluster, clusterConfig, networkStats, markets, isMainnetLive, isMainnetDrift, isMainnetJupiter } = useKatz();
+  const { cluster, setCluster, clusterConfig, networkStats, markets, isMainnetLive, isMainnetDrift, isMainnetJupiter } = useBitmae();
   const isMainnetEngine = isMainnetDrift || isMainnetJupiter;
   const { isTabletOrUp } = useViewportLayout();
 
@@ -45,7 +45,7 @@ export const GlobalBottomBar = () => {
 
         <span className="hidden xl:inline shrink-0">
           {isMainnetLive || isMainnetEngine ? (
-            <>Engine <strong className="text-zinc-300 font-semibold">{isMainnetDrift ? 'Katz Cross-Margin' : 'Katz Mainnet'}</strong></>
+            <>Engine <strong className="text-zinc-300 font-semibold">{isMainnetDrift ? 'Bitmae Cross-Margin' : 'Bitmae Mainnet'}</strong></>
           ) : (
             <>Slabs <strong className="text-zinc-300 font-semibold">{markets.length}</strong></>
           )}
@@ -53,15 +53,15 @@ export const GlobalBottomBar = () => {
       </div>
 
       <div className="flex items-center gap-3 shrink-0">
-        {!isMainnetLive && !isMainnetEngine && isLiveDeployedProgram(clusterConfig.katzCoreProgramId) ? (
+        {!isMainnetLive && !isMainnetEngine && isLiveDeployedProgram(clusterConfig.bitmaeCoreProgramId) ? (
           <a
-            href={getSolscanAccountUrl(clusterConfig.katzCoreProgramId, cluster)}
+            href={getSolscanAccountUrl(clusterConfig.bitmaeCoreProgramId, cluster)}
             target="_blank"
             rel="noreferrer"
             className="hidden sm:inline text-zinc-400 hover:text-white transition-colors"
             title="View Pinocchio Program on Solscan"
           >
-            Program {truncatePubkey(clusterConfig.katzCoreProgramId, 5, 4)}
+            Program {truncatePubkey(clusterConfig.bitmaeCoreProgramId, 5, 4)}
           </a>
         ) : (
           <span className="hidden sm:inline text-zinc-500">

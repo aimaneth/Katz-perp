@@ -1,9 +1,9 @@
 import React from 'react';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 import { Check, AlertTriangle, Info, X } from 'lucide-react';
 
 export const ToastContainer = () => {
-  const { toasts, dismissToast } = useKatz();
+  const { toasts, dismissToast } = useBitmae();
   if (!toasts || toasts.length === 0) return null;
 
   return (
@@ -11,7 +11,7 @@ export const ToastContainer = () => {
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="pointer-events-auto katz-panel rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 text-xs shadow-2xl"
+          className="pointer-events-auto bitmae-panel rounded-xl px-3.5 py-2.5 flex items-start gap-2.5 text-xs shadow-2xl"
         >
           <span className="mt-0.5 shrink-0">
             {toast.type === 'success' ? (

@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 import { useViewportLayout } from '../../hooks/useMediaQuery';
 import { formatUsd, truncatePubkey } from '../../lib/format';
 import { prefetchView } from '../../lib/viewLoaders';
-import { KatzMark } from '../ui/KatzMark';
+import { BitmaeMark } from '../ui/BitmaeMark';
 import { Search, Settings, Sun, Moon, Menu, X, Bot, Wallet } from 'lucide-react';
 
 export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
@@ -24,7 +24,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
     platformConfig,
     canInstallPwa,
     triggerPwaInstall
-  } = useKatz();
+  } = useBitmae();
   const { isCompactLandscape, isTabletOrUp } = useViewportLayout();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -64,10 +64,10 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
               type="button"
               onClick={() => navigateRoute?.('landing')}
               className="flex items-center gap-2 cursor-pointer group shrink-0"
-              title="Back to Katz Overview"
+              title="Back to Bitmae Overview"
             >
-              <KatzMark className="w-5 h-5 text-zinc-100 group-hover:text-white transition-colors" />
-              <span className="font-extrabold text-[15px] tracking-tight text-white">Katz</span>
+              <BitmaeMark className="w-5 h-5 text-zinc-100 group-hover:text-white transition-colors" />
+              <span className="font-extrabold text-[15px] tracking-tight text-white">Bitmae</span>
             </button>
 
             <div
@@ -122,7 +122,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
             <button
               type="button"
               onClick={onOpenSearch}
-              className="h-8 px-2.5 rounded-lg katz-surface text-xs text-zinc-400 hover:text-white flex items-center gap-2 cursor-pointer transition-colors"
+              className="h-8 px-2.5 rounded-lg bitmae-surface text-xs text-zinc-400 hover:text-white flex items-center gap-2 cursor-pointer transition-colors"
               title="Search markets (Ctrl+K)"
             >
               <Search className="w-3.5 h-3.5" />
@@ -133,7 +133,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
             <button
               type="button"
               onClick={onOpenMcp}
-              className="h-8 px-2.5 rounded-lg katz-surface text-xs font-semibold text-zinc-300 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="h-8 px-2.5 rounded-lg bitmae-surface text-xs font-semibold text-zinc-300 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
               title="AI Agent MCP & Solana Blinks"
             >
               <Bot className="w-3.5 h-3.5" />
@@ -143,7 +143,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
             <button
               type="button"
               onClick={onOpenSettings}
-              className="h-8 w-8 rounded-lg katz-surface text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              className="h-8 w-8 rounded-lg bitmae-surface text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
               title="RPC & Cluster Settings"
               aria-label="Settings"
             >
@@ -153,7 +153,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
             <button
               type="button"
               onClick={toggleTheme}
-              className="hidden sm:flex h-8 w-8 rounded-lg katz-surface text-zinc-400 hover:text-white items-center justify-center cursor-pointer transition-colors"
+              className="hidden sm:flex h-8 w-8 rounded-lg bitmae-surface text-zinc-400 hover:text-white items-center justify-center cursor-pointer transition-colors"
               title="Toggle theme"
               aria-label="Toggle theme"
             >
@@ -164,7 +164,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
               <button
                 type="button"
                 onClick={() => openDepositModal('deposit')}
-                className="hidden sm:flex h-8 px-3 rounded-lg katz-surface text-xs font-semibold text-zinc-200 hover:text-white items-center gap-1.5 cursor-pointer transition-colors tabular-nums"
+                className="hidden sm:flex h-8 px-3 rounded-lg bitmae-surface text-xs font-semibold text-zinc-200 hover:text-white items-center gap-1.5 cursor-pointer transition-colors tabular-nums"
               >
                 <span>{isMainnetLive ? 'Wallet' : 'Collateral'}</span>
                 <span className="text-zinc-400">
@@ -178,7 +178,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
               onClick={() => (wallet.isConnected ? setActiveView('portfolio') : setIsConnectModalOpen(true))}
               className={`h-8 px-3 rounded-lg text-xs font-bold cursor-pointer transition-colors flex items-center gap-1.5 ${
                 wallet.isConnected
-                  ? 'katz-surface text-zinc-100 hover:text-white'
+                  ? 'bitmae-surface text-zinc-100 hover:text-white'
                   : 'bg-zinc-100 text-zinc-950 hover:bg-white'
               }`}
             >
@@ -203,14 +203,14 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
       {drawerOpen && !isTabletOrUp && (
         <div className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex" onClick={() => setDrawerOpen(false)}>
           <div
-            className="w-72 h-full katz-panel p-4 flex flex-col justify-between"
+            className="w-72 h-full bitmae-panel p-4 flex flex-col justify-between"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <KatzMark className="w-5 h-5 text-white" />
-                  <span className="font-extrabold text-white">Katz</span>
+                  <BitmaeMark className="w-5 h-5 text-white" />
+                  <span className="font-extrabold text-white">Bitmae</span>
                 </div>
                 <button type="button" onClick={() => setDrawerOpen(false)} className="text-zinc-400 hover:text-white p-1">
                   <X className="w-4 h-4" />
@@ -257,7 +257,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
               <button
                 type="button"
                 onClick={toggleTheme}
-                className="w-full py-2 px-3 rounded-lg katz-surface text-left text-zinc-200 flex items-center justify-between cursor-pointer"
+                className="w-full py-2 px-3 rounded-lg bitmae-surface text-left text-zinc-200 flex items-center justify-between cursor-pointer"
               >
                 <span>Appearance</span>
                 <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-400">
@@ -271,7 +271,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
                   setDrawerOpen(false);
                   onOpenSettings();
                 }}
-                className="w-full py-2 px-3 rounded-lg katz-surface text-left text-zinc-200"
+                className="w-full py-2 px-3 rounded-lg bitmae-surface text-left text-zinc-200"
               >
                 RPC & Cluster Settings
               </button>
@@ -281,7 +281,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
                   setDrawerOpen(false);
                   openDepositModal('deposit');
                 }}
-                className="w-full py-2 px-3 rounded-lg katz-surface text-left text-zinc-200"
+                className="w-full py-2 px-3 rounded-lg bitmae-surface text-left text-zinc-200"
               >
                 {isMainnetLive ? 'Deposit / Withdraw / Swap' : 'Manage Multi-Collateral'}
               </button>
@@ -294,7 +294,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
                   }}
                   className="w-full py-2 px-3 rounded-lg bg-zinc-100 text-zinc-950 font-bold text-left cursor-pointer"
                 >
-                  Install Katz App
+                  Install Bitmae App
                 </button>
               )}
             </div>

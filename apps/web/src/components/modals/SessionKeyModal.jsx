@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 import { truncatePubkey } from '../../lib/format';
 import { X, Fingerprint, KeyRound, Zap } from 'lucide-react';
 
@@ -17,7 +17,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
     wallet,
     setIsConnectModalOpen,
     openDepositModal
-  } = useKatz();
+  } = useBitmae();
   const [maxNotional, setMaxNotional] = useState(String(sessionKey.maxNotionalUsd || 2500));
   const [maxCumulative, setMaxCumulative] = useState(
     String(sessionKey.maxCumulativeNotionalUsd || (sessionKey.maxNotionalUsd || 2500) * 10)
@@ -59,7 +59,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
         <form
           onSubmit={handleEnable}
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
+          className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar bitmae-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
         >
           <div className="flex items-center justify-between">
             <span className="text-sm font-extrabold text-white flex items-center gap-2">
@@ -76,7 +76,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
             <strong className="text-zinc-200"> Agents can never withdraw or transfer your funds.</strong>
           </p>
 
-          <div className="katz-surface rounded-xl p-3 space-y-1.5 tabular-nums">
+          <div className="bitmae-surface rounded-xl p-3 space-y-1.5 tabular-nums">
             <div className="flex justify-between">
               <span className="text-zinc-500">Status</span>
               <span className={mainnetDelegate.active ? 'text-emerald-400 font-bold' : 'text-zinc-300 font-semibold'}>
@@ -117,7 +117,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
                   type="button"
                   disabled={busy}
                   onClick={handleRevoke}
-                  className="px-4 py-2.5 rounded-xl katz-surface text-rose-400 hover:text-rose-300 font-bold cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2.5 rounded-xl bitmae-surface text-rose-400 hover:text-rose-300 font-bold cursor-pointer disabled:opacity-50"
                 >
                   Revoke Key
                 </button>
@@ -162,7 +162,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
       <form
         onSubmit={submit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md katz-panel rounded-2xl p-5 space-y-4 text-xs"
+        className="w-full max-w-md bitmae-panel rounded-2xl p-5 space-y-4 text-xs"
       >
         <div className="flex items-center justify-between">
           <span className="text-sm font-extrabold text-white">Authorize 1-Click SessionKey PDA</span>
@@ -181,7 +181,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
             type="button"
             onClick={() => setUsePasskey(false)}
             className={`p-3 rounded-xl flex items-center gap-2 cursor-pointer text-left ${
-              !usePasskey ? 'bg-zinc-100 text-zinc-950 font-bold' : 'katz-surface text-zinc-300'
+              !usePasskey ? 'bg-zinc-100 text-zinc-950 font-bold' : 'bitmae-surface text-zinc-300'
             }`}
           >
             <KeyRound className="w-4 h-4 shrink-0" />
@@ -195,7 +195,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
             type="button"
             onClick={() => setUsePasskey(true)}
             className={`p-3 rounded-xl flex items-center gap-2 cursor-pointer text-left ${
-              usePasskey ? 'bg-zinc-100 text-zinc-950 font-bold' : 'katz-surface text-zinc-300'
+              usePasskey ? 'bg-zinc-100 text-zinc-950 font-bold' : 'bitmae-surface text-zinc-300'
             }`}
           >
             <Fingerprint className="w-4 h-4 shrink-0" />
@@ -215,7 +215,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
               required
               value={maxNotional}
               onChange={(e) => setMaxNotional(e.target.value)}
-              className="w-full katz-input px-3 py-2 rounded-xl text-white font-bold"
+              className="w-full bitmae-input px-3 py-2 rounded-xl text-white font-bold"
             />
           </div>
           <div className="space-y-1">
@@ -226,7 +226,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
               required
               value={maxCumulative}
               onChange={(e) => setMaxCumulative(e.target.value)}
-              className="w-full katz-input px-3 py-2 rounded-xl text-white font-bold"
+              className="w-full bitmae-input px-3 py-2 rounded-xl text-white font-bold"
             />
           </div>
           <div className="space-y-1">
@@ -238,7 +238,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
               required
               value={maxLev}
               onChange={(e) => setMaxLev(e.target.value)}
-              className="w-full katz-input px-3 py-2 rounded-xl text-white font-bold"
+              className="w-full bitmae-input px-3 py-2 rounded-xl text-white font-bold"
             />
           </div>
         </div>
@@ -251,7 +251,7 @@ export const SessionKeyModal = ({ isOpen, onClose }) => {
                 await revokeSessionKey();
                 onClose();
               }}
-              className="px-4 py-2.5 rounded-xl katz-surface text-rose-400 font-bold cursor-pointer"
+              className="px-4 py-2.5 rounded-xl bitmae-surface text-rose-400 font-bold cursor-pointer"
             >
               Revoke
             </button>

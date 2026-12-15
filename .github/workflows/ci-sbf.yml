@@ -1,4 +1,4 @@
-name: Katz CI (Rust, SBF, SDK, MCP, Terminal)
+name: Bitmae CI (Rust, SBF, SDK, MCP, Terminal)
 
 on:
   push:
@@ -25,13 +25,13 @@ jobs:
         run: |
           solana --version
           cargo-build-sbf --version
-          cargo build-sbf --manifest-path crates/katz-matcher/Cargo.toml --features bpf-entrypoint
-          cargo build-sbf --manifest-path crates/katz-program/Cargo.toml --features bpf-entrypoint
+          cargo build-sbf --manifest-path crates/bitmae-matcher/Cargo.toml --features bpf-entrypoint
+          cargo build-sbf --manifest-path crates/bitmae-program/Cargo.toml --features bpf-entrypoint
           ls -lh target/deploy/*.so
       - name: Upload SBF .so artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: katz-sbf-programs
+          name: bitmae-sbf-programs
           path: target/deploy/*.so
 
   ts-sdk-mcp-web:
@@ -43,13 +43,13 @@ jobs:
           node-version: '22'
       - name: Install dependencies
         run: |
-          npm --prefix packages/katz-sdk install
-          npm --prefix packages/katz-mcp install
+          npm --prefix packages/bitmae-sdk install
+          npm --prefix packages/bitmae-mcp install
           npm --prefix apps/web ci
       - name: Run SDK, MCP & Worker E2E tests
         run: |
-          npm --prefix packages/katz-sdk test
-          npm --prefix packages/katz-mcp test
+          npm --prefix packages/bitmae-sdk test
+          npm --prefix packages/bitmae-mcp test
           npm --prefix apps/web test
-      - name: Build Katz Terminal Web Bundle
+      - name: Build Bitmae Terminal Web Bundle
         run: npm --prefix apps/web run build

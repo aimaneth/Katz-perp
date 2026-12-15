@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchSpotCatalogData } from '../../lib/platformApi';
 import { formatCompactUsd, formatPercent, formatPrice } from '../../lib/format';
-import { CoinIcon } from '../ui/KatzMark';
+import { CoinIcon } from '../ui/BitmaeMark';
 import { Search } from 'lucide-react';
 
 const SPOT_CATS = [
@@ -115,9 +115,9 @@ export const SpotMarketDropdown = ({
   return (
     <div
       ref={wrapRef}
-      className="absolute top-12 left-0 w-[300px] sm:w-[356px] max-w-[calc(100vw-24px)] katz-panel rounded-xl p-2.5 z-[85] shadow-2xl space-y-2"
+      className="absolute top-12 left-0 w-[300px] sm:w-[356px] max-w-[calc(100vw-24px)] bitmae-panel rounded-xl p-2.5 z-[85] shadow-2xl space-y-2"
     >
-      <div className="flex items-center gap-2 katz-input px-2.5 py-1.5 rounded-lg">
+      <div className="flex items-center gap-2 bitmae-input px-2.5 py-1.5 rounded-lg">
         <Search className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
         <input
           type="text"

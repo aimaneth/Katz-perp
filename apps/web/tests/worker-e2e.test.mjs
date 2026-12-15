@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { bytesToBase58, sortJsonKeysRecursive } from '@katz/sdk';
+import { bytesToBase58, sortJsonKeysRecursive } from '@bitmae/sdk';
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -39,37 +39,37 @@ function mockAssets(label = 'SPA') {
 }
 
 test('GET /api/health and SPA fallback delegate cleanly through Worker fetch', async () => {
-  const env = { ASSETS: mockAssets('DIST'), KATZ_CLUSTER: 'mainnet-beta' };
-  const healthRes = await workerMod.default.fetch(new Request('https://katz-perp.example/api/health'), env);
+  const env = { ASSETS: mockAssets('DIST'), BITMAE_CLUSTER: 'mainnet-beta' };
+  const healthRes = await workerMod.default.fetch(new Request('https://bitmae.example/api/health'), env);
   assert.equal(healthRes.status, 200);
   const healthJson = await healthRes.json();
   assert.equal(healthJson.ok, true);
   assert.equal(healthJson.cluster, 'mainnet-beta');
   assert.equal(healthJson.marketsCount, 63);
 
-  const spaRes = await workerMod.default.fetch(new Request('https://katz-perp.example/portfolio'), env);
+  const spaRes = await workerMod.default.fetch(new Request('https://bitmae.example/portfolio'), env);
   assert.equal(spaRes.status, 200);
   assert.equal(await spaRes.text(), 'DIST:/portfolio');
 
-  const missingRes = await workerMod.default.fetch(new Request('https://katz-perp.example/api/nope'), env);
+  const missingRes = await workerMod.default.fetch(new Request('https://bitmae.example/api/nope'), env);
   assert.equal(missingRes.status, 404);
 });
 
 test('GET & POST /api/mcp forward Cloudflare env guardrails', async () => {
   const env = {
     ASSETS: mockAssets(),
-    KATZ_CLUSTER: 'mainnet-beta',
-    KATZ_MAX_NOTIONAL_USD: '150',
-    KATZ_MAX_LEVERAGE: '5',
-    KATZ_ALLOWED_MARKETS: 'SOL-PERP'
+    BITMAE_CLUSTER: 'mainnet-beta',
+    BITMAE_MAX_NOTIONAL_USD: '150',
+    BITMAE_MAX_LEVERAGE: '5',
+    BITMAE_ALLOWED_MARKETS: 'SOL-PERP'
   };
-  const infoRes = await workerMod.default.fetch(new Request('https://katz-perp.example/api/mcp'), env);
+  const infoRes = await workerMod.default.fetch(new Request('https://bitmae.example/api/mcp'), env);
   assert.equal(infoRes.status, 200);
   const info = await infoRes.json();
-  assert.equal(info.name, 'katz-perps-mcp');
+  assert.equal(info.name, 'bitmaes-mcp');
 
   const initRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/mcp', {
+    new Request('https://bitmae.example/api/mcp', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' })
@@ -78,17 +78,17 @@ test('GET & POST /api/mcp forward Cloudflare env guardrails', async () => {
   );
   assert.equal(initRes.status, 200);
   const initJson = await initRes.json();
-  assert.equal(initJson.result.serverInfo.name, 'katz-perps-mcp');
+  assert.equal(initJson.result.serverInfo.name, 'bitmaes-mcp');
 
   const blockedRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/mcp', {
+    new Request('https://bitmae.example/api/mcp', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 2,
         method: 'tools/call',
-        params: { name: 'katz_place_order', arguments: { market: 'SOL-PERP', side: 'LONG', sizeUsd: 500, leverage: 2 } }
+        params: { name: 'bitmae_place_order', arguments: { market: 'SOL-PERP', side: 'LONG', sizeUsd: 500, leverage: 2 } }
       })
     }),
     env
@@ -121,40 +121,40 @@ test('GET & POST /api/actions/trade return PNG icons, dynamic chain IDs, and com
 
   try {
     const devGet = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/actions/trade?market=SOL-PERP'),
-      { ASSETS: mockAssets(), KATZ_CLUSTER: 'devnet' }
+      new Request('https://bitmae.example/api/actions/trade?market=SOL-PERP'),
+      { ASSETS: mockAssets(), BITMAE_CLUSTER: 'devnet' }
     );
     assert.equal(devGet.status, 200);
     assert.equal(devGet.headers.get('X-Blockchain-Ids'), 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1');
     const devAction = await devGet.json();
-    assert.equal(devAction.icon, 'https://katz-perp.example/tokens/sol.png');
+    assert.equal(devAction.icon, 'https://bitmae.example/tokens/sol.png');
 
     const mainGet = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/actions/trade?market=BTC-PERP'),
-      { ASSETS: mockAssets(), KATZ_CLUSTER: 'mainnet-beta' }
+      new Request('https://bitmae.example/api/actions/trade?market=BTC-PERP'),
+      { ASSETS: mockAssets(), BITMAE_CLUSTER: 'mainnet-beta' }
     );
     assert.equal(mainGet.status, 200);
     assert.equal(mainGet.headers.get('X-Blockchain-Ids'), 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp');
     const mainAction = await mainGet.json();
-    assert.equal(mainAction.icon, 'https://katz-perp.example/tokens/btc.png');
+    assert.equal(mainAction.icon, 'https://bitmae.example/tokens/btc.png');
 
     const badPost = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/actions/trade?market=SOL-PERP', {
+      new Request('https://bitmae.example/api/actions/trade?market=SOL-PERP', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({})
       }),
-      { ASSETS: mockAssets(), KATZ_CLUSTER: 'devnet' }
+      { ASSETS: mockAssets(), BITMAE_CLUSTER: 'devnet' }
     );
     assert.equal(badPost.status, 400);
 
     const okPost = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/actions/trade?market=SOL-PERP&side=LONG&sizeUsd=100&leverage=5', {
+      new Request('https://bitmae.example/api/actions/trade?market=SOL-PERP&side=LONG&sizeUsd=100&leverage=5', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ account: '11111111111111111111111111111111' })
       }),
-      { ASSETS: mockAssets(), KATZ_CLUSTER: 'devnet' }
+      { ASSETS: mockAssets(), BITMAE_CLUSTER: 'devnet' }
     );
     assert.equal(okPost.status, 200);
     const txPayload = await okPost.json();
@@ -178,12 +178,12 @@ test('OPTIONS & POST /api/rpc enforce strict origin, method/program allowlist, C
     const env = {
       ASSETS: mockAssets(),
       HELIUS_API_KEY: 'secret-test-key',
-      KATZ_ALLOWED_ORIGINS: 'https://custom.katz.trade'
+      BITMAE_ALLOWED_ORIGINS: 'https://custom.bitmae.trade'
     };
 
     // 1) Cross-origin OPTIONS & POST blocked (403, never ACAO: *)
     const evilOpt = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/rpc', {
+      new Request('https://bitmae.example/api/rpc', {
         method: 'OPTIONS',
         headers: { origin: 'https://evil.example' }
       }),
@@ -193,7 +193,7 @@ test('OPTIONS & POST /api/rpc enforce strict origin, method/program allowlist, C
     assert.equal(evilOpt.headers.get('Access-Control-Allow-Origin'), null);
 
     const evilPost = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/rpc', {
+      new Request('https://bitmae.example/api/rpc', {
         method: 'POST',
         headers: { 'content-type': 'application/json', origin: 'https://evil.example', 'cf-connecting-ip': '203.0.113.1' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSlot' })
@@ -205,7 +205,7 @@ test('OPTIONS & POST /api/rpc enforce strict origin, method/program allowlist, C
 
     // 2) Missing Origin & Referer on non-local host blocked (403)
     const curlPost = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/rpc', {
+      new Request('https://bitmae.example/api/rpc', {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.2' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSlot' })
@@ -216,22 +216,22 @@ test('OPTIONS & POST /api/rpc enforce strict origin, method/program allowlist, C
 
     // 3) Same-origin preflight & POST allowed with exact reflected origin (never *)
     const okOpt = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/rpc', {
+      new Request('https://bitmae.example/api/rpc', {
         method: 'OPTIONS',
-        headers: { origin: 'https://katz-perp.example' }
+        headers: { origin: 'https://bitmae.example' }
       }),
       env
     );
     assert.equal(okOpt.status, 204);
-    assert.equal(okOpt.headers.get('Access-Control-Allow-Origin'), 'https://katz-perp.example');
+    assert.equal(okOpt.headers.get('Access-Control-Allow-Origin'), 'https://bitmae.example');
     assert.equal(okOpt.headers.get('Vary'), 'Origin');
 
     const okPost = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/rpc?cluster=mainnet-beta', {
+      new Request('https://bitmae.example/api/rpc?cluster=mainnet-beta', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          origin: 'https://katz-perp.example',
+          origin: 'https://bitmae.example',
           'cf-connecting-ip': '203.0.113.10'
         },
         body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'getSlot' })
@@ -239,18 +239,18 @@ test('OPTIONS & POST /api/rpc enforce strict origin, method/program allowlist, C
       env
     );
     assert.equal(okPost.status, 200);
-    assert.equal(okPost.headers.get('Access-Control-Allow-Origin'), 'https://katz-perp.example');
+    assert.equal(okPost.headers.get('Access-Control-Allow-Origin'), 'https://bitmae.example');
     assert.notEqual(okPost.headers.get('Access-Control-Allow-Origin'), '*');
     assert.equal((await okPost.json()).result, 424242);
     assert.ok(capturedUpstreamUrl.includes('secret-test-key'));
 
-    // 4) Custom origin from KATZ_ALLOWED_ORIGINS allowed
+    // 4) Custom origin from BITMAE_ALLOWED_ORIGINS allowed
     const customRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/rpc', {
+      new Request('https://bitmae.example/api/rpc', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          origin: 'https://custom.katz.trade',
+          origin: 'https://custom.bitmae.trade',
           'cf-connecting-ip': '203.0.113.11'
         },
         body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'getSlot' })
@@ -258,15 +258,15 @@ test('OPTIONS & POST /api/rpc enforce strict origin, method/program allowlist, C
       env
     );
     assert.equal(customRes.status, 200);
-    assert.equal(customRes.headers.get('Access-Control-Allow-Origin'), 'https://custom.katz.trade');
+    assert.equal(customRes.headers.get('Access-Control-Allow-Origin'), 'https://custom.bitmae.trade');
 
     // 5) Disallowed method rejected
     const badMethod = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/rpc', {
+      new Request('https://bitmae.example/api/rpc', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          origin: 'https://katz-perp.example',
+          origin: 'https://bitmae.example',
           'cf-connecting-ip': '203.0.113.12'
         },
         body: JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'requestAirdrop' })
@@ -277,11 +277,11 @@ test('OPTIONS & POST /api/rpc enforce strict origin, method/program allowlist, C
 
     // 6) Foreign program blocked for getProgramAccounts
     const foreignGpa = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/rpc', {
+      new Request('https://bitmae.example/api/rpc', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          origin: 'https://katz-perp.example',
+          origin: 'https://bitmae.example',
           'cf-connecting-ip': '203.0.113.13'
         },
         body: JSON.stringify({
@@ -298,11 +298,11 @@ test('OPTIONS & POST /api/rpc enforce strict origin, method/program allowlist, C
     // 6b) Newly allowed read-only RPC methods needed by browser cross-margin SDK work
     for (const mName of ['getMinimumBalanceForRentExemption', 'getFeeForMessage', 'getEpochInfo', 'getParsedAccountInfo']) {
       const mRes = await workerMod.default.fetch(
-        new Request('https://katz-perp.example/api/rpc', {
+        new Request('https://bitmae.example/api/rpc', {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
-            origin: 'https://katz-perp.example',
+            origin: 'https://bitmae.example',
             'cf-connecting-ip': '203.0.113.14'
           },
           body: JSON.stringify({ jsonrpc: '2.0', id: mName, method: mName, params: [] })
@@ -317,11 +317,11 @@ test('OPTIONS & POST /api/rpc enforce strict origin, method/program allowlist, C
     let retryAfter = null;
     for (let i = 0; i < 181; i++) {
       const r = await workerMod.default.fetch(
-        new Request('https://katz-perp.example/api/rpc', {
+        new Request('https://bitmae.example/api/rpc', {
           method: 'POST',
           headers: {
             'content-type': 'application/json',
-            origin: 'https://katz-perp.example',
+            origin: 'https://bitmae.example',
             'cf-connecting-ip': '203.0.113.77'
           },
           body: JSON.stringify({ jsonrpc: '2.0', id: i, method: 'getSlot' })
@@ -357,23 +357,23 @@ test('/api/mainnet/* routes handle empty wallets, validation errors, and mocked 
 
   try {
     const env = { ASSETS: mockAssets() };
-    const posRes = await workerMod.default.fetch(new Request('https://katz-perp.example/api/mainnet/positions'), env);
+    const posRes = await workerMod.default.fetch(new Request('https://bitmae.example/api/mainnet/positions'), env);
     assert.equal(posRes.status, 200);
     assert.deepEqual((await posRes.json()).positions, []);
 
-    const trdRes = await workerMod.default.fetch(new Request('https://katz-perp.example/api/mainnet/trades'), env);
+    const trdRes = await workerMod.default.fetch(new Request('https://bitmae.example/api/mainnet/trades'), env);
     assert.equal(trdRes.status, 200);
     assert.deepEqual((await trdRes.json()).trades, []);
 
     const poolRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/pool-info?market=SOL-PERP'),
+      new Request('https://bitmae.example/api/mainnet/pool-info?market=SOL-PERP'),
       env
     );
     assert.equal(poolRes.status, 200);
     assert.equal((await poolRes.json()).info.longAvailableLiquidity, 50000000);
 
     const badInc = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/increase', {
+      new Request('https://bitmae.example/api/mainnet/increase', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ marketId: 'UNKNOWN-PERP', walletAddress: '11111111111111111111111111111111', collateralUsd: 20 })
@@ -383,7 +383,7 @@ test('/api/mainnet/* routes handle empty wallets, validation errors, and mocked 
     assert.equal(badInc.status, 400);
 
     const okInc = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/increase', {
+      new Request('https://bitmae.example/api/mainnet/increase', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ marketId: 'SOL-PERP', walletAddress: '11111111111111111111111111111111', collateralUsd: 20 })
@@ -394,7 +394,7 @@ test('/api/mainnet/* routes handle empty wallets, validation errors, and mocked 
     assert.equal((await okInc.json()).serializedTxBase64, 'AQAAAAAAAA==');
 
     const badDec = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/decrease', {
+      new Request('https://bitmae.example/api/mainnet/decrease', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ walletAddress: '11111111111111111111111111111111' })
@@ -435,18 +435,18 @@ test('/api/mainnet/swap-quote and /api/mainnet/swap-tx support platform fees and
     const feeWallet = '11111111111111111111111111111111';
     const env = {
       ASSETS: mockAssets(),
-      KATZ_SWAP_FEE_WALLET: feeWallet,
-      KATZ_SWAP_FEE_BPS: '20'
+      BITMAE_SWAP_FEE_WALLET: feeWallet,
+      BITMAE_SWAP_FEE_BPS: '20'
     };
 
     const badSwap = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=SOL&amount=1000000'),
+      new Request('https://bitmae.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=SOL&amount=1000000'),
       env
     );
     assert.equal(badSwap.status, 400);
 
     const quoteRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=USDC&amount=100000000'),
+      new Request('https://bitmae.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=USDC&amount=100000000'),
       env
     );
     assert.equal(quoteRes.status, 200);
@@ -456,7 +456,7 @@ test('/api/mainnet/swap-quote and /api/mainnet/swap-tx support platform fees and
     assert.ok(quoteJson.feeAccount);
 
     const txRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/swap-tx', {
+      new Request('https://bitmae.example/api/mainnet/swap-tx', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -527,7 +527,7 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
       });
     }
     if (u.includes('/account/builder_codes/approvals?account=')) {
-      return Response.json({ data: [{ builder_code: 'katz', max_fee_rate: '0.0005' }] });
+      return Response.json({ data: [{ builder_code: 'bitmae', max_fee_rate: '0.0005' }] });
     }
     if (u.endsWith('/orders/create_market')) {
       capturedSwiftBody = JSON.parse(init.body);
@@ -543,16 +543,16 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
   try {
     const env = {
       ASSETS: mockAssets(),
-      KATZ_CLUSTER: 'mainnet-beta',
+      BITMAE_CLUSTER: 'mainnet-beta',
       HELIUS_RPC_URL: 'https://rpc.example.com',
       HELIUS_SENDER_URL: 'https://sender.example.com/fast'
     };
 
-    const badHist = await workerMod.default.fetch(new Request('https://katz-perp.example/api/mainnet/history'), env);
+    const badHist = await workerMod.default.fetch(new Request('https://bitmae.example/api/mainnet/history'), env);
     assert.equal(badHist.status, 400);
 
     const histRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/history?owner=So11111111111111111111111111111111111111112'),
+      new Request('https://bitmae.example/api/mainnet/history?owner=So11111111111111111111111111111111111111112'),
       env
     );
     assert.equal(histRes.status, 200);
@@ -563,7 +563,7 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
     assert.equal(histJson.fundingPayments.length, 1);
 
     const pacInfoRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/pacifica/info'),
+      new Request('https://bitmae.example/api/mainnet/pacifica/info'),
       env
     );
     assert.equal(pacInfoRes.status, 200);
@@ -572,7 +572,7 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
     assert.equal(pacInfo.markets.length, 2);
 
     const pacSnapRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/pacifica/snapshot?account=So11111111111111111111111111111111111111112'),
+      new Request('https://bitmae.example/api/mainnet/pacifica/snapshot?account=So11111111111111111111111111111111111111112'),
       env
     );
     assert.equal(pacSnapRes.status, 200);
@@ -583,7 +583,7 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
     assert.equal(pacSnap.openOrders.length, 1);
 
     const badPacAction = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/pacifica/action', {
+      new Request('https://bitmae.example/api/mainnet/pacifica/action', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ path: '/not/allowed', payload: { account: '1111', signature: 'sig', timestamp: 1 } })
@@ -593,7 +593,7 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
     assert.equal(badPacAction.status, 403);
 
     const okPacAction = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/pacifica/action', {
+      new Request('https://bitmae.example/api/mainnet/pacifica/action', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -616,7 +616,7 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
     assert.equal(pacActJson.data.order_id, 8899);
 
     const badSwift = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/swift-order', {
+      new Request('https://bitmae.example/api/mainnet/swift-order', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ market_index: 0 })
@@ -626,7 +626,7 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
     assert.equal(badSwift.status, 400);
 
     const okSwift = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/swift-order', {
+      new Request('https://bitmae.example/api/mainnet/swift-order', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -649,11 +649,11 @@ test('/api/mainnet/history, /api/mainnet/swift-order & HELIUS_SENDER_URL fallbac
     assert.equal(capturedSwiftBody?.referrer, '11111111111111111111111111111111');
 
     const sendRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/rpc?cluster=mainnet-beta&lane=write', {
+      new Request('https://bitmae.example/api/rpc?cluster=mainnet-beta&lane=write', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          origin: 'https://katz-perp.example',
+          origin: 'https://bitmae.example',
           'cf-connecting-ip': '203.0.113.55'
         },
         body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'sendTransaction', params: ['AQ=='] })
@@ -678,7 +678,7 @@ async function makeSignedWallet() {
 
 async function signAuth(walletObj, action, payload = {}) {
   const ts = Date.now();
-  const msg = `KATZ_AUTH_V1|${action}|${walletObj.pubB58}|${ts}|${JSON.stringify(sortJsonKeysRecursive(payload))}`;
+  const msg = `BITMAE_AUTH_V1|${action}|${walletObj.pubB58}|${ts}|${JSON.stringify(sortJsonKeysRecursive(payload))}`;
   const sigBuf = await crypto.subtle.sign('Ed25519', walletObj.kp.privateKey, new TextEncoder().encode(msg));
   return {
     wallet: walletObj.pubB58,
@@ -736,15 +736,15 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
   try {
     const env = {
       ASSETS: mockAssets(),
-      KATZ_CLUSTER: 'mainnet-beta',
-      KATZ_ADMIN_WALLETS: admin.pubB58,
-      KATZ_SWAP_FEE_WALLET: admin.pubB58,
-      KATZ_SWAP_FEE_BPS: '20'
+      BITMAE_CLUSTER: 'mainnet-beta',
+      BITMAE_ADMIN_WALLETS: admin.pubB58,
+      BITMAE_SWAP_FEE_WALLET: admin.pubB58,
+      BITMAE_SWAP_FEE_BPS: '20'
     };
 
     // 1. Public config & admin check
     const cfgAdmin = await (await workerMod.default.fetch(
-      new Request(`https://katz-perp.example/api/config/public?wallet=${admin.pubB58}`),
+      new Request(`https://bitmae.example/api/config/public?wallet=${admin.pubB58}`),
       env
     )).json();
     assert.equal(cfgAdmin.ok, true);
@@ -754,7 +754,7 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
     // 2. Non-admin & tampered signature blocked on Admin POST
     const nonAdminBody = await signAuth(trader, 'admin_config', { swapFeeBps: 50 });
     const nonAdminRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/admin/config', {
+      new Request('https://bitmae.example/api/admin/config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(nonAdminBody)
@@ -766,7 +766,7 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
     const badSigBody = await signAuth(admin, 'admin_config', { swapFeeBps: 35 });
     badSigBody.signature = '2'.repeat(88);
     const badSigRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/admin/config', {
+      new Request('https://bitmae.example/api/admin/config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(badSigBody)
@@ -782,7 +782,7 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
       announcement: 'Season 1 Trading Rewards Live'
     });
     const okAdminRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/admin/config', {
+      new Request('https://bitmae.example/api/admin/config', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(okAdminBody)
@@ -795,14 +795,14 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
 
     // Swap quote now picks up 35 bps
     await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=USDC&amount=100000000'),
+      new Request('https://bitmae.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=USDC&amount=100000000'),
       env
     );
     assert.ok(seenSwapUrls[0].includes('platformFeeBps=35'));
 
     // 4. Bind referral & verify invitee discount (35 * 0.8 = 28 bps)
     const selfRefRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/referrals/bind', {
+      new Request('https://bitmae.example/api/referrals/bind', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(await signAuth(trader, 'bind_referral', { referrerWallet: trader.pubB58 }))
@@ -812,7 +812,7 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
     assert.equal(selfRefRes.status, 400);
 
     const bindRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/referrals/bind', {
+      new Request('https://bitmae.example/api/referrals/bind', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(await signAuth(trader, 'bind_referral', { referrerWallet: referrer.pubB58 }))
@@ -822,7 +822,7 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
     assert.equal(bindRes.status, 200);
 
     const rebindRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/referrals/bind', {
+      new Request('https://bitmae.example/api/referrals/bind', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(await signAuth(trader, 'bind_referral', { referrerWallet: admin.pubB58 }))
@@ -832,35 +832,35 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
     assert.equal(rebindRes.status, 409);
 
     await workerMod.default.fetch(
-      new Request(`https://katz-perp.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=USDC&amount=100000000&taker=${trader.pubB58}`),
+      new Request(`https://bitmae.example/api/mainnet/swap-quote?inputMint=SOL&outputMint=USDC&amount=100000000&taker=${trader.pubB58}`),
       env
     );
     assert.ok(seenSwapUrls[1].includes('platformFeeBps=28'));
 
     // 5. Leaderboard sync & referrer attribution
     const syncRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/leaderboard/sync', {
+      new Request('https://bitmae.example/api/leaderboard/sync', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ wallet: trader.pubB58, handle: 'alpha_katz' })
+        body: JSON.stringify({ wallet: trader.pubB58, handle: 'alpha_bitmae' })
       }),
       env
     );
     assert.equal(syncRes.status, 200);
     const syncJson = await syncRes.json();
-    assert.equal(syncJson.trader.handle, 'alpha_katz');
+    assert.equal(syncJson.trader.handle, 'alpha_bitmae');
     assert.equal(syncJson.trader.volume7d, 5800);
     assert.ok(syncJson.trader.points > 0);
 
     const boardJson = await (await workerMod.default.fetch(
-      new Request(`https://katz-perp.example/api/leaderboard?window=7d&sort=points&wallet=${trader.pubB58}`),
+      new Request(`https://bitmae.example/api/leaderboard?window=7d&sort=points&wallet=${trader.pubB58}`),
       env
     )).json();
     assert.equal(boardJson.ok, true);
     assert.equal(boardJson.me.rank, 1);
 
     const refMe = await (await workerMod.default.fetch(
-      new Request(`https://katz-perp.example/api/referrals/me?wallet=${referrer.pubB58}`),
+      new Request(`https://bitmae.example/api/referrals/me?wallet=${referrer.pubB58}`),
       env
     )).json();
     assert.equal(refMe.invitedCount, 1);
@@ -868,7 +868,7 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
 
     // 6. Feed post with verified SOL-PERP position, spoof rejection, reply, like & delete
     const spoofPost = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/feed/post', {
+      new Request('https://bitmae.example/api/feed/post', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(
@@ -884,12 +884,12 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
     assert.equal(spoofPost.status, 400);
 
     const okPostRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/feed/post', {
+      new Request('https://bitmae.example/api/feed/post', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(
           await signAuth(trader, 'create_post', {
-            handle: 'alpha_katz',
+            handle: 'alpha_bitmae',
             marketId: 'SOL-PERP',
             side: 'LONG',
             leverage: 10,
@@ -905,7 +905,7 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
     assert.equal(okPostJson.post.verifiedPosition.marketId, 'SOL-PERP');
 
     const replyRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/feed/post', {
+      new Request('https://bitmae.example/api/feed/post', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(
@@ -921,7 +921,7 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
     assert.equal(replyRes.status, 200);
 
     const likeRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/feed/like', {
+      new Request('https://bitmae.example/api/feed/like', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(await signAuth(referrer, 'like_post', { postId: okPostJson.post.id }))
@@ -934,7 +934,7 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
     assert.equal(likeJson.likesCount, 1);
 
     const feedRes = await (await workerMod.default.fetch(
-      new Request(`https://katz-perp.example/api/feed?wallet=${referrer.pubB58}`),
+      new Request(`https://bitmae.example/api/feed?wallet=${referrer.pubB58}`),
       env
     )).json();
     assert.equal(feedRes.posts.length, 1);
@@ -942,7 +942,7 @@ test('Cloudflare Worker platform suite: Admin fees, dynamic Swap bps, Referrals,
     assert.equal(feedRes.posts[0].likedByMe, true);
 
     const delRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/feed/delete', {
+      new Request('https://bitmae.example/api/feed/delete', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(await signAuth(admin, 'delete_post', { postId: okPostJson.post.id }))
@@ -1034,17 +1034,17 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
   };
 
   try {
-    const webhookSecret = 'katz-webhook-hmac-test-secret';
+    const webhookSecret = 'bitmae-webhook-hmac-test-secret';
     const env = {
       ASSETS: mockAssets(),
-      KATZ_CLUSTER: 'mainnet-beta',
-      KATZ_ADMIN_WALLETS: admin.pubB58,
-      KATZ_KYC_WEBHOOK_SECRET: webhookSecret
+      BITMAE_CLUSTER: 'mainnet-beta',
+      BITMAE_ADMIN_WALLETS: admin.pubB58,
+      BITMAE_KYC_WEBHOOK_SECRET: webhookSecret
     };
 
     // 1. Spot Tokens, Candles & Balances (SPL + Token-2022)
     const tokJson = await (await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/spot/tokens'),
+      new Request('https://bitmae.example/api/spot/tokens'),
       env
     )).json();
     assert.equal(tokJson.ok, true);
@@ -1053,14 +1053,14 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.equal(nvdaxTok.assetClass, 'stock');
 
     const candleJson = await (await workerMod.default.fetch(
-      new Request(`https://katz-perp.example/api/spot/candles?mint=${nvdaxMint}&interval=1h`),
+      new Request(`https://bitmae.example/api/spot/candles?mint=${nvdaxMint}&interval=1h`),
       env
     )).json();
     assert.equal(candleJson.ok, true);
     assert.equal(candleJson.candles[0].close, 132.45);
 
     const balJson = await (await workerMod.default.fetch(
-      new Request(`https://katz-perp.example/api/spot/balances?wallet=${primary.pubB58}`),
+      new Request(`https://bitmae.example/api/spot/balances?wallet=${primary.pubB58}`),
       env
     )).json();
     assert.equal(balJson.ok, true);
@@ -1071,7 +1071,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
 
     // 2. Auto-provisioned Unified Account + SIWS Session Bearer Auth
     const acctJson = await (await workerMod.default.fetch(
-      new Request(`https://katz-perp.example/api/account/me?wallet=${primary.pubB58}`),
+      new Request(`https://bitmae.example/api/account/me?wallet=${primary.pubB58}`),
       env
     )).json();
     assert.equal(acctJson.ok, true);
@@ -1079,10 +1079,10 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.equal(acctJson.account.kycTier, 0);
 
     const loginRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/account/session', {
+      new Request('https://bitmae.example/api/account/session', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(await signAuth(primary, 'siws_login', { domain: 'katz-perp.example' }))
+        body: JSON.stringify(await signAuth(primary, 'siws_login', { domain: 'bitmae.example' }))
       }),
       env
     );
@@ -1092,20 +1092,20 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
 
     // Bearer token updates profile & posts to feed with zero second signature!
     const profRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/account/profile', {
+      new Request('https://bitmae.example/api/account/profile', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
-        body: JSON.stringify({ wallet: primary.pubB58, payload: { handle: 'unified_katz', jurisdictionCountry: 'SG' } })
+        body: JSON.stringify({ wallet: primary.pubB58, payload: { handle: 'unified_bitmae', jurisdictionCountry: 'SG' } })
       }),
       env
     );
     assert.equal(profRes.status, 200);
     const profJson = await profRes.json();
-    assert.equal(profJson.account.handle, 'unified_katz');
+    assert.equal(profJson.account.handle, 'unified_bitmae');
     assert.equal(profJson.account.jurisdictionCountry, 'SG');
 
     const bearerFeedRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/feed/post', {
+      new Request('https://bitmae.example/api/feed/post', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
         body: JSON.stringify({
@@ -1120,7 +1120,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     // 3. Link Secondary Wallet & Revoke SIWS Session
     const secProof = await signAuth(secondary, 'link_wallet', { primaryWallet: primary.pubB58 });
     const linkRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/account/wallets/link', {
+      new Request('https://bitmae.example/api/account/wallets/link', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
         body: JSON.stringify({
@@ -1140,7 +1140,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.equal(linkJson.wallets.length, 2);
 
     const revRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/account/session/revoke', {
+      new Request('https://bitmae.example/api/account/session/revoke', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
         body: JSON.stringify({ wallet: primary.pubB58 })
@@ -1150,7 +1150,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.equal(revRes.status, 200);
 
     const revokedAttempt = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/account/profile', {
+      new Request('https://bitmae.example/api/account/profile', {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${sessionToken}` },
         body: JSON.stringify({ wallet: primary.pubB58, payload: { handle: 'should_fail' } })
@@ -1161,7 +1161,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
 
     // 4. Open DeFi Spot works on Tier 0 by default -> Admin flips stock_spot to Tier 1 KYC -> blocked 403 -> Webhook HMAC unlocks!
     const openLimitRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/spot/limit/create', {
+      new Request('https://bitmae.example/api/spot/limit/create', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -1178,7 +1178,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.equal((await openLimitRes.json()).transaction, 'LIMIT_TX_B64');
 
     const policyRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/admin/compliance-policy', {
+      new Request('https://bitmae.example/api/admin/compliance-policy', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(
@@ -1198,7 +1198,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
 
     // Gated stock perp opening blocked with 403 while reduce_only close remains allowed!
     const gatedPerpRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/pacifica/action', {
+      new Request('https://bitmae.example/api/mainnet/pacifica/action', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -1211,7 +1211,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.equal(gatedPerpRes.status, 403);
 
     const reduceOnlyPerpRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/pacifica/action', {
+      new Request('https://bitmae.example/api/mainnet/pacifica/action', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -1224,7 +1224,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.equal(reduceOnlyPerpRes.status, 200);
 
     const gatedSwapRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/swap-tx', {
+      new Request('https://bitmae.example/api/mainnet/swap-tx', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -1249,9 +1249,9 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
       externalRefId: 'sumsub-app-42'
     });
     const badWh = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/account/compliance/webhook', {
+      new Request('https://bitmae.example/api/account/compliance/webhook', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-katz-webhook-signature': 'deadbeef' },
+        headers: { 'content-type': 'application/json', 'x-bitmae-webhook-signature': 'deadbeef' },
         body: webhookBody
       }),
       env
@@ -1271,9 +1271,9 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     ).join('');
 
     const okWh = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/account/compliance/webhook', {
+      new Request('https://bitmae.example/api/account/compliance/webhook', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-katz-webhook-signature': `sha256=${macHex}` },
+        headers: { 'content-type': 'application/json', 'x-bitmae-webhook-signature': `sha256=${macHex}` },
         body: webhookBody
       }),
       env
@@ -1285,7 +1285,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.equal(whJson.account.attestationPda, sasPda);
 
     const unlockedSwapRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/mainnet/swap-tx', {
+      new Request('https://bitmae.example/api/mainnet/swap-tx', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -1301,7 +1301,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.equal((await unlockedSwapRes.json()).swapTransaction, 'SWAP_TX_B64');
 
     const dcaRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/spot/dca/create', {
+      new Request('https://bitmae.example/api/spot/dca/create', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -1320,28 +1320,28 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
 
     // Edge Cache-Control headers on public vs wallet-scoped GET routes
     const pubSpotRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/spot/tokens'),
+      new Request('https://bitmae.example/api/spot/tokens'),
       env
     );
     assert.equal(pubSpotRes.status, 200);
     assert.match(pubSpotRes.headers.get('cache-control') || '', /public.*s-maxage=10/);
 
     const pubCfgRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/config/public'),
+      new Request('https://bitmae.example/api/config/public'),
       env
     );
     assert.equal(pubCfgRes.status, 200);
     assert.match(pubCfgRes.headers.get('cache-control') || '', /public.*s-maxage=10/);
 
     const privCfgRes = await workerMod.default.fetch(
-      new Request(`https://katz-perp.example/api/config/public?wallet=${primary.pubB58}`),
+      new Request(`https://bitmae.example/api/config/public?wallet=${primary.pubB58}`),
       env
     );
     assert.equal(privCfgRes.status, 200);
     assert.equal(privCfgRes.headers.get('cache-control'), 'private, no-store');
 
     const privAcctRes = await workerMod.default.fetch(
-      new Request(`https://katz-perp.example/api/account/me?wallet=${primary.pubB58}`),
+      new Request(`https://bitmae.example/api/account/me?wallet=${primary.pubB58}`),
       env
     );
     assert.equal(privAcctRes.status, 200);
@@ -1368,7 +1368,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     };
 
     const emptyCandlesRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/spot/candles?mint=11111111111111111111111111111111&interval=1h'),
+      new Request('https://bitmae.example/api/spot/candles?mint=11111111111111111111111111111111&interval=1h'),
       env
     );
     assert.equal(emptyCandlesRes.status, 200);
@@ -1377,7 +1377,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.equal(emptyCandlesRes.headers.get('cache-control'), 'private, no-store');
 
     const okCandlesRes = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/spot/candles?mint=22222222222222222222222222222222&interval=1h'),
+      new Request('https://bitmae.example/api/spot/candles?mint=22222222222222222222222222222222&interval=1h'),
       env
     );
     assert.equal(okCandlesRes.status, 200);
@@ -1403,19 +1403,19 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
 
     const failEnv = {
       ...env,
-      KATZ_CLUSTER: 'mainnet-beta',
+      BITMAE_CLUSTER: 'mainnet-beta',
       HELIUS_RPC_URL: 'https://primary-fail.example',
       SOLANA_FALLBACK_RPC_URLS: 'https://backup-ok.example',
       JUPITER_API_KEY: 'pro-jup-secret-test',
-      KATZ_ALLOWED_ORIGINS: 'https://katz-perp.example'
+      BITMAE_ALLOWED_ORIGINS: 'https://bitmae.example'
     };
 
     const r1 = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/rpc?cluster=mainnet-beta', {
+      new Request('https://bitmae.example/api/rpc?cluster=mainnet-beta', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          origin: 'https://katz-perp.example',
+          origin: 'https://bitmae.example',
           'cf-connecting-ip': '203.0.113.200'
         },
         body: JSON.stringify({ jsonrpc: '2.0', id: 'epoch-1', method: 'getEpochInfo', params: [] })
@@ -1429,11 +1429,11 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.deepEqual(rpcCallUrls, ['primary:429', 'backup:200']);
 
     const r2 = await workerMod.default.fetch(
-      new Request('https://katz-perp.example/api/rpc?cluster=mainnet-beta', {
+      new Request('https://bitmae.example/api/rpc?cluster=mainnet-beta', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          origin: 'https://katz-perp.example',
+          origin: 'https://bitmae.example',
           'cf-connecting-ip': '203.0.113.201'
         },
         body: JSON.stringify({ jsonrpc: '2.0', id: 'epoch-2', method: 'getEpochInfo', params: [] })
@@ -1447,7 +1447,7 @@ test('Cloudflare Worker Spot Terminal, SIWS Sessions, Multi-Wallet Linking & CeD
     assert.equal(rpcCallUrls.length, 2, 'Cached read should serve without re-hitting upstream RPC');
 
     const admRes = await workerMod.default.fetch(
-      new Request(`https://katz-perp.example/api/admin/overview?wallet=${admin.pubB58}`),
+      new Request(`https://bitmae.example/api/admin/overview?wallet=${admin.pubB58}`),
       failEnv
     );
     assert.equal(admRes.status, 200);
@@ -1466,12 +1466,12 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   const outsider = await makeSignedWallet();
   const env = {
     ASSETS: mockAssets,
-    KATZ_ADMIN_WALLETS: admin.pubB58
+    BITMAE_ADMIN_WALLETS: admin.pubB58
   };
 
   // 1. Invite gate locked by default; admin wallet bypasses cleanly
   const unauthAccessRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/waitlist/access'),
+    new Request('https://bitmae.example/api/waitlist/access'),
     env
   );
   assert.equal(unauthAccessRes.status, 200);
@@ -1481,7 +1481,7 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   assert.equal(unauthAccess.reason, 'invite_required');
 
   const adminAccessRes = await workerMod.default.fetch(
-    new Request(`https://katz-perp.example/api/waitlist/access?wallet=${admin.pubB58}`),
+    new Request(`https://bitmae.example/api/waitlist/access?wallet=${admin.pubB58}`),
     env
   );
   assert.equal(adminAccessRes.status, 200);
@@ -1491,7 +1491,7 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
 
   // 2. Join waitlist -> referral boost -> idempotent duplicate email
   const jAliceRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/waitlist/join', {
+    new Request('https://bitmae.example/api/waitlist/join', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.210' },
       body: JSON.stringify({
@@ -1508,11 +1508,11 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   assert.equal(jAlice.ok, true);
   assert.equal(jAlice.alreadyRegistered, false);
   assert.equal(jAlice.position, 1);
-  assert.ok(jAlice.referralCode.startsWith('KZ-'));
+  assert.ok(jAlice.referralCode.startsWith('BM-'));
 
   // Referred applicant earns referral boost for Alice & outranks base tier by volume/role
   const jBobRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/waitlist/join', {
+    new Request('https://bitmae.example/api/waitlist/join', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.211' },
       body: JSON.stringify({
@@ -1532,7 +1532,7 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
 
   // Duplicate email updates idempotently without duplicate row or inflating referrals
   const jAliceDupRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/waitlist/join', {
+    new Request('https://bitmae.example/api/waitlist/join', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.212' },
       body: JSON.stringify({
@@ -1552,7 +1552,7 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
 
   // 3. Non-admin rejected from admin waitlist routes
   const nonAdminListRes = await workerMod.default.fetch(
-    new Request(`https://katz-perp.example/api/admin/waitlist?wallet=${outsider.pubB58}`),
+    new Request(`https://bitmae.example/api/admin/waitlist?wallet=${outsider.pubB58}`),
     env
   );
   assert.equal(nonAdminListRes.status, 403);
@@ -1560,7 +1560,7 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   const nonAdminPostPayload = { action: 'create_code', code: 'HACK-9999', maxUses: 1 };
   const nonAdminSig = await signAuth(outsider, 'admin_invite_code', nonAdminPostPayload);
   const nonAdminPostRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/admin/invite-code', {
+    new Request('https://bitmae.example/api/admin/invite-code', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(nonAdminSig)
@@ -1570,10 +1570,10 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   assert.equal(nonAdminPostRes.status, 403);
 
   // 4. Signed Admin create_code + approve_applicant
-  const createPayload = { action: 'create_code', code: 'KATZ-TEST-0001', tierLabel: 'GENESIS', maxUses: 1, note: 'QA' };
+  const createPayload = { action: 'create_code', code: 'BITMAE-TEST-0001', tierLabel: 'GENESIS', maxUses: 1, note: 'QA' };
   const createAuth = await signAuth(admin, 'admin_invite_code', createPayload);
   const createRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/admin/invite-code', {
+    new Request('https://bitmae.example/api/admin/invite-code', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(createAuth)
@@ -1582,12 +1582,12 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   );
   assert.equal(createRes.status, 200);
   const createJson = await createRes.json();
-  assert.equal(createJson.inviteCode.code, 'KATZ-TEST-0001');
+  assert.equal(createJson.inviteCode.code, 'BITMAE-TEST-0001');
 
   const approvePayload = { action: 'approve_applicant', email: 'alice@desk.xyz', tierLabel: 'PRIME' };
   const approveAuth = await signAuth(admin, 'admin_invite_code', approvePayload);
   const approveRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/admin/invite-code', {
+    new Request('https://bitmae.example/api/admin/invite-code', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(approveAuth)
@@ -1597,24 +1597,24 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   assert.equal(approveRes.status, 200);
   const approveJson = await approveRes.json();
   assert.equal(approveJson.applicant.status, 'approved');
-  assert.ok(approveJson.inviteCode.code.startsWith('KATZ-'));
+  assert.ok(approveJson.inviteCode.code.startsWith('BITMAE-'));
 
   // 5. Invalid code fails; valid code unlocks passToken; second use blocked; revoke invalidates pass
   const badCodeRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/waitlist/verify-code', {
+    new Request('https://bitmae.example/api/waitlist/verify-code', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.213' },
-      body: JSON.stringify({ code: 'KATZ-XXXX-0000' })
+      body: JSON.stringify({ code: 'BITMAE-XXXX-0000' })
     }),
     env
   );
   assert.equal(badCodeRes.status, 404);
 
   const redeemRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/waitlist/verify-code', {
+    new Request('https://bitmae.example/api/waitlist/verify-code', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.214' },
-      body: JSON.stringify({ code: 'katz-test-0001', wallet: outsider.pubB58 })
+      body: JSON.stringify({ code: 'bitmae-test-0001', wallet: outsider.pubB58 })
     }),
     env
   );
@@ -1624,8 +1624,8 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   assert.ok(redeemJson.passToken);
 
   const passCheckRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/waitlist/access', {
-      headers: { 'x-katz-access-token': redeemJson.passToken }
+    new Request('https://bitmae.example/api/waitlist/access', {
+      headers: { 'x-bitmae-access-token': redeemJson.passToken }
     }),
     env
   );
@@ -1635,19 +1635,19 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   assert.equal(passCheck.reason, 'invite_pass');
 
   const exhaustedRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/waitlist/verify-code', {
+    new Request('https://bitmae.example/api/waitlist/verify-code', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.215' },
-      body: JSON.stringify({ code: 'KATZ-TEST-0001' })
+      body: JSON.stringify({ code: 'BITMAE-TEST-0001' })
     }),
     env
   );
   assert.equal(exhaustedRes.status, 403);
 
-  const revokePayload = { action: 'revoke_code', code: 'KATZ-TEST-0001' };
+  const revokePayload = { action: 'revoke_code', code: 'BITMAE-TEST-0001' };
   const revokeAuth = await signAuth(admin, 'admin_invite_code', revokePayload);
   const revokeRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/admin/invite-code', {
+    new Request('https://bitmae.example/api/admin/invite-code', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(revokeAuth)
@@ -1657,8 +1657,8 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   assert.equal(revokeRes.status, 200);
 
   const revokedCheckRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/waitlist/access', {
-      headers: { 'x-katz-access-token': redeemJson.passToken }
+    new Request('https://bitmae.example/api/waitlist/access', {
+      headers: { 'x-bitmae-access-token': redeemJson.passToken }
     }),
     env
   );
@@ -1669,7 +1669,7 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   const openGatePayload = { action: 'toggle_gate', enabled: false };
   const openGateAuth = await signAuth(admin, 'admin_invite_code', openGatePayload);
   const openGateRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/admin/invite-code', {
+    new Request('https://bitmae.example/api/admin/invite-code', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(openGateAuth)
@@ -1679,7 +1679,7 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   assert.equal(openGateRes.status, 200);
 
   const openAccessRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/waitlist/access'),
+    new Request('https://bitmae.example/api/waitlist/access'),
     env
   );
   const openAccess = await openAccessRes.json();
@@ -1688,7 +1688,7 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   assert.equal(openAccess.reason, 'gate_open');
 
   const statsRes = await workerMod.default.fetch(
-    new Request('https://katz-perp.example/api/waitlist/stats'),
+    new Request('https://bitmae.example/api/waitlist/stats'),
     env
   );
   assert.equal(statsRes.status, 200);

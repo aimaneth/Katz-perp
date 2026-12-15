@@ -1,11 +1,11 @@
 import React from 'react';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 import { useViewportLayout } from '../../hooks/useMediaQuery';
 import { prefetchView } from '../../lib/viewLoaders';
 import { ArrowLeftRight, BarChart2, Layers, MessageSquare, Briefcase } from 'lucide-react';
 
 export const MobileBottomNav = () => {
-  const { activeView, setActiveView } = useKatz();
+  const { activeView, setActiveView } = useBitmae();
   const { isTabletOrUp, isCompactLandscape } = useViewportLayout();
 
   if (isTabletOrUp || isCompactLandscape) return null;

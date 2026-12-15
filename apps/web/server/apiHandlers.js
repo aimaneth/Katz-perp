@@ -1,6 +1,6 @@
 import {
-  KATZ_MARKETS,
-  KatzTransport,
+  BITMAE_MARKETS,
+  BitmaeTransport,
   SPOT_TOKEN_CATALOG,
   buildCancelSpotLimitOrderTx,
   buildJupiterDecreaseTx,
@@ -38,7 +38,7 @@ import {
   resolveActiveEngine,
   searchSpotTokens,
   submitSwiftOrderPayload
-} from '@katz/sdk';
+} from '@bitmae/sdk';
 import {
   adminManageInviteAccess,
   adminUpdateAccountCompliance,
@@ -78,11 +78,11 @@ import {
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,DELETE,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type,Authorization,Accept-Encoding,x-katz-cluster,x-katz-wallet,x-katz-session-key,x-katz-access-token,x-katz-max-notional,x-katz-max-leverage,x-katz-allowed-markets'
+  'Access-Control-Allow-Headers': 'Content-Type,Authorization,Accept-Encoding,x-bitmae-cluster,x-bitmae-wallet,x-bitmae-session-key,x-bitmae-access-token,x-bitmae-max-notional,x-bitmae-max-leverage,x-bitmae-allowed-markets'
 };
 
 export function getActionHeaders(env = {}) {
-  const cluster = env?.KATZ_CLUSTER || env?.VITE_SOLANA_CLUSTER || 'devnet';
+  const cluster = env?.BITMAE_CLUSTER || env?.KATZ_CLUSTER || env?.VITE_SOLANA_CLUSTER || 'devnet';
   const chainId = cluster === 'mainnet-beta'
     ? 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp'
     : 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
@@ -152,10 +152,16 @@ const spotSearchCache = new Map();
 const waitlistRateBuckets = new Map();
 
 export function buildTransportFromEnv(env = {}) {
-  const cluster = env.KATZ_CLUSTER || env.VITE_SOLANA_CLUSTER || 'devnet';
-  return new KatzTransport(cluster, {
-    katzCoreProgramId: env.KATZ_PROGRAM_ID || env.VITE_KATZ_PROGRAM_ID || '',
-    katzMatcherProgramId: env.KATZ_MATCHER_PROGRAM_ID || env.VITE_KATZ_MATCHER_PROGRAM_ID || '',
+  const cluster = env.BITMAE_CLUSTER || env.KATZ_CLUSTER || env.VITE_SOLANA_CLUSTER || 'devnet';
+  return new BitmaeTransport(cluster, {
+    bitmaeCoreProgramId:
+      env.BITMAE_PROGRAM_ID || env.VITE_BITMAE_PROGRAM_ID || env.KATZ_PROGRAM_ID || env.VITE_KATZ_PROGRAM_ID || '',
+    bitmaeMatcherProgramId:
+      env.BITMAE_MATCHER_PROGRAM_ID ||
+      env.VITE_BITMAE_MATCHER_PROGRAM_ID ||
+      env.KATZ_MATCHER_PROGRAM_ID ||
+      env.VITE_KATZ_MATCHER_PROGRAM_ID ||
+      '',
     heliusApiKey: env.HELIUS_API_KEY || env.VITE_HELIUS_API_KEY || '',
     heliusRpcUrl: env.HELIUS_RPC_URL || env.VITE_HELIUS_RPC_URL || '',
     heliusSenderUrl: env.HELIUS_SENDER_URL || env.VITE_HELIUS_SENDER_URL || '',
@@ -179,16 +185,16 @@ export function handleHealthGet(env = {}) {
     headers: { 'content-type': 'application/json', 'Cache-Control': 'public, max-age=5', ...CORS_HEADERS },
     body: {
       ok: true,
-      protocol: 'katz',
+      protocol: 'bitmae',
       cluster: transport.config.id,
-      programId: transport.config.katzCoreProgramId,
-      matcherProgramId: transport.config.katzMatcherProgramId,
-      liveProgram: isLiveDeployedProgram(transport.config.katzCoreProgramId),
+      programId: transport.config.bitmaeCoreProgramId,
+      matcherProgramId: transport.config.bitmaeMatcherProgramId,
+      liveProgram: isLiveDeployedProgram(transport.config.bitmaeCoreProgramId),
       mainnetEngine: resolveActiveEngine('mainnet-beta', env),
       activeEngine: resolveActiveEngine(transport.config.id, env),
       writeProvider: transport.config.writeProvider,
       readProvider: transport.config.readProvider,
-      marketsCount: KATZ_MARKETS.length
+      marketsCount: BITMAE_MARKETS.length
     }
   };
 }
@@ -220,7 +226,7 @@ export async function handlePricesGet(env = {}) {
           ? explicitMainRpc
           : buildTransportFromEnv(env).config.readRpcUrl;
 
-      const stats = await fetchGlobalTickerStats(KATZ_MARKETS, {
+      const stats = await fetchGlobalTickerStats(BITMAE_MARKETS, {
         hermesUrl,
         pythApiKey,
         solanaRpcUrl
@@ -248,7 +254,7 @@ export async function handlePricesGet(env = {}) {
 
 export async function handleCandlesGet(reqUrl, origin) {
   const url = new URL(reqUrl, origin);
-  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || KATZ_MARKETS[0];
+  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || BITMAE_MARKETS[0];
   const rawInt = url.searchParams.get('interval') || '1h';
   const interval = VALID_CANDLE_INTERVALS.has(rawInt) ? rawInt : '1h';
   const limit = Math.min(500, Math.max(20, Math.round(Number(url.searchParams.get('limit') || 300))));
@@ -292,7 +298,7 @@ export async function handleCandlesGet(reqUrl, origin) {
 
 export async function handleBookGet(reqUrl, origin) {
   const url = new URL(reqUrl, origin);
-  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || KATZ_MARKETS[0];
+  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || BITMAE_MARKETS[0];
   const depth = Math.min(40, Math.max(8, Math.round(Number(url.searchParams.get('depth') || 16))));
   const midPrice = Number(url.searchParams.get('midPrice') || 0) || undefined;
   const key = `${market.id}:${depth}`;
@@ -328,7 +334,7 @@ export async function handleBookGet(reqUrl, origin) {
 
 export async function handleTradesGet(reqUrl, origin) {
   const url = new URL(reqUrl, origin);
-  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || KATZ_MARKETS[0];
+  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || BITMAE_MARKETS[0];
   const limit = Math.min(100, Math.max(5, Math.round(Number(url.searchParams.get('limit') || 24))));
   const key = `${market.id}:${limit}`;
   const now = Date.now();
@@ -362,7 +368,7 @@ export async function handleTradesGet(reqUrl, origin) {
 }
 
 function resolveClusterRpcUrl(cluster = 'mainnet-beta', env = {}) {
-  const transport = buildTransportFromEnv({ ...env, KATZ_CLUSTER: cluster });
+  const transport = buildTransportFromEnv({ ...env, BITMAE_CLUSTER: cluster });
   if (cluster === 'mainnet-beta') {
     const heliusKey = String(env.HELIUS_API_KEY || env.VITE_HELIUS_API_KEY || '').trim();
     const explicitMainRpc = String(env.HELIUS_RPC_URL || env.VITE_HELIUS_RPC_URL || '').trim();
@@ -417,7 +423,7 @@ function getHeader(headers, name) {
 function resolveRpcCorsOrigin(reqUrl, origin, env = {}, reqHeaders = {}) {
   const expectedOrigin = new URL(reqUrl, origin).origin;
   const allowed = new Set([expectedOrigin]);
-  for (const extra of String(env?.KATZ_ALLOWED_ORIGINS || '').split(',')) {
+  for (const extra of String(env?.BITMAE_ALLOWED_ORIGINS || '').split(',')) {
     const clean = extra.trim();
     if (clean) allowed.add(clean);
   }
@@ -541,11 +547,11 @@ export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}
   const url = new URL(reqUrl, origin);
   const cluster = url.searchParams.get('cluster') === 'mainnet-beta' ? 'mainnet-beta' : 'devnet';
   const lane = url.searchParams.get('lane') === 'write' ? 'write' : 'read';
-  const cfg = buildTransportFromEnv({ ...env, KATZ_CLUSTER: cluster }).config;
+  const cfg = buildTransportFromEnv({ ...env, BITMAE_CLUSTER: cluster }).config;
 
   if (method === 'getProgramAccounts') {
     const requestedProgram = Array.isArray(bodyJson.params) ? String(bodyJson.params[0] || '').trim() : '';
-    if (requestedProgram !== cfg.katzCoreProgramId && requestedProgram !== cfg.katzMatcherProgramId) {
+    if (requestedProgram !== cfg.bitmaeCoreProgramId && requestedProgram !== cfg.bitmaeMatcherProgramId) {
       return {
         status: 403,
         headers: rpcHeaders,
@@ -688,7 +694,7 @@ export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}
 
 export async function handleMainnetPoolInfoGet(reqUrl, origin) {
   const url = new URL(reqUrl, origin);
-  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || KATZ_MARKETS[0];
+  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || BITMAE_MARKETS[0];
   const now = Date.now();
   const hit = poolInfoCache.get(market.id);
   if (hit && now - hit.ts <= 8_000) {
@@ -1128,7 +1134,7 @@ export async function handleMainnetSwiftOrderPost(bodyJson = {}, env = {}) {
 export async function handleActionsTradeGet(reqUrl, origin, env = {}) {
   const url = new URL(reqUrl, origin);
   const mQuery = url.searchParams.get('market') || 'SOL-PERP';
-  const market = findMarket(mQuery) || KATZ_MARKETS[0];
+  const market = findMarket(mQuery) || BITMAE_MARKETS[0];
   const side = String(url.searchParams.get('side') || 'LONG').toUpperCase();
   const sizeUsd = Number(url.searchParams.get('sizeUsd') || 100);
   const leverage = Number(url.searchParams.get('leverage') || Math.min(10, market.maxLeverage));
@@ -1156,10 +1162,10 @@ export async function handleActionsTradeGet(reqUrl, origin, env = {}) {
       type: 'action',
       icon: `${origin}${iconPath}`,
       title: isCopyTrade
-        ? `Katz Copy-Trade — ${side} ${market.pair}`
-        : `Katz — ${market.pair} Perpetual`,
+        ? `Bitmae Copy-Trade — ${side} ${market.pair}`
+        : `Bitmae — ${market.pair} Perpetual`,
       description: isCopyTrade
-        ? `Mirror trader ${shortRef} (${leverage}x ${side} ${market.pair}${entry ? ` @ $${entry}` : ''}) via Katz Pinocchio Slab. Live Oracle: $${oraclePx}.`
+        ? `Mirror trader ${shortRef} (${leverage}x ${side} ${market.pair}${entry ? ` @ $${entry}` : ''}) via Bitmae Pinocchio Slab. Live Oracle: $${oraclePx}.`
         : `Trade ${market.pair} on Solana via Pinocchio zero-copy Sharded Slab & Prop-AMM. Live Oracle: $${oraclePx}.`,
       label: isCopyTrade ? `Mirror ${side} ${market.pair}` : `${side} ${market.pair}`,
       links: {
@@ -1183,7 +1189,7 @@ export async function handleActionsTradeGet(reqUrl, origin, env = {}) {
 
 export async function handleActionsTradePost(reqUrl, origin, bodyJson = {}, env = {}) {
   const url = new URL(reqUrl, origin);
-  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || KATZ_MARKETS[0];
+  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || BITMAE_MARKETS[0];
   const sideStr = String(url.searchParams.get('side') || 'LONG').toUpperCase();
   const side = sideStr === 'SHORT' ? 1 : 0;
   const sizeUsd = Math.max(1, Number(url.searchParams.get('sizeUsd') || 100));
@@ -1251,8 +1257,8 @@ export async function handleActionsTradePost(reqUrl, origin, bodyJson = {}, env 
     body: {
       transaction,
       message: ref.length >= 8
-        ? `Copy-Trade (${ref.slice(0, 4)}...${ref.slice(-4)}): ${sideStr} $${sizeUsd} ${market.pair} (${leverage}x) on Katz`
-        : `${sideStr} $${sizeUsd} ${market.pair} (${leverage}x) on Katz (${transport.config.label})`
+        ? `Copy-Trade (${ref.slice(0, 4)}...${ref.slice(-4)}): ${sideStr} $${sizeUsd} ${market.pair} (${leverage}x) on Bitmae`
+        : `${sideStr} $${sizeUsd} ${market.pair} (${leverage}x) on Bitmae (${transport.config.label})`
     }
   };
 }
@@ -2129,7 +2135,7 @@ export async function handleAccountComplianceRequestPost(bodyJson = {}, env = {}
 export async function handleAccountComplianceWebhookPost(rawBody = '', env = {}, reqHeaders = {}) {
   try {
     const sigHeader =
-      getHeader(reqHeaders, 'x-katz-webhook-signature') ||
+      getHeader(reqHeaders, 'x-bitmae-webhook-signature') ||
       getHeader(reqHeaders, 'x-hub-signature-256') ||
       getHeader(reqHeaders, 'x-payload-digest');
     const profile = await processComplianceWebhook(env, { rawBody, signatureHeader: sigHeader });
@@ -2226,11 +2232,11 @@ export async function handleWaitlistAccessGet(reqUrl, origin, env = {}, reqHeade
   try {
     const url = new URL(reqUrl, origin);
     const passToken =
-      getHeader(reqHeaders, 'x-katz-access-token') ||
+      getHeader(reqHeaders, 'x-bitmae-access-token') ||
       String(url.searchParams.get('token') || '').trim();
     const wallet =
       String(url.searchParams.get('wallet') || '').trim() ||
-      getHeader(reqHeaders, 'x-katz-wallet');
+      getHeader(reqHeaders, 'x-bitmae-wallet');
     const out = await checkWaitlistAccess(env, { passToken, wallet });
     return {
       status: 200,

@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 import { X, Copy, Check } from 'lucide-react';
 import { formatPairText } from '../../lib/format';
 
 export const McpModal = ({ isOpen, onClose }) => {
-  const { wallet, sessionKey, activeMarket, cluster, pushToast } = useKatz();
+  const { wallet, sessionKey, activeMarket, cluster, pushToast } = useBitmae();
   const [copied, setCopied] = useState('');
 
   if (!isOpen || typeof document === 'undefined') return null;
@@ -14,14 +14,14 @@ export const McpModal = ({ isOpen, onClose }) => {
   const mcpConfig = JSON.stringify(
     {
       mcpServers: {
-        'katz-perps': {
+        'bitmaes': {
           url: `${origin}/api/mcp`,
           headers: {
-            'X-Katz-Cluster': cluster,
-            'X-Katz-Wallet': wallet.address || 'YOUR_SOLANA_PUBKEY',
-            'X-Katz-Session-Key': sessionKey.delegatePubkey || 'YOUR_TRADE_ONLY_SESSION_KEY',
-            'X-Katz-Max-Notional': String(sessionKey.maxNotionalUsd || 500),
-            'X-Katz-Max-Leverage': String(sessionKey.maxLeverage || 10)
+            'X-Bitmae-Cluster': cluster,
+            'X-Bitmae-Wallet': wallet.address || 'YOUR_SOLANA_PUBKEY',
+            'X-Bitmae-Session-Key': sessionKey.delegatePubkey || 'YOUR_TRADE_ONLY_SESSION_KEY',
+            'X-Bitmae-Max-Notional': String(sessionKey.maxNotionalUsd || 500),
+            'X-Bitmae-Max-Leverage': String(sessionKey.maxLeverage || 10)
           }
         }
       }
@@ -45,12 +45,12 @@ export const McpModal = ({ isOpen, onClose }) => {
   return createPortal(
     <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
       <div
-        className="w-full max-w-lg katz-panel rounded-2xl p-5 space-y-4 text-xs"
+        className="w-full max-w-lg bitmae-panel rounded-2xl p-5 space-y-4 text-xs"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-sm font-extrabold text-white">Katz AI Agent MCP &amp; Solana Blinks</h2>
+            <h2 className="text-sm font-extrabold text-white">Bitmae AI Agent MCP &amp; Solana Blinks</h2>
             <p className="text-[11px] text-zinc-500 mt-0.5">
               {cluster === 'mainnet-beta'
                 ? 'Zero withdrawal paths · Trade-only agent guardrails'
@@ -74,7 +74,7 @@ export const McpModal = ({ isOpen, onClose }) => {
               <span>Copy</span>
             </button>
           </div>
-          <pre className="katz-input rounded-xl p-3 text-[11px] text-zinc-200 overflow-x-auto thin-scrollbar leading-relaxed">
+          <pre className="bitmae-input rounded-xl p-3 text-[11px] text-zinc-200 overflow-x-auto thin-scrollbar leading-relaxed">
             {mcpConfig}
           </pre>
         </div>
@@ -91,7 +91,7 @@ export const McpModal = ({ isOpen, onClose }) => {
               <span>Copy Blink</span>
             </button>
           </div>
-          <div className="katz-input rounded-xl p-2.5 text-[11px] text-zinc-300 break-all">
+          <div className="bitmae-input rounded-xl p-2.5 text-[11px] text-zinc-300 break-all">
             {actionUrl}
           </div>
         </div>

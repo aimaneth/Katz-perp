@@ -1,5 +1,5 @@
 import React, { useState, memo, useMemo } from 'react';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 import { formatPrice } from '../../lib/format';
 import { ChevronDown } from 'lucide-react';
 
@@ -34,7 +34,7 @@ export const DepthLadder = memo(({ fullWidth = false, edgeToEdge = false, forced
     groupingMultiplier,
     setGroupingMultiplier,
     setSelectedLimitPrice
-  } = useKatz();
+  } = useBitmae();
 
   const [tab, setTab] = useState(forcedTab || 'book');
   const [unitMode, setUnitMode] = useState('USD');
@@ -76,7 +76,7 @@ export const DepthLadder = memo(({ fullWidth = false, edgeToEdge = false, forced
     <div
       className={`${
         fullWidth ? 'w-full flex-1' : 'w-[280px] xl:w-[296px] shrink-0'
-      } h-full ${edgeToEdge ? 'bg-[#07090d]' : 'katz-card rounded-xl'} flex flex-col text-xs select-none overflow-hidden`}
+      } h-full ${edgeToEdge ? 'bg-[#07090d]' : 'bitmae-card rounded-xl'} flex flex-col text-xs select-none overflow-hidden`}
     >
       {!forcedTab && (
         <div className="h-[38px] px-3 flex items-center justify-between gap-2 shrink-0 bg-white/[0.015]">

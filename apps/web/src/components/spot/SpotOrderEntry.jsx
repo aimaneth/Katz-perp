@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 import { formatUserError } from '../../lib/errors';
 import { formatPrice } from '../../lib/format';
 import { createSpotDcaTx, createSpotLimitOrderTx } from '../../lib/platformApi';
-import { CoinIcon } from '../ui/KatzMark';
+import { CoinIcon } from '../ui/BitmaeMark';
 import { Clock, ShieldAlert, Wallet } from 'lucide-react';
 
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -82,7 +82,7 @@ export const SpotOrderEntry = ({
     refreshSpotBalances,
     signAndSendRawBase64Tx,
     pushToast
-  } = useKatz();
+  } = useBitmae();
 
   const [orderTab, setOrderTab] = useState('market'); // 'market' | 'limit' | 'dca'
   const [side, setSide] = useState(initialSide === 'SELL' ? 'SELL' : 'BUY');
@@ -315,7 +315,7 @@ export const SpotOrderEntry = ({
   return (
     <aside
       className={`${
-        embedded || isSheet ? 'w-full' : 'w-[310px] xl:w-[324px] shrink-0 h-full katz-card rounded-xl'
+        embedded || isSheet ? 'w-full' : 'w-[310px] xl:w-[324px] shrink-0 h-full bitmae-card rounded-xl'
       } flex flex-col select-none overflow-hidden text-xs`}
     >
       <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto thin-scrollbar p-3 space-y-3">
@@ -378,7 +378,7 @@ export const SpotOrderEntry = ({
             type="button"
             onClick={() => setSide('BUY')}
             className={`py-2.5 rounded-xl font-extrabold uppercase tracking-wider cursor-pointer transition-colors ${
-              side === 'BUY' ? 'bg-emerald-500 text-zinc-950' : 'katz-surface text-zinc-400 hover:text-white'
+              side === 'BUY' ? 'bg-emerald-500 text-zinc-950' : 'bitmae-surface text-zinc-400 hover:text-white'
             }`}
           >
             Buy {selectedToken.symbol}
@@ -387,7 +387,7 @@ export const SpotOrderEntry = ({
             type="button"
             onClick={() => setSide('SELL')}
             className={`py-2.5 rounded-xl font-extrabold uppercase tracking-wider cursor-pointer transition-colors ${
-              side === 'SELL' ? 'bg-rose-500 text-white' : 'katz-surface text-zinc-400 hover:text-white'
+              side === 'SELL' ? 'bg-rose-500 text-white' : 'bitmae-surface text-zinc-400 hover:text-white'
             }`}
           >
             Sell {selectedToken.symbol}
@@ -405,7 +405,7 @@ export const SpotOrderEntry = ({
                   type="button"
                   onClick={() => setQuoteSym(sym)}
                   className={`px-2 py-0.5 rounded-md font-bold cursor-pointer ${
-                    quoteSym === sym ? 'bg-white/[0.12] text-white' : 'katz-surface text-zinc-500'
+                    quoteSym === sym ? 'bg-white/[0.12] text-white' : 'bitmae-surface text-zinc-500'
                   }`}
                 >
                   {sym}
@@ -416,7 +416,7 @@ export const SpotOrderEntry = ({
         )}
 
         {/* Amount Input */}
-        <div className="katz-surface rounded-2xl p-3 space-y-2">
+        <div className="bitmae-surface rounded-2xl p-3 space-y-2">
           <div className="flex items-center justify-between text-[11px] text-zinc-400">
             <span>{orderTab === 'dca' ? `Total Deposit (${inputToken.symbol})` : `You Pay (${inputToken.symbol})`}</span>
             <span className="tabular-nums">
@@ -462,7 +462,7 @@ export const SpotOrderEntry = ({
 
         {/* Limit Controls */}
         {orderTab === 'limit' && (
-          <div className="katz-surface rounded-2xl p-3 space-y-2">
+          <div className="bitmae-surface rounded-2xl p-3 space-y-2">
             <div className="flex items-center justify-between text-[11px] text-zinc-400">
               <span>Target Price (USD per {selectedToken.symbol})</span>
               <button
@@ -482,7 +482,7 @@ export const SpotOrderEntry = ({
               min="0"
               value={limitPriceInput}
               onChange={(e) => setLimitPriceInput(e.target.value)}
-              className="w-full katz-input px-3 py-2 rounded-xl text-white font-bold tabular-nums"
+              className="w-full bitmae-input px-3 py-2 rounded-xl text-white font-bold tabular-nums"
             />
             <div className="grid grid-cols-5 gap-1">
               {[-5, -2, 2, 5, 10].map((pct) => (
@@ -505,7 +505,7 @@ export const SpotOrderEntry = ({
               <select
                 value={limitExpirySec}
                 onChange={(e) => setLimitExpirySec(Number(e.target.value))}
-                className="katz-input px-2.5 py-1 rounded-lg text-[11px] text-white"
+                className="bitmae-input px-2.5 py-1 rounded-lg text-[11px] text-white"
               >
                 {LIMIT_EXPIRIES.map((ex) => (
                   <option key={ex.label} value={ex.sec} className="bg-[#0b0d12]">
@@ -519,7 +519,7 @@ export const SpotOrderEntry = ({
 
         {/* DCA Controls */}
         {orderTab === 'dca' && (
-          <div className="katz-surface rounded-2xl p-3 space-y-2.5">
+          <div className="bitmae-surface rounded-2xl p-3 space-y-2.5">
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <label className="text-[11px] text-zinc-400">Total Orders (≥ 2)</label>
@@ -529,7 +529,7 @@ export const SpotOrderEntry = ({
                   max="100"
                   value={dcaCount}
                   onChange={(e) => setDcaCount(e.target.value)}
-                  className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white font-bold tabular-nums"
+                  className="w-full bitmae-input px-2.5 py-1.5 rounded-xl text-white font-bold tabular-nums"
                 />
               </div>
               <div className="space-y-1">
@@ -540,7 +540,7 @@ export const SpotOrderEntry = ({
                 <select
                   value={dcaIntervalSec}
                   onChange={(e) => setDcaIntervalSec(Number(e.target.value))}
-                  className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white text-xs"
+                  className="w-full bitmae-input px-2.5 py-1.5 rounded-xl text-white text-xs"
                 >
                   {DCA_INTERVALS.map((iv) => (
                     <option key={iv.sec} value={iv.sec} className="bg-[#0b0d12]">
@@ -560,7 +560,7 @@ export const SpotOrderEntry = ({
                   value={dcaMinPrice}
                   onChange={(e) => setDcaMinPrice(e.target.value)}
                   placeholder="Any"
-                  className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white tabular-nums"
+                  className="w-full bitmae-input px-2.5 py-1.5 rounded-xl text-white tabular-nums"
                 />
               </div>
               <div className="space-y-1">
@@ -571,7 +571,7 @@ export const SpotOrderEntry = ({
                   value={dcaMaxPrice}
                   onChange={(e) => setDcaMaxPrice(e.target.value)}
                   placeholder="Any"
-                  className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white tabular-nums"
+                  className="w-full bitmae-input px-2.5 py-1.5 rounded-xl text-white tabular-nums"
                 />
               </div>
             </div>
@@ -583,7 +583,7 @@ export const SpotOrderEntry = ({
         )}
 
         {/* Quote & Fee Summary */}
-        <div className="katz-surface rounded-2xl p-3 space-y-2 tabular-nums">
+        <div className="bitmae-surface rounded-2xl p-3 space-y-2 tabular-nums">
           <div className="flex items-center justify-between text-[11px] text-zinc-400">
             <span>Estimated Receive ({outputToken.symbol})</span>
             <span className="font-bold text-white">

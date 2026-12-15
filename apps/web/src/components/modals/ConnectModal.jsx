@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 import { discoverSolanaWallets, subscribeSolanaWallets } from '../../lib/walletStandard';
 import { ChevronDown, ExternalLink, KeyRound, X } from 'lucide-react';
 
@@ -30,7 +30,7 @@ function WalletProviderLogo({ wallet }) {
 }
 
 export const ConnectModal = ({ isOpen, onClose }) => {
-  const { connectWallet, clusterConfig, isMainnetLive } = useKatz();
+  const { connectWallet, clusterConfig, isMainnetLive } = useBitmae();
   const [wallets, setWallets] = useState(() => discoverSolanaWallets());
   const [showMoreWallets, setShowMoreWallets] = useState(false);
 
@@ -61,7 +61,7 @@ export const ConnectModal = ({ isOpen, onClose }) => {
       key={w.id}
       type="button"
       onClick={() => handleWalletClick(w)}
-      className="w-full px-3 py-2.5 rounded-xl katz-card-interactive flex items-center justify-between gap-2.5 cursor-pointer text-left"
+      className="w-full px-3 py-2.5 rounded-xl bitmae-card-interactive flex items-center justify-between gap-2.5 cursor-pointer text-left"
     >
       <div className="flex items-center gap-3 min-w-0">
         <WalletProviderLogo wallet={w} />
@@ -99,7 +99,7 @@ export const ConnectModal = ({ isOpen, onClose }) => {
   return createPortal(
     <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
       <div
-        className="w-full max-w-sm katz-panel rounded-2xl p-5 space-y-4 text-xs max-h-[88dvh] overflow-y-auto thin-scrollbar"
+        className="w-full max-w-sm bitmae-panel rounded-2xl p-5 space-y-4 text-xs max-h-[88dvh] overflow-y-auto thin-scrollbar"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
@@ -141,7 +141,7 @@ export const ConnectModal = ({ isOpen, onClose }) => {
                 type="button"
                 aria-expanded={showMoreWallets}
                 onClick={() => setShowMoreWallets((v) => !v)}
-                className="w-full px-3 py-2 rounded-xl katz-surface flex items-center justify-between text-[11px] font-semibold text-zinc-300 hover:text-white cursor-pointer transition-colors"
+                className="w-full px-3 py-2 rounded-xl bitmae-surface flex items-center justify-between text-[11px] font-semibold text-zinc-300 hover:text-white cursor-pointer transition-colors"
               >
                 <span>More Solana Wallets ({hiddenWallets.length})</span>
                 <ChevronDown
@@ -159,7 +159,7 @@ export const ConnectModal = ({ isOpen, onClose }) => {
           )}
 
           {isMainnetLive ? (
-            <div className="katz-surface rounded-xl p-3 text-[11px] text-zinc-400 mt-1">
+            <div className="bitmae-surface rounded-xl p-3 text-[11px] text-zinc-400 mt-1">
               <p className="leading-relaxed">
                 Non-custodial Wallet Standard support for Solflare, Phantom, Backpack, Coinbase Wallet, Trust Wallet, OKX Wallet &amp; more.
               </p>

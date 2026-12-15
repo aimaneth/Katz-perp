@@ -5,7 +5,7 @@ import {
   findMarket,
   findSpotToken,
   sortJsonKeysRecursive
-} from '@katz/sdk';
+} from '@bitmae/sdk';
 
 export const DEFAULT_FEE_TIERS = [
   { name: 'Bronze', minVolumeUsd: 0, builderFeeBps: 5, swapFeeBps: 20, pointsMultiplier: 1.0 },
@@ -281,7 +281,13 @@ export function isValidSolanaPubkey(addr) {
 }
 
 export function parseAdminWallets(env = {}) {
-  const raw = String(env?.KATZ_ADMIN_WALLETS || env?.VITE_KATZ_ADMIN_WALLETS || '').trim();
+  const raw = String(
+    env?.BITMAE_ADMIN_WALLETS ||
+      env?.VITE_BITMAE_ADMIN_WALLETS ||
+      env?.KATZ_ADMIN_WALLETS ||
+      env?.VITE_KATZ_ADMIN_WALLETS ||
+      ''
+  ).trim();
   if (!raw) return new Set();
   return new Set(
     raw
@@ -299,7 +305,7 @@ export function isAdminWallet(wallet, env = {}) {
 
 /**
  * Verifies a client wallet's off-chain Ed25519 signature over:
- * `KATZ_AUTH_V1|<action>|<wallet>|<timestamp>|<sortedCanonicalJsonPayload>`
+ * `BITMAE_AUTH_V1|<action>|<wallet>|<timestamp>|<sortedCanonicalJsonPayload>`
  */
 export async function verifySignedWalletAction({ wallet, action, timestamp, signature, payload = {} }) {
   const cleanWallet = String(wallet || '').trim();
@@ -332,7 +338,7 @@ export async function verifySignedWalletAction({ wallet, action, timestamp, sign
     throw makeHttpError('Invalid Ed25519 public key or signature length.', 401);
   }
 
-  const canonicalMsg = `KATZ_AUTH_V1|${cleanAction}|${cleanWallet}|${ts}|${JSON.stringify(
+  const canonicalMsg = `BITMAE_AUTH_V1|${cleanAction}|${cleanWallet}|${ts}|${JSON.stringify(
     sortJsonKeysRecursive(payload || {})
   )}`;
   const msgBytes = new TextEncoder().encode(canonicalMsg);
@@ -358,7 +364,7 @@ export async function verifySignedWalletAction({ wallet, action, timestamp, sign
 }
 
 function getDb(env = {}) {
-  const db = env?.KATZ_DB;
+  const db = env?.BITMAE_DB || env?.KATZ_DB;
   return db && typeof db.prepare === 'function' ? db : null;
 }
 
@@ -399,11 +405,19 @@ function buildSeedConfig(env = {}) {
   const builderCode = String(env?.VITE_PACIFICA_BUILDER_CODE || env?.PACIFICA_BUILDER_CODE || '').trim();
   const maxRate = Number(env?.VITE_PACIFICA_MAX_FEE_RATE || 0.0005);
   const envBuilderBps = Number.isFinite(maxRate) && maxRate > 0 ? maxRate * 10_000 : 5;
-  const baseBuilderFeeBps = Number(clampNum(env?.KATZ_BUILDER_FEE_BPS ?? envBuilderBps, 0, 10, 5).toFixed(2));
+  const baseBuilderFeeBps = Number(
+    clampNum(env?.BITMAE_BUILDER_FEE_BPS ?? env?.KATZ_BUILDER_FEE_BPS ?? envBuilderBps, 0, 10, 5).toFixed(2)
+  );
   const swapFeeWallet = String(
-    env?.KATZ_SWAP_FEE_WALLET || env?.KATZ_BUILDER_WALLET || env?.VITE_KATZ_BUILDER_WALLET || ''
+    env?.BITMAE_SWAP_FEE_WALLET ||
+      env?.BITMAE_BUILDER_WALLET ||
+      env?.VITE_BITMAE_BUILDER_WALLET ||
+      env?.KATZ_SWAP_FEE_WALLET ||
+      env?.KATZ_BUILDER_WALLET ||
+      env?.VITE_KATZ_BUILDER_WALLET ||
+      ''
   ).trim();
-  const swapFeeBps = Math.round(clampNum(env?.KATZ_SWAP_FEE_BPS ?? 20, 0, 200, 20));
+  const swapFeeBps = Math.round(clampNum(env?.BITMAE_SWAP_FEE_BPS ?? env?.KATZ_SWAP_FEE_BPS ?? 20, 0, 200, 20));
   const feeTiers = DEFAULT_FEE_TIERS.map((t, i) =>
     i === 0 ? { ...t, builderFeeBps: baseBuilderFeeBps, swapFeeBps } : { ...t }
   );
@@ -473,7 +487,7 @@ export async function getPlatformConfig(env = {}) {
 
 export async function savePlatformConfig(env = {}, updates = {}, adminWallet = '') {
   if (!isAdminWallet(adminWallet, env)) {
-    throw makeHttpError('Wallet is not authorized as a Katz platform admin.', 403);
+    throw makeHttpError('Wallet is not authorized as a Bitmae platform admin.', 403);
   }
 
   const current = await getPlatformConfig(env);
@@ -1372,7 +1386,9 @@ export async function getAdminOverview(env = {}) {
       accessGateEnabled: accessGate.enabled
     },
     infrastructure: {
-      cluster: String(env?.KATZ_CLUSTER || env?.VITE_SOLANA_CLUSTER || 'mainnet-beta').trim() || 'mainnet-beta',
+      cluster:
+        String(env?.BITMAE_CLUSTER || env?.KATZ_CLUSTER || env?.VITE_SOLANA_CLUSTER || 'mainnet-beta').trim() ||
+        'mainnet-beta',
       d1Bound: Boolean(db),
       heliusConfigured: Boolean(String(env?.HELIUS_API_KEY || env?.HELIUS_RPC_URL || '').trim()),
       orbitflareConfigured: Boolean(String(env?.ORBITFLARE_RPC_URL || env?.ORBITFLARE_API_KEY || '').trim()),
@@ -1380,7 +1396,7 @@ export async function getAdminOverview(env = {}) {
       jupiterKeyConfigured: Boolean(String(env?.JUPITER_API_KEY || '').trim()),
       swapFeeConfigured: Boolean(cfg.swapFeeWallet),
       builderCodeConfigured: Boolean(cfg.builderCode),
-      kycWebhookConfigured: Boolean(String(env?.KATZ_KYC_WEBHOOK_SECRET || '').trim())
+      kycWebhookConfigured: Boolean(String(env?.BITMAE_KYC_WEBHOOK_SECRET || env?.KATZ_KYC_WEBHOOK_SECRET || '').trim())
     },
     config: cfg,
     compliancePolicy
@@ -1494,7 +1510,7 @@ export async function getCompliancePolicy(env = {}) {
 
 export async function saveCompliancePolicy(env = {}, updates = {}, adminWallet = '') {
   if (!isAdminWallet(adminWallet, env)) {
-    throw makeHttpError('Wallet is not authorized as a Katz platform admin.', 403);
+    throw makeHttpError('Wallet is not authorized as a Bitmae platform admin.', 403);
   }
   const current = await getCompliancePolicy(env);
   const nextMode = updates.mode === 'hybrid_cedefi' ? 'hybrid_cedefi' : updates.mode === 'defi_open' ? 'defi_open' : current.mode;
@@ -2319,7 +2335,7 @@ export async function applyComplianceDecision(
 
 export async function adminUpdateAccountCompliance(env = {}, params = {}) {
   if (!isAdminWallet(params.adminWallet, env)) {
-    throw makeHttpError('Wallet is not authorized as a Katz platform admin.', 403);
+    throw makeHttpError('Wallet is not authorized as a Bitmae platform admin.', 403);
   }
   return applyComplianceDecision(env, { ...params, actor: `admin:${params.adminWallet}` });
 }
@@ -2336,9 +2352,9 @@ function timingSafeEqualHex(aHex, bHex) {
 }
 
 export async function processComplianceWebhook(env = {}, { rawBody = '', signatureHeader = '' } = {}) {
-  const secret = String(env?.KATZ_KYC_WEBHOOK_SECRET || '').trim();
+  const secret = String(env?.BITMAE_KYC_WEBHOOK_SECRET || env?.KATZ_KYC_WEBHOOK_SECRET || '').trim();
   if (!secret) {
-    throw makeHttpError('KATZ_KYC_WEBHOOK_SECRET is not configured on this server.', 503);
+    throw makeHttpError('BITMAE_KYC_WEBHOOK_SECRET is not configured on this server.', 503);
   }
   if (!signatureHeader) {
     throw makeHttpError('Missing compliance webhook HMAC signature.', 401);
@@ -2435,11 +2451,11 @@ function randomFromAlphabet(len) {
 }
 
 function generateWaitlistReferralCode() {
-  return `KZ-${randomFromAlphabet(6)}`;
+  return `BM-${randomFromAlphabet(6)}`;
 }
 
 function generateInviteCodeString() {
-  return `KATZ-${randomFromAlphabet(4)}-${randomFromAlphabet(4)}`;
+  return `BITMAE-${randomFromAlphabet(4)}-${randomFromAlphabet(4)}`;
 }
 
 function normalizeInviteCodeInput(raw) {
@@ -2529,7 +2545,7 @@ function formatInviteCodeRow(row) {
 }
 
 function parseBootstrapInviteCodes(env = {}) {
-  const raw = String(env?.KATZ_BOOTSTRAP_INVITE_CODES || '').trim();
+  const raw = String(env?.BITMAE_BOOTSTRAP_INVITE_CODES || env?.KATZ_BOOTSTRAP_INVITE_CODES || '').trim();
   if (!raw) return new Set();
   return new Set(
     raw
@@ -2540,7 +2556,7 @@ function parseBootstrapInviteCodes(env = {}) {
 }
 
 function getDefaultGateEnabled(env = {}) {
-  const raw = String(env?.KATZ_ACCESS_GATE ?? '').trim().toLowerCase();
+  const raw = String(env?.BITMAE_ACCESS_GATE ?? env?.KATZ_ACCESS_GATE ?? '').trim().toLowerCase();
   if (raw === '0' || raw === 'false' || raw === 'off') return false;
   return true;
 }

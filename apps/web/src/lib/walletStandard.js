@@ -6,7 +6,7 @@ import {
   getSolscanTxUrl,
   getTransactionEncoder,
   signTransaction
-} from '@katz/sdk';
+} from '@bitmae/sdk';
 
 export function bytesToBase64(bytes) {
   let bin = '';
@@ -326,8 +326,8 @@ export async function createPasskeySecp256r1Credential() {
       const cred = await navigator.credentials.create({
         publicKey: {
           challenge,
-          rp: { name: 'Katz Perps Protocol' },
-          user: { id: userId, name: 'katz-trader', displayName: 'Katz Trader' },
+          rp: { name: 'Bitmae Perps Protocol' },
+          user: { id: userId, name: 'bitmae-trader', displayName: 'Bitmae Trader' },
           pubKeyCredParams: [{ type: 'public-key', alg: -7 }], // ES256 (secp256r1)
           authenticatorSelection: { userVerification: 'preferred' },
           timeout: 30_000
@@ -371,7 +371,7 @@ export async function computeInstructionDigestBase58(bytes) {
 
 /**
  * Signs and broadcasts a real Solana transaction via @solana/kit + Helius / MagicBlock ER
- * when a live deployed `katzCoreProgramId` is configured.
+ * when a live deployed `bitmaeCoreProgramId` is configured.
  */
 export async function signAndSendWithWallet({
   wallet,

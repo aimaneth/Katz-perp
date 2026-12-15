@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useKatz } from '../context/KatzContext';
+import { useBitmae } from '../context/BitmaeContext';
 import {
   adminManageInviteAccessSigned,
   adminUpdateAccountKycSigned,
@@ -20,7 +20,7 @@ export const AdminView = () => {
     refreshPlatformConfig,
     refreshAccessStatus,
     pushToast
-  } = useKatz();
+  } = useBitmae();
 
   const [overview, setOverview] = useState(null);
   const [waitlistData, setWaitlistData] = useState(null);
@@ -154,7 +154,7 @@ export const AdminView = () => {
   if (!wallet.isConnected) {
     return (
       <div className="flex-1 flex items-center justify-center p-4 bg-[#07080b]">
-        <div className="katz-card rounded-2xl p-6 max-w-md w-full text-center space-y-3 text-xs">
+        <div className="bitmae-card rounded-2xl p-6 max-w-md w-full text-center space-y-3 text-xs">
           <Lock className="w-7 h-7 text-zinc-400 mx-auto" />
           <div className="text-sm font-extrabold text-white">Admin Control Center</div>
           <p className="text-zinc-400">
@@ -175,12 +175,12 @@ export const AdminView = () => {
   if (!platformConfig.isAdmin) {
     return (
       <div className="flex-1 flex items-center justify-center p-4 bg-[#07080b]">
-        <div className="katz-card rounded-2xl p-6 max-w-md w-full text-center space-y-3 text-xs">
+        <div className="bitmae-card rounded-2xl p-6 max-w-md w-full text-center space-y-3 text-xs">
           <Lock className="w-7 h-7 text-rose-400 mx-auto" />
           <div className="text-sm font-extrabold text-white">Wallet Not Authorized</div>
           <p className="text-zinc-400 leading-relaxed">
             Connected wallet <code className="text-zinc-200">{wallet.address}</code> is not listed in{' '}
-            <code className="text-zinc-200">KATZ_ADMIN_WALLETS</code>. Add your pubkey in Cloudflare Pages Variables &amp; Secrets or{' '}
+            <code className="text-zinc-200">BITMAE_ADMIN_WALLETS</code>. Add your pubkey in Cloudflare Pages Variables &amp; Secrets or{' '}
             <code className="text-zinc-200">.env</code> to unlock live fee governance.
           </p>
         </div>
@@ -191,7 +191,7 @@ export const AdminView = () => {
   return (
     <div className="flex-1 overflow-y-auto thin-scrollbar px-4 py-5 bg-[#07080b] select-none pb-20 sm:pb-6">
       <form onSubmit={handleSave} className="max-w-5xl mx-auto space-y-4 text-xs">
-        <div className="katz-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="bitmae-card rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Settings className="w-5 h-5 text-emerald-400" />
@@ -202,7 +202,7 @@ export const AdminView = () => {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <span className="px-2.5 py-1 rounded-lg katz-surface text-[11px] font-semibold text-zinc-300 flex items-center gap-1.5">
+            <span className="px-2.5 py-1 rounded-lg bitmae-surface text-[11px] font-semibold text-zinc-300 flex items-center gap-1.5">
               <Database className="w-3.5 h-3.5 text-emerald-400" />
               <span>{overview?.storageMode === 'd1' ? 'Cloudflare D1 Live' : 'Local Fallback Store'}</span>
             </span>
@@ -220,27 +220,27 @@ export const AdminView = () => {
         {/* Live Telemetry Counters */}
         {overview?.stats && (
           <div className="grid grid-cols-2 lg:grid-cols-6 gap-3 tabular-nums">
-            <div className="katz-card rounded-2xl p-4 space-y-1">
+            <div className="bitmae-card rounded-2xl p-4 space-y-1">
               <div className="text-zinc-500">Accounts</div>
               <div className="text-xl font-extrabold text-white">{overview.stats.accountsCount || 0}</div>
             </div>
-            <div className="katz-card rounded-2xl p-4 space-y-1">
+            <div className="bitmae-card rounded-2xl p-4 space-y-1">
               <div className="text-zinc-500">Verified KYC</div>
               <div className="text-xl font-extrabold text-sky-400">{overview.stats.verifiedAccountsCount || 0}</div>
             </div>
-            <div className="katz-card rounded-2xl p-4 space-y-1">
+            <div className="bitmae-card rounded-2xl p-4 space-y-1">
               <div className="text-zinc-500">Ranked Traders</div>
               <div className="text-xl font-extrabold text-white">{overview.stats.tradersCount}</div>
             </div>
-            <div className="katz-card rounded-2xl p-4 space-y-1">
+            <div className="bitmae-card rounded-2xl p-4 space-y-1">
               <div className="text-zinc-500">Attributed Volume</div>
               <div className="text-xl font-extrabold text-white">{formatCompactUsd(overview.stats.totalVolumeUsd)}</div>
             </div>
-            <div className="katz-card rounded-2xl p-4 space-y-1">
+            <div className="bitmae-card rounded-2xl p-4 space-y-1">
               <div className="text-zinc-500">Bound Referrals</div>
               <div className="text-xl font-extrabold text-white">{overview.stats.referralsCount}</div>
             </div>
-            <div className="katz-card rounded-2xl p-4 space-y-1">
+            <div className="bitmae-card rounded-2xl p-4 space-y-1">
               <div className="text-zinc-500">Feed Threads</div>
               <div className="text-xl font-extrabold text-white">{overview.stats.postsCount}</div>
             </div>
@@ -249,7 +249,7 @@ export const AdminView = () => {
 
         {/* Infrastructure & Rate-Limit Health */}
         {overview?.infrastructure && (
-          <div className="katz-card rounded-2xl p-4 space-y-2.5 text-[11px]">
+          <div className="bitmae-card rounded-2xl p-4 space-y-2.5 text-[11px]">
             <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-white flex items-center gap-1.5">
                 <Database className="w-3.5 h-3.5 text-emerald-400" />
@@ -290,7 +290,7 @@ export const AdminView = () => {
                   warnText: 'Optional (DeFi)'
                 }
               ].map((item) => (
-                <div key={item.label} className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <div key={item.label} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
                   <span className="text-zinc-400 truncate">{item.label}</span>
                   <span className={`font-bold shrink-0 ${item.ok ? 'text-emerald-400' : 'text-amber-300'}`}>
                     {item.ok ? item.okText : item.warnText}
@@ -303,7 +303,7 @@ export const AdminView = () => {
 
         {/* Revenue & Referral Parameters */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="katz-card rounded-2xl p-5 space-y-3">
+          <div className="bitmae-card rounded-2xl p-5 space-y-3">
             <div className="text-sm font-bold text-white">Trading &amp; Swap Fee Revenue</div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
@@ -312,8 +312,8 @@ export const AdminView = () => {
                   type="text"
                   value={builderCode}
                   onChange={(e) => setBuilderCode(e.target.value)}
-                  placeholder="katz"
-                  className="w-full katz-input px-3 py-2 rounded-xl text-white"
+                  placeholder="bitmae"
+                  className="w-full bitmae-input px-3 py-2 rounded-xl text-white"
                 />
               </div>
               <div className="space-y-1">
@@ -325,7 +325,7 @@ export const AdminView = () => {
                   max="10"
                   value={baseBuilderFeeBps}
                   onChange={(e) => setBaseBuilderFeeBps(e.target.value)}
-                  className="w-full katz-input px-3 py-2 rounded-xl text-white tabular-nums"
+                  className="w-full bitmae-input px-3 py-2 rounded-xl text-white tabular-nums"
                 />
               </div>
             </div>
@@ -337,7 +337,7 @@ export const AdminView = () => {
                 value={swapFeeWallet}
                 onChange={(e) => setSwapFeeWallet(e.target.value)}
                 placeholder="Treasury Solana Pubkey..."
-                className="w-full katz-input px-3 py-2 rounded-xl text-white tabular-nums"
+                className="w-full bitmae-input px-3 py-2 rounded-xl text-white tabular-nums"
               />
             </div>
 
@@ -349,12 +349,12 @@ export const AdminView = () => {
                 max="200"
                 value={swapFeeBps}
                 onChange={(e) => setSwapFeeBps(e.target.value)}
-                className="w-full katz-input px-3 py-2 rounded-xl text-white tabular-nums"
+                className="w-full bitmae-input px-3 py-2 rounded-xl text-white tabular-nums"
               />
             </div>
           </div>
 
-          <div className="katz-card rounded-2xl p-5 space-y-3">
+          <div className="bitmae-card rounded-2xl p-5 space-y-3">
             <div className="text-sm font-bold text-white">Referrals &amp; Global Terminal Banner</div>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
@@ -366,7 +366,7 @@ export const AdminView = () => {
                   step="1"
                   value={inviteeDiscountPct}
                   onChange={(e) => setInviteeDiscountPct(e.target.value)}
-                  className="w-full katz-input px-3 py-2 rounded-xl text-white tabular-nums"
+                  className="w-full bitmae-input px-3 py-2 rounded-xl text-white tabular-nums"
                 />
               </div>
               <div className="space-y-1">
@@ -378,7 +378,7 @@ export const AdminView = () => {
                   step="1"
                   value={kickbackPct}
                   onChange={(e) => setKickbackPct(e.target.value)}
-                  className="w-full katz-input px-3 py-2 rounded-xl text-white tabular-nums"
+                  className="w-full bitmae-input px-3 py-2 rounded-xl text-white tabular-nums"
                 />
               </div>
             </div>
@@ -390,7 +390,7 @@ export const AdminView = () => {
                 value={seasonName}
                 onChange={(e) => setSeasonName(e.target.value)}
                 maxLength={40}
-                className="w-full katz-input px-3 py-2 rounded-xl text-white"
+                className="w-full bitmae-input px-3 py-2 rounded-xl text-white"
               />
             </div>
 
@@ -402,14 +402,14 @@ export const AdminView = () => {
                 onChange={(e) => setAnnouncement(e.target.value)}
                 maxLength={180}
                 placeholder="Season 1 trading rewards are live across 38 pairs!"
-                className="w-full katz-input px-3 py-2 rounded-xl text-white"
+                className="w-full bitmae-input px-3 py-2 rounded-xl text-white"
               />
             </div>
           </div>
         </div>
 
         {/* Editable VIP Fee Tier Schedule */}
-        <div className="katz-card rounded-2xl p-5 space-y-3">
+        <div className="bitmae-card rounded-2xl p-5 space-y-3">
           <div className="text-sm font-bold text-white">VIP Fee Tier Table</div>
           <div className="overflow-x-auto thin-scrollbar">
             <table className="w-full text-left text-xs tabular-nums">
@@ -430,7 +430,7 @@ export const AdminView = () => {
                         type="text"
                         value={t.name}
                         onChange={(e) => updateTierField(idx, 'name', e.target.value)}
-                        className="katz-input px-2.5 py-1.5 rounded-lg text-white font-semibold w-28"
+                        className="bitmae-input px-2.5 py-1.5 rounded-lg text-white font-semibold w-28"
                       />
                     </td>
                     <td className="py-2 px-2">
@@ -440,7 +440,7 @@ export const AdminView = () => {
                         disabled={idx === 0}
                         value={t.minVolumeUsd}
                         onChange={(e) => updateTierField(idx, 'minVolumeUsd', e.target.value)}
-                        className="katz-input px-2.5 py-1.5 rounded-lg text-white w-32 disabled:opacity-50"
+                        className="bitmae-input px-2.5 py-1.5 rounded-lg text-white w-32 disabled:opacity-50"
                       />
                     </td>
                     <td className="py-2 px-2">
@@ -451,7 +451,7 @@ export const AdminView = () => {
                         max="10"
                         value={t.builderFeeBps}
                         onChange={(e) => updateTierField(idx, 'builderFeeBps', e.target.value)}
-                        className="katz-input px-2.5 py-1.5 rounded-lg text-white w-24"
+                        className="bitmae-input px-2.5 py-1.5 rounded-lg text-white w-24"
                       />
                     </td>
                     <td className="py-2 px-2">
@@ -461,7 +461,7 @@ export const AdminView = () => {
                         max="200"
                         value={t.swapFeeBps}
                         onChange={(e) => updateTierField(idx, 'swapFeeBps', e.target.value)}
-                        className="katz-input px-2.5 py-1.5 rounded-lg text-white w-24"
+                        className="bitmae-input px-2.5 py-1.5 rounded-lg text-white w-24"
                       />
                     </td>
                     <td className="py-2 px-2">
@@ -472,7 +472,7 @@ export const AdminView = () => {
                         max="10"
                         value={t.pointsMultiplier}
                         onChange={(e) => updateTierField(idx, 'pointsMultiplier', e.target.value)}
-                        className="katz-input px-2.5 py-1.5 rounded-lg text-white w-24"
+                        className="bitmae-input px-2.5 py-1.5 rounded-lg text-white w-24"
                       />
                     </td>
                   </tr>
@@ -485,7 +485,7 @@ export const AdminView = () => {
 
       {/* CeDeFi & Compliance Readiness + Account KYC Manager */}
       <div className="max-w-5xl mx-auto mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-        <div className="katz-card rounded-2xl p-5 space-y-3">
+        <div className="bitmae-card rounded-2xl p-5 space-y-3">
           <div className="flex items-center justify-between">
             <span className="text-sm font-bold text-white flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-sky-400" />
@@ -530,7 +530,7 @@ export const AdminView = () => {
               <select
                 value={policyMode}
                 onChange={(e) => setPolicyMode(e.target.value)}
-                className="w-full katz-input px-2.5 py-2 rounded-xl text-white"
+                className="w-full bitmae-input px-2.5 py-2 rounded-xl text-white"
               >
                 <option value="defi_open" className="bg-[#0b0d12]">100% Open DeFi (Default)</option>
                 <option value="hybrid_cedefi" className="bg-[#0b0d12]">Hybrid CeDeFi (Selective KYC)</option>
@@ -541,7 +541,7 @@ export const AdminView = () => {
               <select
                 value={kycProvider}
                 onChange={(e) => setKycProvider(e.target.value)}
-                className="w-full katz-input px-2.5 py-2 rounded-xl text-white"
+                className="w-full bitmae-input px-2.5 py-2 rounded-xl text-white"
               >
                 <option value="none" className="bg-[#0b0d12]">None (Permissionless)</option>
                 <option value="sas" className="bg-[#0b0d12]">Solana Attestation Service (SAS)</option>
@@ -560,7 +560,7 @@ export const AdminView = () => {
                 value={sasIssuerPubkey}
                 onChange={(e) => setSasIssuerPubkey(e.target.value)}
                 placeholder="On-chain SAS Authority..."
-                className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white"
+                className="w-full bitmae-input px-2.5 py-1.5 rounded-xl text-white"
               />
             </div>
             <div className="space-y-1">
@@ -570,7 +570,7 @@ export const AdminView = () => {
                 value={blockedCountriesStr}
                 onChange={(e) => setBlockedCountriesStr(e.target.value)}
                 placeholder="KP, IR..."
-                className="w-full katz-input px-2.5 py-1.5 rounded-xl text-white uppercase"
+                className="w-full bitmae-input px-2.5 py-1.5 rounded-xl text-white uppercase"
               />
             </div>
           </div>
@@ -579,7 +579,7 @@ export const AdminView = () => {
             <div className="text-zinc-400 font-semibold">Product Gate Matrix (Tier 0 = Open DeFi, 1 = KYC, 2 = Pro)</div>
             <div className="space-y-1">
               {Object.entries(policyProducts || {}).map(([key, prod]) => (
-                <div key={key} className="katz-surface rounded-xl px-3 py-1.5 flex items-center justify-between gap-2">
+                <div key={key} className="bitmae-surface rounded-xl px-3 py-1.5 flex items-center justify-between gap-2">
                   <span className="font-semibold text-zinc-200">{prod.label}</span>
                   <select
                     value={String(prod.minKycTier ?? 0)}
@@ -589,7 +589,7 @@ export const AdminView = () => {
                         [key]: { ...prod, minKycTier: Number(e.target.value) }
                       }))
                     }
-                    className="katz-input px-2 py-1 rounded-lg text-white text-[11px]"
+                    className="bitmae-input px-2 py-1 rounded-lg text-white text-[11px]"
                   >
                     <option value="0" className="bg-[#0b0d12]">Tier 0 · Open DeFi</option>
                     <option value="1" className="bg-[#0b0d12]">Tier 1 · KYC Required</option>
@@ -602,7 +602,7 @@ export const AdminView = () => {
         </div>
 
         {/* Account KYC Tier / SAS Attestation Override */}
-        <div className="katz-card rounded-2xl p-5 space-y-3">
+        <div className="bitmae-card rounded-2xl p-5 space-y-3">
           <div className="flex items-center gap-2">
             <UserCheck className="w-4 h-4 text-emerald-400" />
             <span className="text-sm font-bold text-white">Account Verification Override (CeDeFi)</span>
@@ -616,13 +616,13 @@ export const AdminView = () => {
               value={kycWallet}
               onChange={(e) => setKycWallet(e.target.value)}
               placeholder="Target Solana wallet pubkey..."
-              className="w-full katz-input px-3 py-2 rounded-xl text-white tabular-nums"
+              className="w-full bitmae-input px-3 py-2 rounded-xl text-white tabular-nums"
             />
             <div className="grid grid-cols-3 gap-2">
               <select
                 value={kycTier}
                 onChange={(e) => setKycTier(e.target.value)}
-                className="katz-input px-2.5 py-2 rounded-xl text-white"
+                className="bitmae-input px-2.5 py-2 rounded-xl text-white"
               >
                 <option value="0" className="bg-[#0b0d12]">Tier 0</option>
                 <option value="1" className="bg-[#0b0d12]">Tier 1 KYC</option>
@@ -631,7 +631,7 @@ export const AdminView = () => {
               <select
                 value={kycStatus}
                 onChange={(e) => setKycStatus(e.target.value)}
-                className="katz-input px-2.5 py-2 rounded-xl text-white"
+                className="bitmae-input px-2.5 py-2 rounded-xl text-white"
               >
                 <option value="approved" className="bg-[#0b0d12]">Approved</option>
                 <option value="pending" className="bg-[#0b0d12]">Pending</option>
@@ -641,7 +641,7 @@ export const AdminView = () => {
               <select
                 value={kycOverrideProvider}
                 onChange={(e) => setKycOverrideProvider(e.target.value)}
-                className="katz-input px-2.5 py-2 rounded-xl text-white"
+                className="bitmae-input px-2.5 py-2 rounded-xl text-white"
               >
                 <option value="sas" className="bg-[#0b0d12]">SAS</option>
                 <option value="civic" className="bg-[#0b0d12]">Civic</option>
@@ -656,14 +656,14 @@ export const AdminView = () => {
                 onChange={(e) => setKycOverrideCountry(e.target.value.toUpperCase().slice(0, 2))}
                 placeholder="Country (SG)"
                 maxLength={2}
-                className="katz-input px-2.5 py-2 rounded-xl text-white uppercase text-center"
+                className="bitmae-input px-2.5 py-2 rounded-xl text-white uppercase text-center"
               />
               <input
                 type="text"
                 value={kycOverridePda}
                 onChange={(e) => setKycOverridePda(e.target.value)}
                 placeholder="Optional On-Chain SAS Attestation PDA..."
-                className="col-span-2 katz-input px-2.5 py-2 rounded-xl text-white tabular-nums"
+                className="col-span-2 bitmae-input px-2.5 py-2 rounded-xl text-white tabular-nums"
               />
             </div>
             <button
@@ -700,7 +700,7 @@ export const AdminView = () => {
       </div>
 
       {/* Waitlist & Private Access Gate Management */}
-      <div className="katz-card rounded-2xl p-5 space-y-5">
+      <div className="bitmae-card rounded-2xl p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-zinc-200" />
@@ -758,7 +758,7 @@ export const AdminView = () => {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Issue Invite Code + Codes Inventory */}
           <div className="lg:col-span-5 space-y-3">
-            <div className="katz-surface rounded-xl p-4 space-y-3">
+            <div className="bitmae-surface rounded-xl p-4 space-y-3">
               <div className="text-xs font-bold text-white flex items-center gap-1.5">
                 <Plus className="w-3.5 h-3.5 text-zinc-300" />
                 <span>Create Invite Code</span>
@@ -768,8 +768,8 @@ export const AdminView = () => {
                   type="text"
                   value={newInviteCode}
                   onChange={(e) => setNewInviteCode(e.target.value.toUpperCase())}
-                  placeholder="Auto (KATZ-...)"
-                  className="col-span-2 katz-input px-3 py-2 rounded-xl text-xs font-mono text-white uppercase"
+                  placeholder="Auto (BITMAE-...)"
+                  className="col-span-2 bitmae-input px-3 py-2 rounded-xl text-xs font-mono text-white uppercase"
                 />
                 <input
                   type="number"
@@ -778,14 +778,14 @@ export const AdminView = () => {
                   value={newInviteMaxUses}
                   onChange={(e) => setNewInviteMaxUses(e.target.value)}
                   placeholder="Uses"
-                  className="katz-input px-3 py-2 rounded-xl text-xs font-mono text-white text-center"
+                  className="bitmae-input px-3 py-2 rounded-xl text-xs font-mono text-white text-center"
                 />
               </div>
               <div className="grid grid-cols-3 gap-2">
                 <select
                   value={newInviteTier}
                   onChange={(e) => setNewInviteTier(e.target.value)}
-                  className="katz-input px-2.5 py-2 rounded-xl text-xs text-white"
+                  className="bitmae-input px-2.5 py-2 rounded-xl text-xs text-white"
                 >
                   <option value="GENESIS" className="bg-[#0b0d12]">GENESIS</option>
                   <option value="PRIME" className="bg-[#0b0d12]">PRIME</option>
@@ -797,7 +797,7 @@ export const AdminView = () => {
                   value={newInviteNote}
                   onChange={(e) => setNewInviteNote(e.target.value)}
                   placeholder="Optional cohort note..."
-                  className="col-span-2 katz-input px-3 py-2 rounded-xl text-xs text-white"
+                  className="col-span-2 bitmae-input px-3 py-2 rounded-xl text-xs text-white"
                 />
               </div>
               <button
@@ -828,7 +828,7 @@ export const AdminView = () => {
               </button>
             </div>
 
-            <div className="katz-surface rounded-xl p-4 space-y-2.5 max-h-72 overflow-y-auto thin-scrollbar">
+            <div className="bitmae-surface rounded-xl p-4 space-y-2.5 max-h-72 overflow-y-auto thin-scrollbar">
               <div className="flex items-center justify-between text-[11px] font-mono uppercase text-zinc-400">
                 <span>Invite Codes ({waitlistData?.codes?.length || 0})</span>
                 <span>{waitlistData?.stats?.redeemedCount || 0} Redeemed</span>
@@ -837,7 +837,7 @@ export const AdminView = () => {
                 <div className="text-xs text-zinc-500 py-4 text-center">No invite codes created yet.</div>
               ) : (
                 (waitlistData?.codes || []).map((c) => (
-                  <div key={c.code} className="katz-input rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <div key={c.code} className="bitmae-input rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="font-mono font-bold text-white truncate">{c.code}</span>
@@ -887,7 +887,7 @@ export const AdminView = () => {
           </div>
 
           {/* Ranked Waitlist Applicants */}
-          <div className="lg:col-span-7 katz-surface rounded-xl p-4 space-y-3">
+          <div className="lg:col-span-7 bitmae-surface rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between text-xs">
               <div className="flex items-center gap-2 font-bold text-white">
                 <Users className="w-3.5 h-3.5 text-zinc-300" />
@@ -905,7 +905,7 @@ export const AdminView = () => {
                 </div>
               ) : (
                 (waitlistData?.applicants || []).map((app) => (
-                  <div key={app.id} className="katz-input rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div key={app.id} className="bitmae-input rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-mono text-[11px] text-zinc-400">#{app.position}</span>

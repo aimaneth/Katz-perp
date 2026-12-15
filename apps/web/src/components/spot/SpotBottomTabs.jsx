@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 import { formatUsd, truncatePubkey } from '../../lib/format';
-import { CoinIcon } from '../ui/KatzMark';
+import { CoinIcon } from '../ui/BitmaeMark';
 import { RefreshCw } from 'lucide-react';
 
 export const SpotBottomTabs = ({
@@ -20,7 +20,7 @@ export const SpotBottomTabs = ({
   fullHeight = false,
   edgeToEdge = false
 }) => {
-  const { wallet, spotBalances } = useKatz();
+  const { wallet, spotBalances } = useBitmae();
   const [internalTab, setInternalTab] = useState('holdings');
   const tab = activeTab || internalTab;
   const setTab = onTabChange || setInternalTab;
@@ -36,7 +36,7 @@ export const SpotBottomTabs = ({
   return (
     <div
       className={`${fullHeight ? 'flex-1' : 'h-[210px] xl:h-[232px] shrink-0'} ${
-        edgeToEdge ? 'bg-[#07090d]' : 'katz-card rounded-xl'
+        edgeToEdge ? 'bg-[#07090d]' : 'bitmae-card rounded-xl'
       } flex flex-col overflow-hidden text-xs select-none`}
     >
       {/* Header Tabs matching BottomTabs h-[36px] */}
@@ -76,7 +76,7 @@ export const SpotBottomTabs = ({
               </div>
             ) : (
               <>
-                <div className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between">
+                <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <CoinIcon symbol="SOL" size="w-5 h-5" />
                     <div>
@@ -95,7 +95,7 @@ export const SpotBottomTabs = ({
                   const match = catalog.find((c) => c.mint === tok.mint);
                   const px = Number(match?.usdPrice || 0);
                   return (
-                    <div key={tok.mint} className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                    <div key={tok.mint} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <CoinIcon symbol={tok.symbol} size="w-5 h-5" logoUrl={match?.logoUrl} />
                         <div className="min-w-0">
@@ -139,7 +139,7 @@ export const SpotBottomTabs = ({
         {tab === 'limit' && (
           <div className="space-y-1.5">
             {limitOrders.map((o) => (
-              <div key={o.orderKey} className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+              <div key={o.orderKey} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
                 <div>
                   <div className="font-bold text-white">
                     {o.makingAmountUi} {o.inputSymbol} → {o.takingAmountUi} {o.outputSymbol}
@@ -169,7 +169,7 @@ export const SpotBottomTabs = ({
         {tab === 'dca' && (
           <div className="space-y-1.5">
             {dcaOrders.map((o) => (
-              <div key={o.orderKey} className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+              <div key={o.orderKey} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
                 <div>
                   <div className="font-bold text-white">
                     {o.inputSymbol} → {o.outputSymbol} (Every {Math.round((o.cycleFrequency || 3600) / 3600)}h)

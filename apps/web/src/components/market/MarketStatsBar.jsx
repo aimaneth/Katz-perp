@@ -1,9 +1,9 @@
 import React, { useState, useEffect, memo, useRef } from 'react';
-import { isDriftSupportedMarket } from '@katz/sdk';
-import { useKatz } from '../../context/KatzContext';
+import { isDriftSupportedMarket } from '@bitmae/sdk';
+import { useBitmae } from '../../context/BitmaeContext';
 import { formatPrice, formatPercent, formatCompactUsd } from '../../lib/format';
 import { MarketDropdown } from './MarketDropdown';
-import { CoinIcon } from '../ui/KatzMark';
+import { CoinIcon } from '../ui/BitmaeMark';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
 import { ChevronDown } from 'lucide-react';
 
@@ -15,7 +15,7 @@ function getHourlyFundingCountdown() {
 }
 
 export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = false }) => {
-  const { activeMarket, prices, isMainnetLive, isMainnetDrift, isMainnetJupiter, jupiterPoolInfo } = useKatz();
+  const { activeMarket, prices, isMainnetLive, isMainnetDrift, isMainnetJupiter, jupiterPoolInfo } = useBitmae();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [countdown, setCountdown] = useState(getHourlyFundingCountdown);
   const triggerRef = useRef(null);
@@ -73,7 +73,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
   return (
     <div
       className={`relative ${
-        edgeToEdge ? 'bg-[#07090d] px-3 py-2' : 'katz-card rounded-xl px-4 py-2 lg:py-0 lg:h-[52px]'
+        edgeToEdge ? 'bg-[#07090d] px-3 py-2' : 'bitmae-card rounded-xl px-4 py-2 lg:py-0 lg:h-[52px]'
       } flex items-center justify-between gap-4 shrink-0 select-none text-sm w-full z-30`}
     >
       <div className="flex items-center justify-between lg:justify-start lg:gap-5 xl:gap-7 min-w-0 w-full">

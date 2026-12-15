@@ -1,8 +1,8 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { isDriftSupportedMarket } from '@katz/sdk';
-import { useKatz } from '../../context/KatzContext';
+import { isDriftSupportedMarket } from '@bitmae/sdk';
+import { useBitmae } from '../../context/BitmaeContext';
 import { formatPrice, formatPercent, formatCompactUsd, formatPairText } from '../../lib/format';
-import { CoinIcon } from '../ui/KatzMark';
+import { CoinIcon } from '../ui/BitmaeMark';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
 import { Search } from 'lucide-react';
 
@@ -19,7 +19,7 @@ export const MarketDropdown = ({ isOpen, onClose, triggerRef = null }) => {
     isMainnetLive,
     isMainnetDrift,
     isMainnetJupiter
-  } = useKatz();
+  } = useBitmae();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState('ALL');
   const wrapRef = useRef(null);
@@ -74,9 +74,9 @@ export const MarketDropdown = ({ isOpen, onClose, triggerRef = null }) => {
   return (
     <div
       ref={wrapRef}
-      className="absolute top-12 left-0 w-[300px] sm:w-[356px] max-w-[calc(100vw-24px)] katz-panel rounded-xl p-2.5 z-[85] shadow-2xl space-y-2"
+      className="absolute top-12 left-0 w-[300px] sm:w-[356px] max-w-[calc(100vw-24px)] bitmae-panel rounded-xl p-2.5 z-[85] shadow-2xl space-y-2"
     >
-      <div className="flex items-center gap-2 katz-input px-2.5 py-1.5 rounded-lg">
+      <div className="flex items-center gap-2 bitmae-input px-2.5 py-1.5 rounded-lg">
         <Search className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
         <input
           type="text"

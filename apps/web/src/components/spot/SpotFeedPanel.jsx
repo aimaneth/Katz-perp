@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 import { createFeedPostSigned, deleteFeedPostSigned, fetchFeedPostsData, toggleFeedLikeSigned } from '../../lib/platformApi';
 import { formatUserError } from '../../lib/errors';
 import { truncatePubkey } from '../../lib/format';
@@ -15,7 +15,7 @@ function timeAgo(ts) {
 }
 
 export const SpotFeedPanel = ({ selectedToken, fullWidth = false, edgeToEdge = false }) => {
-  const { wallet, setIsConnectModalOpen, setActiveView, platformConfig, pushToast } = useKatz();
+  const { wallet, setIsConnectModalOpen, setActiveView, platformConfig, pushToast } = useBitmae();
 
   const [tab, setTab] = useState('all'); // 'all' | 'token'
   const [posts, setPosts] = useState([]);
@@ -108,7 +108,7 @@ export const SpotFeedPanel = ({ selectedToken, fullWidth = false, edgeToEdge = f
     <div
       className={`${
         fullWidth ? 'w-full flex-1' : 'w-[280px] xl:w-[296px] shrink-0'
-      } h-full ${edgeToEdge ? 'bg-[#07090d]' : 'katz-card rounded-xl'} flex flex-col text-xs select-none overflow-hidden`}
+      } h-full ${edgeToEdge ? 'bg-[#07090d]' : 'bitmae-card rounded-xl'} flex flex-col text-xs select-none overflow-hidden`}
     >
       {/* Header matching DepthLadder h-[38px] */}
       <div className="h-[38px] px-3 flex items-center justify-between gap-2 shrink-0 bg-white/[0.015]">
@@ -159,7 +159,7 @@ export const SpotFeedPanel = ({ selectedToken, fullWidth = false, edgeToEdge = f
           maxLength={360}
           rows={2}
           placeholder={`Share a ${selectedToken?.symbol || 'Spot'} setup or thesis...`}
-          className="w-full katz-input rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-zinc-500 resize-none focus:outline-none"
+          className="w-full bitmae-input rounded-lg px-2.5 py-1.5 text-[11px] text-white placeholder-zinc-500 resize-none focus:outline-none"
         />
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-0.5 rounded-lg bg-[#0e1017] p-0.5 text-[10px] font-bold">
@@ -201,7 +201,7 @@ export const SpotFeedPanel = ({ selectedToken, fullWidth = false, edgeToEdge = f
           </div>
         ) : (
           posts.map((post) => (
-            <article key={post.id} className="katz-surface rounded-xl p-2.5 space-y-1.5 text-[11px]">
+            <article key={post.id} className="bitmae-surface rounded-xl p-2.5 space-y-1.5 text-[11px]">
               <div className="flex items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="font-bold text-white truncate">

@@ -5,12 +5,12 @@ import { PerpChart } from '../components/chart/PerpChart';
 import { DepthLadder } from '../components/book/DepthLadder';
 import { OrderEntry } from '../components/order/OrderEntry';
 import { BottomTabs } from '../components/tabs/BottomTabs';
-import { useKatz } from '../context/KatzContext';
+import { useBitmae } from '../context/BitmaeContext';
 import { useViewportLayout } from '../hooks/useMediaQuery';
 import { formatPairText, formatPrice, formatPercent, formatUsd } from '../lib/format';
 
 export const TradeView = () => {
-  const { activeMarket, prices, portfolioStats, livePositions, wallet, setIsConnectModalOpen } = useKatz();
+  const { activeMarket, prices, portfolioStats, livePositions, wallet, setIsConnectModalOpen } = useBitmae();
   const { isCompactLandscape, isTabletPortrait, isDesktopWorkstation, isWideWorkstation } = useViewportLayout();
 
   const [mobileTab, setMobileTab] = useState('chart');
@@ -63,7 +63,7 @@ export const TradeView = () => {
                 <PerpChart />
                 <BottomTabs />
               </div>
-              <div className="w-[300px] shrink-0 h-full katz-card rounded-xl overflow-hidden flex flex-col">
+              <div className="w-[300px] shrink-0 h-full bitmae-card rounded-xl overflow-hidden flex flex-col">
                 <div className="h-9 grid grid-cols-3 bg-white/[0.015] shrink-0 select-none">
                   {[
                     { id: 'order', label: 'Trade' },
@@ -130,7 +130,7 @@ export const TradeView = () => {
               </div>
             </div>
             <aside className="w-[126px] shrink-0 bg-[#0b0d12]/95 p-2 flex flex-col justify-between gap-2">
-              <div className="p-2 rounded-xl katz-surface space-y-0.5 tabular-nums">
+              <div className="p-2 rounded-xl bitmae-surface space-y-0.5 tabular-nums">
                 <div className="text-[10px] text-zinc-400 truncate">{formatPairText(activeMarket)}</div>
                 <div className="text-xs font-extrabold text-white">${formatPrice(livePx)}</div>
                 <div className={`text-[10px] font-bold ${chg >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
@@ -238,7 +238,7 @@ export const TradeView = () => {
             onClick={() => setMobileSheetOpen(false)}
           >
             <div
-              className="w-full max-w-[500px] mx-auto max-h-[90dvh] katz-panel rounded-t-3xl overflow-hidden flex flex-col"
+              className="w-full max-w-[500px] mx-auto max-h-[90dvh] bitmae-panel rounded-t-3xl overflow-hidden flex flex-col"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex justify-center pt-2.5 pb-1">

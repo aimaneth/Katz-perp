@@ -1,7 +1,7 @@
-import { bytesToBase58, sortJsonKeysRecursive } from '@katz/sdk';
+import { bytesToBase58, sortJsonKeysRecursive } from '@bitmae/sdk';
 import { signOffchainMessageWithWallet } from './walletStandard';
 
-const SIWS_STORAGE_KEY = 'katz_siws_sessions_v1';
+const SIWS_STORAGE_KEY = 'bitmae_siws_sessions_v1';
 
 async function parseJsonResponse(res, fallbackMsg) {
   const ct = res?.headers?.get?.('content-type') || '';
@@ -53,14 +53,14 @@ export function clearStoredSiwsSession(walletAddress = '') {
 }
 
 /**
- * Signs a canonical KATZ_AUTH_V1 payload with the connected Solana wallet (0 SOL gas).
+ * Signs a canonical BITMAE_AUTH_V1 payload with the connected Solana wallet (0 SOL gas).
  */
 export async function buildSignedPlatformRequest({ wallet, action, payload = {} }) {
   if (!wallet?.address) {
     throw new Error('Connect a Solana wallet first.');
   }
   const timestamp = Date.now();
-  const canonical = `KATZ_AUTH_V1|${action}|${wallet.address}|${timestamp}|${JSON.stringify(
+  const canonical = `BITMAE_AUTH_V1|${action}|${wallet.address}|${timestamp}|${JSON.stringify(
     sortJsonKeysRecursive(payload || {})
   )}`;
   const msgBytes = new TextEncoder().encode(canonical);
@@ -237,7 +237,7 @@ export async function adminUpdateAccountKycSigned({ wallet, payload }) {
 }
 
 // Spot Trading APIs (with client SWR cache & in-flight deduplication)
-const SPOT_CATALOG_CACHE_KEY = 'katz_spot_catalog_swr_v1';
+const SPOT_CATALOG_CACHE_KEY = 'bitmae_spot_catalog_swr_v1';
 let spotCatalogMem = { ts: 0, payload: null };
 let spotCatalogInFlight = null;
 
@@ -405,7 +405,7 @@ export async function loginSiwsSession(wallet) {
   const signedBody = await buildSignedPlatformRequest({
     wallet,
     action: 'siws_login',
-    payload: { domain: typeof window !== 'undefined' ? window.location.host : 'katz' }
+    payload: { domain: typeof window !== 'undefined' ? window.location.host : 'bitmae' }
   });
   const res = await fetch('/api/account/session', {
     method: 'POST',
@@ -483,7 +483,7 @@ export async function linkSecondaryWalletApi({ wallet, secondaryWallet, secondar
 // Waitlist, Priority Referrals & Invite-Code Access API
 // ---------------------------------------------------------------------------
 
-const ACCESS_PASS_STORAGE_KEY = 'katz_access_pass_v1';
+const ACCESS_PASS_STORAGE_KEY = 'bitmae_access_pass_v1';
 
 export function getStoredAccessPass() {
   if (typeof localStorage === 'undefined') return null;
@@ -574,7 +574,7 @@ export async function fetchWaitlistAccessData({ token = '', wallet = '' } = {}) 
   if (wallet) params.set('wallet', wallet);
   const qs = params.toString();
   const headers = {};
-  if (token) headers['x-katz-access-token'] = token;
+  if (token) headers['x-bitmae-access-token'] = token;
   const res = await fetch(`/api/waitlist/access${qs ? `?${qs}` : ''}`, { headers });
   return parseJsonResponse(res, 'Failed to verify access gate status');
 }

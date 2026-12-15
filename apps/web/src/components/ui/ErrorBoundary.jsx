@@ -14,7 +14,7 @@ export class ErrorBoundary extends React.Component {
     if (this.state.hasError) {
       return (
         <div className="flex-1 flex items-center justify-center p-6 bg-[#07080b]">
-          <div className="katz-card rounded-2xl p-6 max-w-md w-full space-y-3 text-center">
+          <div className="bitmae-card rounded-2xl p-6 max-w-md w-full space-y-3 text-center">
             <div className="text-sm font-bold text-white">Terminal View Recovery</div>
             <p className="text-xs text-zinc-400">{this.state.message}</p>
             <button

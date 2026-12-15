@@ -1,12 +1,12 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
-import { KatzProvider, useKatz } from './context/KatzContext';
+import { BitmaeProvider, useBitmae } from './context/BitmaeContext';
 import { TopBar } from './components/layout/TopBar';
 import { GlobalBottomBar } from './components/layout/GlobalBottomBar';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { TradeView } from './views/TradeView';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ToastContainer } from './components/ui/ToastContainer';
-import { KatzMark } from './components/ui/KatzMark';
+import { BitmaeMark } from './components/ui/BitmaeMark';
 
 import {
   loadAdminView,
@@ -57,7 +57,7 @@ function MainShell() {
     setIsSessionModalOpen,
     isOffline,
     platformConfig
-  } = useKatz();
+  } = useBitmae();
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isMcpOpen, setIsMcpOpen] = useState(false);
@@ -166,7 +166,7 @@ function MainShell() {
 function SurfaceFallback() {
   return (
     <div className="h-screen h-[100dvh] w-full flex flex-col items-center justify-center bg-[#07080b] text-zinc-400 gap-3">
-      <KatzMark className="w-7 h-7 text-zinc-200 animate-pulse" />
+      <BitmaeMark className="w-7 h-7 text-zinc-200 animate-pulse" />
       <span className="text-[11px] uppercase tracking-[0.22em] font-semibold text-zinc-500">
         Verifying Access
       </span>
@@ -175,7 +175,7 @@ function SurfaceFallback() {
 }
 
 function AppRouter() {
-  const { surfaceRoute, navigateRoute, accessState, isConnectModalOpen, setIsConnectModalOpen } = useKatz();
+  const { surfaceRoute, navigateRoute, accessState, isConnectModalOpen, setIsConnectModalOpen } = useBitmae();
 
   let content = null;
   if (surfaceRoute === 'landing') {
@@ -219,8 +219,8 @@ function AppRouter() {
 
 export default function App() {
   return (
-    <KatzProvider>
+    <BitmaeProvider>
       <AppRouter />
-    </KatzProvider>
+    </BitmaeProvider>
   );
 }

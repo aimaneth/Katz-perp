@@ -7,12 +7,12 @@ import {
   computeHaircutRatio,
   deriveMarketSlabPda,
   quotePropAmm
-} from '@katz/sdk';
-import { useKatz } from '../context/KatzContext';
+} from '@bitmae/sdk';
+import { useBitmae } from '../context/BitmaeContext';
 import { formatPairText, formatPrice, formatUsd, truncatePubkey } from '../lib/format';
 
 export const SlabRiskView = () => {
-  const { activeMarket, prices, clusterConfig, onChainSync, refreshOnChainState } = useKatz();
+  const { activeMarket, prices, clusterConfig, onChainSync, refreshOnChainState } = useBitmae();
   const [slabPda, setSlabPda] = useState('Deriving...');
   const [vaultShockPct, setVaultShockPct] = useState(0);
   const [simConfBps, setSimConfBps] = useState(5);
@@ -20,13 +20,13 @@ export const SlabRiskView = () => {
 
   useEffect(() => {
     let active = true;
-    deriveMarketSlabPda(clusterConfig.katzCoreProgramId, activeMarket?.marketId || 0)
+    deriveMarketSlabPda(clusterConfig.bitmaeCoreProgramId, activeMarket?.marketId || 0)
       .then(([pda]) => {
         if (active) setSlabPda(pda);
       })
       .catch(() => {});
     return () => { active = false; };
-  }, [clusterConfig.katzCoreProgramId, activeMarket?.marketId]);
+  }, [clusterConfig.bitmaeCoreProgramId, activeMarket?.marketId]);
 
   // Solvency & Haircut H Simulator
   const simPrincipal = 1_000_000;
@@ -75,7 +75,7 @@ export const SlabRiskView = () => {
     <div className="flex-1 overflow-y-auto thin-scrollbar px-4 py-5 bg-[#07080b] select-none">
       <div className="max-w-6xl mx-auto space-y-4">
         {/* Header Summary */}
-        <div className="katz-card rounded-2xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+        <div className="bitmae-card rounded-2xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div className="space-y-1">
             <h1 className="text-lg font-extrabold text-white tracking-tight">
               Pinocchio Slab &amp; Formal Solvency Inspector
@@ -103,12 +103,12 @@ export const SlabRiskView = () => {
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Interactive Haircut Ratio H vs Abrupt ADL Simulator */}
-          <div className="katz-card rounded-2xl p-5 space-y-4">
+          <div className="bitmae-card rounded-2xl p-5 space-y-4">
             <div className="space-y-1">
               <div className="text-sm font-bold text-white">Percolator Haircut Ratio H vs Legacy ADL</div>
               <p className="text-xs text-zinc-400">
                 Simulate an extreme black-swan vault drawdown. Instead of forcibly closing hedged winners via ADL,
-                Katz enforces strict conservation: H = min(1, (Vault − Principal) / TotalPositivePnL).
+                Bitmae enforces strict conservation: H = min(1, (Vault − Principal) / TotalPositivePnL).
               </p>
             </div>
 
@@ -129,23 +129,23 @@ export const SlabRiskView = () => {
             </div>
 
             <div className="grid grid-cols-2 gap-3 tabular-nums text-xs">
-              <div className="katz-surface rounded-xl p-3 space-y-1">
+              <div className="bitmae-surface rounded-xl p-3 space-y-1">
                 <div className="text-zinc-500">Shocked Vault / Principal</div>
                 <div className="text-sm font-bold text-zinc-100">
                   {formatUsd(shockedVault, 0)} / {formatUsd(simPrincipal, 0)}
                 </div>
               </div>
-              <div className="katz-surface rounded-xl p-3 space-y-1">
+              <div className="bitmae-surface rounded-xl p-3 space-y-1">
                 <div className="text-zinc-500">Residual for PnL Pool</div>
                 <div className="text-sm font-bold text-zinc-100">{formatUsd(residual, 0)}</div>
               </div>
-              <div className="katz-surface rounded-xl p-3 space-y-1">
+              <div className="bitmae-surface rounded-xl p-3 space-y-1">
                 <div className="text-zinc-500">Haircut Ratio H</div>
                 <div className={`text-base font-extrabold ${haircutH >= 0.999 ? 'text-emerald-400' : 'text-zinc-100'}`}>
                   {haircutH.toFixed(4)} ({(haircutH * 100).toFixed(1)}%)
                 </div>
               </div>
-              <div className="katz-surface rounded-xl p-3 space-y-1">
+              <div className="bitmae-surface rounded-xl p-3 space-y-1">
                 <div className="text-zinc-500">Hedged Winners Forcibly Closed</div>
                 <div className="text-base font-extrabold text-emerald-400">
                   0% <span className="text-[11px] font-medium text-zinc-400">({formatUsd(effectiveWinnerPayout, 0)} backed)</span>
@@ -155,7 +155,7 @@ export const SlabRiskView = () => {
           </div>
 
           {/* Interactive Prop-AMM Confidence Widening & Skew Simulator */}
-          <div className="katz-card rounded-2xl p-5 space-y-4">
+          <div className="bitmae-card rounded-2xl p-5 space-y-4">
             <div className="space-y-1">
               <div className="text-sm font-bold text-white">Prop-AMM CPI Matcher (Skew + Pyth Confidence)</div>
               <p className="text-xs text-zinc-400">
@@ -197,19 +197,19 @@ export const SlabRiskView = () => {
             </div>
 
             <div className="grid grid-cols-3 gap-2.5 tabular-nums text-xs">
-              <div className="katz-surface rounded-xl p-3">
+              <div className="bitmae-surface rounded-xl p-3">
                 <div className="text-zinc-500">Prop-AMM Bid</div>
                 <div className="text-sm font-bold text-emerald-400">
                   {liveOracle > 0 ? `$${formatPrice(simQuote.bid.execPrice)}` : '—'}
                 </div>
               </div>
-              <div className="katz-surface rounded-xl p-3">
+              <div className="bitmae-surface rounded-xl p-3">
                 <div className="text-zinc-500">Oracle Mid</div>
                 <div className="text-sm font-bold text-white">
                   {liveOracle > 0 ? `$${formatPrice(liveOracle)}` : '—'}
                 </div>
               </div>
-              <div className="katz-surface rounded-xl p-3">
+              <div className="bitmae-surface rounded-xl p-3">
                 <div className="text-zinc-500">Prop-AMM Ask</div>
                 <div className="text-sm font-bold text-rose-400">
                   {liveOracle > 0 ? `$${formatPrice(simQuote.ask.execPrice)}` : '—'}
@@ -225,7 +225,7 @@ export const SlabRiskView = () => {
 
         {/* Zero-Copy POD Byte Layout & Formal Invariant Matrix */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs tabular-nums">
-          <div className="katz-card rounded-2xl p-5 space-y-3">
+          <div className="bitmae-card rounded-2xl p-5 space-y-3">
             <div className="text-sm font-bold text-white">Zero-Copy #[repr(C)] Account Architecture</div>
             <table className="w-full text-left text-[11px]">
               <thead>
@@ -239,25 +239,25 @@ export const SlabRiskView = () => {
               <tbody className="divide-y divide-white/[0.04] text-zinc-300">
                 <tr>
                   <td className="py-2 font-semibold text-white">MarketSlab (32x32 Book + 32 Fills)</td>
-                  <td className="py-2">KATZSLAB</td>
+                  <td className="py-2">BITMSLAB</td>
                   <td className="py-2">{MARKET_SLAB_SIZE} B</td>
                   <td className="py-2 text-right">8-byte BPF</td>
                 </tr>
                 <tr>
                   <td className="py-2 font-semibold text-white">MarginAccount (8 Slots + Nonce)</td>
-                  <td className="py-2">KATZMARG</td>
+                  <td className="py-2">BITMMARG</td>
                   <td className="py-2">{MARGIN_ACCOUNT_SIZE} B</td>
                   <td className="py-2 text-right">8-byte BPF</td>
                 </tr>
                 <tr>
                   <td className="py-2 font-semibold text-white">SessionKey (Zero-Withdraw)</td>
-                  <td className="py-2">KATZSESS</td>
+                  <td className="py-2">BITMSESS</td>
                   <td className="py-2">{SESSION_KEY_SIZE} B</td>
                   <td className="py-2 text-right">8-byte BPF</td>
                 </tr>
                 <tr>
                   <td className="py-2 font-semibold text-white">MatcherState (Prop-AMM)</td>
-                  <td className="py-2">KATZMTCH</td>
+                  <td className="py-2">BITMMTCH</td>
                   <td className="py-2">{MATCHER_STATE_SIZE} B</td>
                   <td className="py-2 text-right">8-byte BPF</td>
                 </tr>
@@ -265,26 +265,26 @@ export const SlabRiskView = () => {
             </table>
           </div>
 
-          <div className="katz-card rounded-2xl p-5 space-y-3">
+          <div className="bitmae-card rounded-2xl p-5 space-y-3">
             <div className="text-sm font-bold text-white">Verified Security Hardening &amp; Formal Invariants</div>
             <div className="space-y-1.5 text-[11px] text-zinc-300">
-              <div className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between">
+              <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between">
                 <span>Pyth PriceUpdateV2 owner, feed ID, Full verification, Clock &amp; 5% conf gate</span>
                 <span className="text-emerald-400 font-semibold">Hardened</span>
               </div>
-              <div className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between">
-                <span>SIMD-0075 Secp256r1 offsets + KATZ_SESSION_V1 nonce replay protection</span>
+              <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between">
+                <span>SIMD-0075 Secp256r1 offsets + BITM_SESSION_V1 nonce replay protection</span>
                 <span className="text-emerald-400 font-semibold">Hardened</span>
               </div>
-              <div className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between">
+              <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between">
                 <span>SPL / Token-2022 TransferChecked CPI + multi-collateral bad-debt waterfall</span>
                 <span className="text-emerald-400 font-semibold">Hardened</span>
               </div>
-              <div className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between">
+              <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between">
                 <span>Haircut Ratio H + 300-slot PnL warmup + cross-market margin evaluation</span>
                 <span className="text-emerald-400 font-semibold">Verified</span>
               </div>
-              <div className="katz-surface rounded-xl px-3 py-2 flex items-center justify-between">
+              <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between">
                 <span>SessionKey can_withdraw == 0 + lifetime spend cap + Self-Trade Prevention</span>
                 <span className="text-emerald-400 font-semibold">Verified</span>
               </div>
@@ -293,7 +293,7 @@ export const SlabRiskView = () => {
         </div>
 
         {/* Autonomous Keeper & On-Chain Hydration */}
-        <div className="katz-card rounded-2xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 text-xs tabular-nums">
+        <div className="bitmae-card rounded-2xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 text-xs tabular-nums">
           <div className="space-y-1">
             <div className="text-sm font-bold text-white">Autonomous Keeper &amp; On-Chain Hydration</div>
             <p className="text-zinc-400">
@@ -321,7 +321,7 @@ export const SlabRiskView = () => {
             <button
               type="button"
               onClick={refreshOnChainState}
-              className="px-3 py-2 rounded-xl katz-surface text-zinc-200 hover:text-white font-semibold cursor-pointer"
+              className="px-3 py-2 rounded-xl bitmae-surface text-zinc-200 hover:text-white font-semibold cursor-pointer"
             >
               Sync RPC
             </button>

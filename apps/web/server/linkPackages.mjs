@@ -13,14 +13,55 @@ function copyDir(src, dst) {
   fs.cpSync(src, dst, { recursive: true, force: true, dereference: true });
 }
 
+function removePathSafe(targetPath) {
+  let lstat = null;
+  try {
+    lstat = fs.lstatSync(targetPath);
+  } catch {
+    return;
+  }
+  if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
+    fs.unlinkSync(targetPath);
+  } else {
+    fs.rmSync(targetPath, { recursive: true, force: true });
+  }
+}
+
+function ensureLink(srcDir, dstDir) {
+  if (!fs.existsSync(srcDir)) return;
+  fs.mkdirSync(path.dirname(dstDir), { recursive: true });
+  let lstat = null;
+  try {
+    lstat = fs.lstatSync(dstDir);
+  } catch {}
+
+  if (lstat && lstat.isSymbolicLink()) {
+    try {
+      const resolved = fs.realpathSync(dstDir);
+      if (path.resolve(resolved) === path.resolve(srcDir)) return;
+    } catch {}
+    fs.unlinkSync(dstDir);
+  } else if (lstat && lstat.isDirectory()) {
+    fs.rmSync(dstDir, { recursive: true, force: true });
+  }
+
+  const target = process.platform === 'win32' ? srcDir : path.relative(path.dirname(dstDir), srcDir);
+  try {
+    fs.symlinkSync(target, dstDir, linkType);
+  } catch (err) {
+    if (err?.code !== 'EPERM' && err?.code !== 'ENOTSUP') throw err;
+    copyDir(srcDir, dstDir);
+  }
+}
+
 function syncFallback(pkgModules, rel) {
   fs.mkdirSync(pkgModules, { recursive: true });
   for (const mod of FALLBACK_MODULES) {
     copyDir(path.join(webModules, mod), path.join(pkgModules, mod));
   }
-  if (rel === 'packages/katz-mcp') {
-    const sdkSrc = path.join(repoRoot, 'packages/katz-sdk');
-    const sdkDst = path.join(pkgModules, '@katz/sdk');
+  if (rel === 'packages/bitmae-mcp') {
+    const sdkSrc = path.join(repoRoot, 'packages/bitmae-sdk');
+    const sdkDst = path.join(pkgModules, '@bitmae/sdk');
     fs.mkdirSync(sdkDst, { recursive: true });
     fs.copyFileSync(path.join(sdkSrc, 'package.json'), path.join(sdkDst, 'package.json'));
     copyDir(path.join(sdkSrc, 'src'), path.join(sdkDst, 'src'));
@@ -28,7 +69,12 @@ function syncFallback(pkgModules, rel) {
 }
 
 if (fs.existsSync(webModules)) {
-  for (const rel of ['packages/katz-sdk', 'packages/katz-mcp']) {
+  // Remove legacy @katz symlinks and link @bitmae/{sdk,mcp} into apps/web/node_modules
+  removePathSafe(path.join(webModules, '@katz'));
+  ensureLink(path.join(repoRoot, 'packages/bitmae-sdk'), path.join(webModules, '@bitmae/sdk'));
+  ensureLink(path.join(repoRoot, 'packages/bitmae-mcp'), path.join(webModules, '@bitmae/mcp'));
+
+  for (const rel of ['packages/bitmae-sdk', 'packages/bitmae-mcp']) {
     const pkgDir = path.join(repoRoot, rel);
     if (!fs.existsSync(pkgDir)) continue;
     const pkgModules = path.join(pkgDir, 'node_modules');

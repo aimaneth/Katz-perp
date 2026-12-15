@@ -1,4 +1,4 @@
-import { handleMcpRequest } from '@katz/mcp';
+import { handleMcpRequest } from '@bitmae/mcp';
 import {
   CORS_HEADERS,
   getActionHeaders,
@@ -147,7 +147,7 @@ async function handleApiRequest(request, env) {
   }
   if (pathname === '/api/mcp') {
     if (request.method === 'GET') {
-      return jsonResponse({ name: 'katz-perps-mcp', transport: 'streamable-http', endpoint: `${origin}/api/mcp` });
+      return jsonResponse({ name: 'bitmaes-mcp', transport: 'streamable-http', endpoint: `${origin}/api/mcp` });
     }
     const body = await request.json().catch(() => ({}));
     const result = await handleMcpRequest(body, { headers, origin, env: env || {} });
@@ -401,7 +401,7 @@ export default {
           const hit = await edgeCache.match(cacheKey).catch(() => null);
           if (hit) {
             const hitHeaders = new Headers(hit.headers);
-            hitHeaders.set('X-Katz-Cache', 'HIT');
+            hitHeaders.set('X-Bitmae-Cache', 'HIT');
             return new Response(hit.body, {
               status: hit.status,
               statusText: hit.statusText,
@@ -418,7 +418,7 @@ export default {
           (response.headers.get('cache-control') || '').includes('public')
         ) {
           const missHeaders = new Headers(response.headers);
-          missHeaders.set('X-Katz-Cache', 'MISS');
+          missHeaders.set('X-Bitmae-Cache', 'MISS');
           const outRes = new Response(response.body, {
             status: response.status,
             statusText: response.statusText,

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useKatz } from '../context/KatzContext';
+import { useBitmae } from '../context/BitmaeContext';
 import { useViewportLayout } from '../hooks/useMediaQuery';
 import { formatUserError } from '../lib/errors';
 import { formatPercent, formatPrice, formatUsd } from '../lib/format';
@@ -34,7 +34,7 @@ export const SpotView = () => {
     setActiveView,
     signAndSendRawBase64Tx,
     pushToast
-  } = useKatz();
+  } = useBitmae();
   const { isCompactLandscape, isTabletPortrait, isDesktopWorkstation, isWideWorkstation } = useViewportLayout();
 
   const [catalog, setCatalog] = useState(() => getCachedSpotCatalog());
@@ -317,7 +317,7 @@ export const SpotView = () => {
                 <SpotChart selectedToken={selectedToken} quoteToken={quoteToken} />
                 <SpotBottomTabs {...bottomTabsProps} />
               </div>
-              <div className="w-[300px] shrink-0 h-full katz-card rounded-xl overflow-hidden flex flex-col">
+              <div className="w-[300px] shrink-0 h-full bitmae-card rounded-xl overflow-hidden flex flex-col">
                 <div className="h-9 grid grid-cols-2 bg-white/[0.015] shrink-0 select-none">
                   {[
                     { id: 'order', label: 'Trade' },
@@ -379,7 +379,7 @@ export const SpotView = () => {
               </div>
             </div>
             <aside className="w-[126px] shrink-0 bg-[#0b0d12]/95 p-2 flex flex-col justify-between gap-2">
-              <div className="p-2 rounded-xl katz-surface space-y-0.5 tabular-nums">
+              <div className="p-2 rounded-xl bitmae-surface space-y-0.5 tabular-nums">
                 <div className="text-[10px] text-zinc-400 truncate">
                   {selectedToken.symbol}/{quoteToken.symbol}
                 </div>
@@ -489,7 +489,7 @@ export const SpotView = () => {
             onClick={() => setMobileSheetOpen(false)}
           >
             <div
-              className="w-full max-w-[500px] mx-auto max-h-[90dvh] katz-panel rounded-t-3xl overflow-hidden flex flex-col"
+              className="w-full max-w-[500px] mx-auto max-h-[90dvh] bitmae-panel rounded-t-3xl overflow-hidden flex flex-col"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex justify-center pt-2.5 pb-1">

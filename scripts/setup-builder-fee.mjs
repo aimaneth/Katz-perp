@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Katz Builder & Collateral Swap Fee Setup / Claim CLI (Mainnet-Beta)
+ * Bitmae Builder & Collateral Swap Fee Setup / Claim CLI (Mainnet-Beta)
  *
  * Initializes on-chain accounts required to earn protocol revenue from:
  *   1. Perpetual Builder Codes (RevenueShareAccount PDA + Subaccount 0)
@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import './load-env.mjs';
-import { SWAP_COLLATERAL_TOKENS, base58ToBytes, deriveAssociatedTokenAddress } from '../packages/katz-sdk/src/index.js';
+import { SWAP_COLLATERAL_TOKENS, base58ToBytes, deriveAssociatedTokenAddress } from '../packages/bitmae-sdk/src/index.js';
 
 const require = createRequire(import.meta.url);
 const web3 = require('../apps/web/node_modules/@solana/web3.js');
@@ -65,7 +65,7 @@ function resolveRpcUrl(cliRpc) {
 }
 
 function loadKeypair(cliPath) {
-  const filePath = cliPath || process.env.KATZ_BUILDER_KEYPAIR_PATH || '';
+  const filePath = cliPath || process.env.BITMAE_BUILDER_KEYPAIR_PATH || '';
   if (filePath) {
     const resolved = path.resolve(process.cwd(), filePath);
     if (!fs.existsSync(resolved)) {
@@ -75,7 +75,7 @@ function loadKeypair(cliPath) {
     return Keypair.fromSecretKey(Uint8Array.from(raw));
   }
 
-  const rawEnv = String(process.env.KATZ_BUILDER_PRIVATE_KEY || '').trim();
+  const rawEnv = String(process.env.BITMAE_BUILDER_PRIVATE_KEY || '').trim();
   if (rawEnv) {
     if (rawEnv.startsWith('[')) {
       return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(rawEnv)));
@@ -84,7 +84,7 @@ function loadKeypair(cliPath) {
   }
 
   throw new Error(
-    'No builder keypair configured. Set KATZ_BUILDER_KEYPAIR_PATH in .env or pass --keypair <path-to-id.json>.'
+    'No builder keypair configured. Set BITMAE_BUILDER_KEYPAIR_PATH in .env or pass --keypair <path-to-id.json>.'
   );
 }
 
@@ -144,7 +144,7 @@ async function createMinimalClient(connection, ownerPubkey, walletAdapter, hasUs
 
 function printHelp() {
   console.log(`
-Katz Builder & Collateral Swap Fee Setup CLI
+Bitmae Builder & Collateral Swap Fee Setup CLI
 
 Usage:
   node scripts/setup-builder-fee.mjs --status [--wallet <PUBKEY>]
@@ -159,11 +159,11 @@ Commands:
   --claim    Withdraw accumulated USDC builder fees from subaccount 0 to your wallet's USDC ATA.
 
 Environment Variables (root .env):
-  KATZ_BUILDER_KEYPAIR_PATH=./builder-keypair.json
-  VITE_KATZ_BUILDER_WALLET=<your-wallet-pubkey>
-  VITE_KATZ_BUILDER_FEE_TENTH_BPS=50       # 50 = 5 bps (0.05%) perp taker builder fee (max 100)
-  KATZ_SWAP_FEE_WALLET=<your-wallet-pubkey>
-  KATZ_SWAP_FEE_BPS=20                     # 20 = 0.20% collateral swap fee
+  BITMAE_BUILDER_KEYPAIR_PATH=./builder-keypair.json
+  VITE_BITMAE_BUILDER_WALLET=<your-wallet-pubkey>
+  VITE_BITMAE_BUILDER_FEE_TENTH_BPS=50       # 50 = 5 bps (0.05%) perp taker builder fee (max 100)
+  BITMAE_SWAP_FEE_WALLET=<your-wallet-pubkey>
+  BITMAE_SWAP_FEE_BPS=20                     # 20 = 0.20% collateral swap fee
   HELIUS_API_KEY=<server-only-key>         # optional, falls back to public mainnet-beta RPC
 `);
 }
@@ -216,7 +216,7 @@ async function runStatus(connection, pubkeyStr) {
     await client?.unsubscribe?.().catch(() => {});
   }
 
-  console.log('\n=== Katz Revenue Status ===');
+  console.log('\n=== Bitmae Revenue Status ===');
   console.log(`Builder Wallet        : ${ownerPubkey.toBase58()}`);
   console.log(`Subaccount 0 PDA      : ${userPda.toBase58()} (${userInfo ? 'INITIALIZED' : 'MISSING'})`);
   console.log(`RevenueShare PDA      : ${revSharePda.toBase58()} (${revInfo ? 'INITIALIZED' : 'MISSING'})`);
@@ -243,7 +243,7 @@ async function runInit(connection, kp) {
   try {
     if (!hasUser) {
       console.log('1/3 Initializing builder Cross-Margin subaccount 0...');
-      const [sig] = await client.initializeUserAccount(0, 'KatzBuilder');
+      const [sig] = await client.initializeUserAccount(0, 'BitmaeBuilder');
       console.log(`    Initialized User PDA (${userPda.toBase58()}): https://solscan.io/tx/${sig}`);
       hasUser = true;
     } else {
@@ -282,10 +282,10 @@ async function runInit(connection, kp) {
   const walletStr = ownerPubkey.toBase58();
   console.log('\nAdd these variables to your local .env AND Cloudflare Pages Environment Variables:');
   console.log(`  VITE_MAINNET_ENGINE=drift-perps`);
-  console.log(`  VITE_KATZ_BUILDER_WALLET=${walletStr}`);
-  console.log(`  VITE_KATZ_BUILDER_FEE_TENTH_BPS=50`);
-  console.log(`  KATZ_SWAP_FEE_WALLET=${walletStr}`);
-  console.log(`  KATZ_SWAP_FEE_BPS=20\n`);
+  console.log(`  VITE_BITMAE_BUILDER_WALLET=${walletStr}`);
+  console.log(`  VITE_BITMAE_BUILDER_FEE_TENTH_BPS=50`);
+  console.log(`  BITMAE_SWAP_FEE_WALLET=${walletStr}`);
+  console.log(`  BITMAE_SWAP_FEE_BPS=20\n`);
 }
 
 async function runClaim(connection, kp, rawAmount) {
@@ -342,8 +342,8 @@ async function main() {
   if (parsed.flags.has('status')) {
     let walletStr =
       parsed.values.wallet ||
-      process.env.VITE_KATZ_BUILDER_WALLET ||
-      process.env.KATZ_SWAP_FEE_WALLET ||
+      process.env.VITE_BITMAE_BUILDER_WALLET ||
+      process.env.BITMAE_SWAP_FEE_WALLET ||
       '';
     if (!walletStr) {
       const kp = loadKeypair(parsed.values.keypair);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useKatz } from '../../context/KatzContext';
+import { useBitmae } from '../../context/BitmaeContext';
 import { formatPairText, formatPrice, formatSignedUsd, formatUsd, truncatePubkey } from '../../lib/format';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
 import { copyPnlCardImage, downloadPnlCardPng, renderPnlShareCard } from '../../lib/pnlCard';
@@ -29,7 +29,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
     isMainnetDrift,
     isMainnetJupiter,
     refreshMainnetState
-  } = useKatz();
+  } = useBitmae();
 
   const [tab, setTab] = useState('positions');
   const [tpslTarget, setTpslTarget] = useState(null);
@@ -49,7 +49,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
       markPrice: pos.markPrice,
       sizeUsd: pos.notionalUsd,
       referralCode: wallet?.address || '',
-      originHost: typeof window !== 'undefined' ? window.location.host : 'katz-perp'
+      originHost: typeof window !== 'undefined' ? window.location.host : 'bitmae'
     });
     setPnlTarget(pos);
     setPnlDataUrl(imgUrl);
@@ -83,7 +83,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
   return (
     <div
       className={`${fullHeight ? 'flex-1' : 'h-[210px] xl:h-[232px] shrink-0'} ${
-        edgeToEdge ? 'bg-[#07090d]' : 'katz-card rounded-xl'
+        edgeToEdge ? 'bg-[#07090d]' : 'bitmae-card rounded-xl'
       } flex flex-col overflow-hidden text-xs select-none`}
     >
       {/* Header Tabs */}
@@ -128,7 +128,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                 {livePositions.map((pos) => (
                   <div
                     key={pos.positionId || `${pos.marketId}-${pos.isLong ? 'L' : 'S'}-m`}
-                    className="katz-surface rounded-xl p-2.5 space-y-2 text-[11px]"
+                    className="bitmae-surface rounded-xl p-2.5 space-y-2 text-[11px]"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <button
@@ -336,7 +336,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
             <>
               <div className="md:hidden space-y-2">
                 {openOrders.map((o) => (
-                  <div key={`${o.id}-m`} className="katz-surface rounded-xl p-2.5 flex items-center justify-between gap-2 text-[11px]">
+                  <div key={`${o.id}-m`} className="bitmae-surface rounded-xl p-2.5 flex items-center justify-between gap-2 text-[11px]">
                     <div className="space-y-0.5">
                       <div className="font-bold text-white flex items-center gap-1.5">
                         <MarketPairLabel market={o.pair || o.marketId} />
@@ -617,7 +617,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
       {/* TP/SL Editor Modal */}
       {tpslTarget && (
         <div className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setTpslTarget(null)}>
-          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto katz-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto bitmae-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <span className="font-bold text-white text-sm">Set TP / SL · {formatPairText(tpslTarget.pair || tpslTarget.marketId)}</span>
               <button type="button" onClick={() => setTpslTarget(null)} className="text-zinc-400 hover:text-white cursor-pointer">
@@ -631,7 +631,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                 value={tpInput}
                 onChange={(e) => setTpInput(e.target.value)}
                 placeholder="Take Profit Price ($)"
-                className="w-full katz-input px-3 py-2 rounded-lg text-white text-xs tabular-nums"
+                className="w-full bitmae-input px-3 py-2 rounded-lg text-white text-xs tabular-nums"
               />
               <input
                 type="number"
@@ -639,7 +639,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                 value={slInput}
                 onChange={(e) => setSlInput(e.target.value)}
                 placeholder="Stop Loss Price ($)"
-                className="w-full katz-input px-3 py-2 rounded-lg text-white text-xs tabular-nums"
+                className="w-full bitmae-input px-3 py-2 rounded-lg text-white text-xs tabular-nums"
               />
             </div>
             <button
@@ -659,7 +659,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
       {/* PnL Share Card Modal */}
       {pnlTarget && pnlDataUrl && (
         <div className="fixed inset-0 z-[105] bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setPnlTarget(null)}>
-          <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+          <div className="w-full max-w-xl max-h-[90dvh] overflow-y-auto thin-scrollbar bitmae-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <span className="font-bold text-white text-sm">Share PnL Card · {formatPairText(pnlTarget.pair || pnlTarget.marketId)}</span>
               <button type="button" onClick={() => setPnlTarget(null)} className="text-zinc-400 hover:text-white cursor-pointer">
@@ -675,7 +675,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
               <button
                 type="button"
                 onClick={() => {
-                  downloadPnlCardPng(pnlDataUrl, `katz-${(pnlTarget.pair || 'perp').toLowerCase()}-pnl.png`);
+                  downloadPnlCardPng(pnlDataUrl, `bitmae-${(pnlTarget.pair || 'perp').toLowerCase()}-pnl.png`);
                   pushToast('PnL Card Downloaded', `${formatPairText(pnlTarget.pair || pnlTarget.marketId)} PNG saved`, 'success');
                 }}
                 className="flex-1 py-2.5 px-3 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
@@ -693,7 +693,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                     ok ? 'success' : 'info'
                   );
                 }}
-                className="py-2.5 px-3 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="py-2.5 px-3 rounded-xl bitmae-surface text-zinc-100 hover:text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
                 <span>Copy Image</span>
@@ -701,7 +701,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
               <button
                 type="button"
                 onClick={() => copyPositionBlink(pnlTarget)}
-                className="py-2.5 px-3 rounded-xl katz-surface text-zinc-100 hover:text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="py-2.5 px-3 rounded-xl bitmae-surface text-zinc-100 hover:text-white font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Share2 className="w-3.5 h-3.5" />
                 <span>Copy Blink</span>

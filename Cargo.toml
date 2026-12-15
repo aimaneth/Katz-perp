@@ -1,16 +1,16 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/katz-math",
-    "crates/katz-matcher",
-    "crates/katz-program",
+    "crates/bitmae-math",
+    "crates/bitmae-matcher",
+    "crates/bitmae-program",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/aimaneth/Katz-perp"
+repository = "__REPO_BITMAE_PERP_URL__"
 
 [workspace.dependencies]
 bytemuck = { version = "1.22", features = ["derive"] }

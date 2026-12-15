@@ -6,8 +6,8 @@ import {
   isDriftSupportedMarket,
   isJupiterSupportedMarket,
   quotePropAmm
-} from '@katz/sdk';
-import { useKatz } from '../../context/KatzContext';
+} from '@bitmae/sdk';
+import { useBitmae } from '../../context/BitmaeContext';
 import { formatCompactUsd, formatPairText, formatPrice, formatUsd } from '../../lib/format';
 import { SlidersHorizontal, Zap } from 'lucide-react';
 
@@ -46,7 +46,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     switchClusterMode,
     jupiterPoolInfo,
     mainnetBalances
-  } = useKatz();
+  } = useBitmae();
 
   const [isLong, setIsLong] = useState(initialSide);
   const [orderType, setOrderType] = useState('Market'); // 'Market' | 'Limit'
@@ -235,7 +235,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
   return (
     <aside
       className={`${
-        embedded || isSheet ? 'w-full' : 'w-[310px] xl:w-[324px] shrink-0 h-full katz-card rounded-xl'
+        embedded || isSheet ? 'w-full' : 'w-[310px] xl:w-[324px] shrink-0 h-full bitmae-card rounded-xl'
       } flex flex-col select-none overflow-hidden text-xs`}
     >
       {/* Top Controls: Engine / Margin Mode / Leverage / Session */}
@@ -269,13 +269,13 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                 <button
                   type="button"
                   onClick={() => updateMarketMarginMode(activeMarket.id, activeMarketLeverage.isCross)}
-                  className="h-8 px-2.5 rounded-lg katz-surface text-[11px] font-semibold text-zinc-200 hover:text-white cursor-pointer"
+                  className="h-8 px-2.5 rounded-lg bitmae-surface text-[11px] font-semibold text-zinc-200 hover:text-white cursor-pointer"
                   title="Toggle Cross vs Isolated Margin"
                 >
                   {activeMarketLeverage.isCross ? 'Cross' : 'Isolated'}
                 </button>
               ) : (
-                <div className="h-8 px-2.5 rounded-lg katz-surface text-[11px] font-semibold text-zinc-200 flex items-center flex-1 min-w-0">
+                <div className="h-8 px-2.5 rounded-lg bitmae-surface text-[11px] font-semibold text-zinc-200 flex items-center flex-1 min-w-0">
                   <span className="truncate">Isolated Pool</span>
                 </div>
               )}
@@ -283,7 +283,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                 <button
                   type="button"
                   onClick={() => setIsSessionModalOpen(true)}
-                  className={`h-8 px-2.5 rounded-lg katz-surface font-semibold flex-1 flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                  className={`h-8 px-2.5 rounded-lg bitmae-surface font-semibold flex-1 flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                     mainnetDelegate.active ? 'text-emerald-400 bg-white/[0.08]' : 'text-zinc-400 hover:text-white'
                   }`}
                   title="Zero-Gas 1-Click Agent Key"
@@ -296,7 +296,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                 type="button"
                 onClick={() => setShowLevModal((v) => !v)}
                 disabled={!isMainnetSupported}
-                className="h-8 px-3 rounded-lg katz-surface text-zinc-100 hover:text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer tabular-nums disabled:opacity-50"
+                className="h-8 px-3 rounded-lg bitmae-surface text-zinc-100 hover:text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer tabular-nums disabled:opacity-50"
               >
                 <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
                 <span>{Math.min(maxLev, lev)}x</span>
@@ -309,7 +309,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               <button
                 type="button"
                 onClick={() => updateMarketLeverage(activeMarket.id, lev, !activeMarketLeverage.isCross)}
-                className="h-8 rounded-lg katz-surface text-zinc-200 hover:text-white font-semibold cursor-pointer"
+                className="h-8 rounded-lg bitmae-surface text-zinc-200 hover:text-white font-semibold cursor-pointer"
               >
                 {activeMarketLeverage.isCross ? 'Cross' : 'Isolated'}
               </button>
@@ -317,7 +317,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               <button
                 type="button"
                 onClick={() => setShowLevModal((v) => !v)}
-                className="h-8 rounded-lg katz-surface text-zinc-100 hover:text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer tabular-nums"
+                className="h-8 rounded-lg bitmae-surface text-zinc-100 hover:text-white font-bold flex items-center justify-center gap-1.5 cursor-pointer tabular-nums"
               >
                 <SlidersHorizontal className="w-3 h-3 text-zinc-400" />
                 <span>{lev}x</span>
@@ -326,7 +326,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               <button
                 type="button"
                 onClick={() => setIsSessionModalOpen(true)}
-                className={`h-8 rounded-lg katz-surface font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                className={`h-8 rounded-lg bitmae-surface font-semibold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                   sessionKey.active ? 'text-white bg-white/[0.08]' : 'text-zinc-400 hover:text-white'
                 }`}
                 title="1-Click Trade-Only SessionKey"
@@ -366,7 +366,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
 
         {/* Inline Leverage Selector */}
         {showLevModal && (
-          <div className="absolute top-12 left-3 right-3 katz-panel rounded-xl p-3 z-50 space-y-2.5 shadow-2xl">
+          <div className="absolute top-12 left-3 right-3 bitmae-panel rounded-xl p-3 z-50 space-y-2.5 shadow-2xl">
             <div className="flex items-center justify-between">
               <span className="font-bold text-white">Adjust Leverage</span>
               <span className="font-extrabold text-zinc-100 tabular-nums">{draftLev}x</span>
@@ -404,7 +404,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
 
       {isMainnetEngine && !isMainnetSupported ? (
         <div className="flex-1 p-3.5 flex flex-col justify-between space-y-4">
-          <div className="katz-surface rounded-xl p-3.5 space-y-2.5">
+          <div className="bitmae-surface rounded-xl p-3.5 space-y-2.5">
             <div className="text-xs font-bold text-white">
               {isMainnetJupiter && isDriftMarket
                 ? `${formatPairText(activeMarket)} Trades on Cross-Margin Book`
@@ -431,7 +431,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                 <button
                   type="button"
                   onClick={() => switchClusterMode('devnet')}
-                  className="w-full py-2.5 rounded-xl katz-surface hover:bg-white/[0.08] text-zinc-100 font-bold text-xs cursor-pointer transition-colors"
+                  className="w-full py-2.5 rounded-xl bitmae-surface hover:bg-white/[0.08] text-zinc-100 font-bold text-xs cursor-pointer transition-colors"
                 >
                   Switch to Devnet · Beta
                 </button>
@@ -439,7 +439,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               <button
                 type="button"
                 onClick={() => setActiveMarketId('SOL-PERP')}
-                className="w-full py-2 rounded-xl katz-surface text-zinc-200 hover:text-white font-semibold text-xs cursor-pointer transition-colors"
+                className="w-full py-2 rounded-xl bitmae-surface text-zinc-200 hover:text-white font-semibold text-xs cursor-pointer transition-colors"
               >
                 Trade SOL/USDC on Mainnet
               </button>
@@ -494,7 +494,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
             type="button"
             onClick={() => setIsLong(true)}
             className={`py-2.5 rounded-xl font-extrabold uppercase tracking-wider cursor-pointer transition-colors ${
-              isLong ? 'bg-emerald-500 text-zinc-950' : 'katz-surface text-zinc-400 hover:text-white'
+              isLong ? 'bg-emerald-500 text-zinc-950' : 'bitmae-surface text-zinc-400 hover:text-white'
             }`}
           >
             Buy / Long
@@ -503,7 +503,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
             type="button"
             onClick={() => setIsLong(false)}
             className={`py-2.5 rounded-xl font-extrabold uppercase tracking-wider cursor-pointer transition-colors ${
-              !isLong ? 'bg-rose-500 text-white' : 'katz-surface text-zinc-400 hover:text-white'
+              !isLong ? 'bg-rose-500 text-white' : 'bitmae-surface text-zinc-400 hover:text-white'
             }`}
           >
             Sell / Short
@@ -541,7 +541,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
         {/* Limit Price + TIF */}
         {orderType === 'Limit' && (
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between katz-input px-3 py-2.5 rounded-xl">
+            <div className="flex items-center justify-between bitmae-input px-3 py-2.5 rounded-xl">
               <span className="text-zinc-400 shrink-0">Limit Price</span>
               <input
                 type="number"
@@ -585,7 +585,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
 
         {/* Size Input */}
         <div className="space-y-1">
-          <div className="flex items-center justify-between katz-input px-3 py-2.5 rounded-xl">
+          <div className="flex items-center justify-between bitmae-input px-3 py-2.5 rounded-xl">
             <span className="text-zinc-400 shrink-0">Size</span>
             <input
               type="number"
@@ -632,7 +632,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                 type="button"
                 onClick={() => handleSlider(pct)}
                 className={`py-1 rounded-lg text-[10px] font-semibold cursor-pointer ${
-                  sliderPct === pct ? 'bg-white/[0.12] text-white' : 'katz-surface text-zinc-400 hover:text-white'
+                  sliderPct === pct ? 'bg-white/[0.12] text-white' : 'bitmae-surface text-zinc-400 hover:text-white'
                 }`}
               >
                 {pct}%
@@ -695,7 +695,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               value={tpInput}
               onChange={(e) => setTpInput(e.target.value)}
               placeholder="Take Profit $"
-              className="katz-input px-2.5 py-2 rounded-lg text-xs text-white placeholder-zinc-500 tabular-nums"
+              className="bitmae-input px-2.5 py-2 rounded-lg text-xs text-white placeholder-zinc-500 tabular-nums"
             />
             <input
               type="number"
@@ -703,7 +703,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               value={slInput}
               onChange={(e) => setSlInput(e.target.value)}
               placeholder="Stop Loss $"
-              className="katz-input px-2.5 py-2 rounded-lg text-xs text-white placeholder-zinc-500 tabular-nums"
+              className="bitmae-input px-2.5 py-2 rounded-lg text-xs text-white placeholder-zinc-500 tabular-nums"
             />
           </div>
         )}
@@ -713,7 +713,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
             <button
               type="button"
               onClick={() => openDepositModal('deposit')}
-              className="w-full py-2.5 rounded-xl katz-surface border border-white/[0.1] hover:bg-white/[0.08] text-zinc-100 font-bold text-xs cursor-pointer transition-colors"
+              className="w-full py-2.5 rounded-xl bitmae-surface border border-white/[0.1] hover:bg-white/[0.08] text-zinc-100 font-bold text-xs cursor-pointer transition-colors"
             >
               Deposit USDC ($10 Min) to Trade
             </button>
@@ -843,7 +843,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
 
         {/* Execution Benchmark Comparison (Devnet Beta only) */}
         {!isMainnetEngine && venueCompare && (
-          <div className="katz-surface rounded-xl p-2.5 space-y-1.5 text-[10px] tabular-nums">
+          <div className="bitmae-surface rounded-xl p-2.5 space-y-1.5 text-[10px] tabular-nums">
             <div className="flex items-center justify-between text-zinc-400">
               <span className="font-semibold text-zinc-200">
                 Execution Compare (${Math.round(venueCompare.sizeUsd).toLocaleString()})
@@ -866,9 +866,9 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               ))}
             </div>
             <div className="flex items-center justify-between pt-1 border-t border-white/[0.04] text-zinc-400">
-              <span>Best Route: <strong className="text-zinc-200">{venueCompare.bestVenue === 'Katz Slab' ? 'Katz Slab' : 'Ext Benchmark'}</strong></span>
+              <span>Best Route: <strong className="text-zinc-200">{venueCompare.bestVenue === 'Bitmae Slab' ? 'Bitmae Slab' : 'Ext Benchmark'}</strong></span>
               <span className="text-zinc-300">
-                {venueCompare.katzVsDriftUsd > 0 ? `Katz saves $${venueCompare.katzVsDriftUsd.toFixed(2)} vs benchmark` : 'Live quote'}
+                {venueCompare.bitmaeVsDriftUsd > 0 ? `Bitmae saves $${venueCompare.bitmaeVsDriftUsd.toFixed(2)} vs benchmark` : 'Live quote'}
               </span>
             </div>
           </div>

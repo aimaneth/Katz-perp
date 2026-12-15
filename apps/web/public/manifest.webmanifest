@@ -1,7 +1,7 @@
 {
-  "name": "Katz Perps",
-  "short_name": "Katz",
-  "description": "Solana-native perpetual futures & bounded outcome trading terminal.",
+  "name": "Bitmae",
+  "short_name": "Bitmae",
+  "description": "One Solana terminal for 63 USDC cross-margin perpetuals, wallet spot swaps, limit orders, recurring DCA, and tokenized equities.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#07080b",

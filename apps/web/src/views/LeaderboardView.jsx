@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useKatz } from '../context/KatzContext';
+import { useBitmae } from '../context/BitmaeContext';
 import { fetchLeaderboardData } from '../lib/platformApi';
 import { formatCompactUsd, formatPercent, formatSignedUsd, truncatePubkey } from '../lib/format';
 import { Award, ChevronDown, RefreshCw, ShieldCheck, Trophy } from 'lucide-react';
@@ -25,7 +25,7 @@ export const LeaderboardView = () => {
     platformConfig,
     syncTraderLeaderboardStats,
     pushToast
-  } = useKatz();
+  } = useBitmae();
 
   const [windowKey, setWindowKey] = useState('7d');
   const [sortKey, setSortKey] = useState('points');
@@ -99,7 +99,7 @@ export const LeaderboardView = () => {
     <div className="flex-1 overflow-y-auto thin-scrollbar px-4 py-5 bg-[#07080b] select-none pb-20 sm:pb-6">
       <div className="max-w-6xl mx-auto space-y-4">
         {/* Top Hero & Sync Control */}
-        <div className="katz-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="bitmae-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Trophy className="w-5 h-5 text-amber-400" />
@@ -122,7 +122,7 @@ export const LeaderboardView = () => {
               onChange={(e) => setHandleInput(e.target.value)}
               placeholder="Optional trader alias..."
               maxLength={24}
-              className="katz-input px-3 py-2 rounded-xl text-white placeholder-zinc-500 w-44"
+              className="bitmae-input px-3 py-2 rounded-xl text-white placeholder-zinc-500 w-44"
             />
             <button
               type="button"
@@ -137,7 +137,7 @@ export const LeaderboardView = () => {
         </div>
 
         {/* My Rank & VIP Tier Progress Card */}
-        <div className="katz-card rounded-2xl p-4 space-y-3 text-xs tabular-nums">
+        <div className="bitmae-card rounded-2xl p-4 space-y-3 text-xs tabular-nums">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <div className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold flex items-center gap-1.5">
@@ -222,7 +222,7 @@ export const LeaderboardView = () => {
         {visibleTraders.length >= 1 && (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 tabular-nums">
             {visibleTraders.slice(0, 3).map((t, idx) => (
-              <div key={t.wallet} className="katz-card rounded-2xl p-4 space-y-2 border border-white/[0.07]">
+              <div key={t.wallet} className="bitmae-card rounded-2xl p-4 space-y-2 border border-white/[0.07]">
                 <div className="flex items-center justify-between">
                   <span className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
                     idx === 0
@@ -268,7 +268,7 @@ export const LeaderboardView = () => {
                 type="button"
                 onClick={() => setWindowKey(w.id)}
                 className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                  windowKey === w.id ? 'bg-white/[0.12] text-white' : 'katz-surface text-zinc-400 hover:text-white'
+                  windowKey === w.id ? 'bg-white/[0.12] text-white' : 'bitmae-surface text-zinc-400 hover:text-white'
                 }`}
               >
                 {w.label}
@@ -281,7 +281,7 @@ export const LeaderboardView = () => {
                 type="button"
                 onClick={() => setSortKey(s.id)}
                 className={`px-2.5 py-1.5 rounded-lg font-semibold cursor-pointer ${
-                  sortKey === s.id ? 'bg-white/[0.12] text-white' : 'katz-surface text-zinc-400 hover:text-white'
+                  sortKey === s.id ? 'bg-white/[0.12] text-white' : 'bitmae-surface text-zinc-400 hover:text-white'
                 }`}
               >
                 {s.label}
@@ -294,12 +294,12 @@ export const LeaderboardView = () => {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter wallet or tier..."
-            className="katz-input px-3 py-1.5 rounded-xl text-white placeholder-zinc-500 sm:w-52"
+            className="bitmae-input px-3 py-1.5 rounded-xl text-white placeholder-zinc-500 sm:w-52"
           />
         </div>
 
         {/* Rankings Table / Empty / Mobile Cards */}
-        <div className="katz-card rounded-2xl overflow-hidden">
+        <div className="bitmae-card rounded-2xl overflow-hidden">
           {loading ? (
             <div className="p-8 text-center text-xs text-zinc-500">Loading leaderboard rankings...</div>
           ) : visibleTraders.length === 0 ? (

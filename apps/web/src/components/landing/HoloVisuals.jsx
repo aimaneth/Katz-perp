@@ -151,7 +151,7 @@ export const HoloSkylineCanvas = ({ theme = 'dark', className = '' }) => {
 };
 
 /**
- * Breathing geometric Katz emblem rendered in a precision halftone dot grid.
+ * Breathing geometric Bitmae emblem rendered in a precision halftone dot grid.
  */
 export const HoloEmblemCanvas = ({ theme = 'dark', size = 148, className = '' }) => {
   const canvasRef = useRef(null);
@@ -169,31 +169,17 @@ export const HoloEmblemCanvas = ({ theme = 'dark', size = 148, className = '' })
     canvas.height = size * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 11x11 bitmap mask forming a balanced monochrome K monolith inside circular aura
-    const mask = [
-      '00011111000',
-      '01110001110',
-      '11001001011',
-      '11001010011',
-      '10001100001',
-      '10001100001',
-      '10001100001',
-      '11001010011',
-      '11001001011',
-      '01110001110',
-      '00011111000'
-    ];
-    // Refine interior K silhouette
-    const kPoints = (gx, gy) => {
+    // 11x11 grid forming a balanced monochrome geometric B inside circular aura
+    const gridN = 11;
+    const bPoints = (gx, gy) => {
       const cx = gx - 5;
       const cy = gy - 5;
       const ringDist = Math.sqrt(cx * cx + cy * cy);
       if (ringDist >= 4.4 && ringDist <= 5.25) return 0.72;
       if (gx === 3 && gy >= 2 && gy <= 8) return 1;
-      if (gx === 4 && Math.abs(gy - 5) <= 1) return 0.95;
-      if (gx === 5 && (gy === 3 || gy === 4 || gy === 6 || gy === 7)) return 0.95;
-      if (gx === 6 && (gy === 2 || gy === 3 || gy === 7 || gy === 8)) return 1;
-      if (gx === 7 && (gy === 2 || gy === 8)) return 0.88;
+      if ((gy === 2 || gy === 8) && gx >= 4 && gx <= 6) return 1;
+      if (gy === 5 && gx >= 4 && gx <= 6) return 0.96;
+      if (gx === 7 && (gy === 3 || gy === 4 || gy === 6 || gy === 7)) return 0.96;
       if (ringDist < 4.2) return 0.14;
       return 0;
     };
@@ -202,13 +188,12 @@ export const HoloEmblemCanvas = ({ theme = 'dark', size = 148, className = '' })
     const draw = (time) => {
       ctx.clearRect(0, 0, size, size);
       const t = reduceMotion ? 0 : time * 0.0018;
-      const gridN = mask.length;
       const pad = 16;
       const cell = (size - pad * 2) / (gridN - 1);
 
       for (let gy = 0; gy < gridN; gy++) {
         for (let gx = 0; gx < gridN; gx++) {
-          const weight = kPoints(gx, gy);
+          const weight = bPoints(gx, gy);
           if (weight <= 0) continue;
           const wave = 0.74 + 0.26 * Math.sin(t + gx * 0.42 + gy * 0.31);
           const alpha = Math.min(0.96, weight * wave);
@@ -244,14 +229,14 @@ export const HoloEmblemCanvas = ({ theme = 'dark', size = 148, className = '' })
     <canvas
       ref={canvasRef}
       style={{ width: size, height: size }}
-      aria-label="Katz monochrome dot-matrix emblem"
+      aria-label="Bitmae monochrome dot-matrix emblem"
       className={`select-none ${className}`}
     />
   );
 };
 
 /**
- * Monochrome dot-matrix breakdown of Katz's real Perps & Spot market coverage.
+ * Monochrome dot-matrix breakdown of Bitmae's real Perps & Spot market coverage.
  */
 export const HoloMarketsMatrix = ({ perpCount = 63, spotCount = 32 }) => {
   const perpGroups = [
@@ -269,7 +254,7 @@ export const HoloMarketsMatrix = ({ perpCount = 63, spotCount = 32 }) => {
   ];
 
   return (
-    <div className="katz-recessed rounded-2xl p-4 sm:p-5 space-y-4">
+    <div className="bitmae-recessed rounded-2xl p-4 sm:p-5 space-y-4">
       <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.16em] text-zinc-400 font-semibold">
         <span>Real Terminal Market Coverage</span>
         <span className="tabular-nums text-zinc-300">
@@ -279,7 +264,7 @@ export const HoloMarketsMatrix = ({ perpCount = 63, spotCount = 32 }) => {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         {/* Perps Matrix */}
-        <div className="katz-holo-card rounded-xl p-4 space-y-3" onPointerMove={handleHoloPointerMove}>
+        <div className="bitmae-holo-card rounded-xl p-4 space-y-3" onPointerMove={handleHoloPointerMove}>
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-bold text-white tracking-wide">Cross-Margin Perps</span>
             <span className="text-zinc-300 font-mono tabular-nums">USDC Margin</span>
@@ -310,7 +295,7 @@ export const HoloMarketsMatrix = ({ perpCount = 63, spotCount = 32 }) => {
         </div>
 
         {/* Wallet Spot Matrix */}
-        <div className="katz-recessed rounded-xl p-4 space-y-3">
+        <div className="bitmae-recessed rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-bold text-white tracking-wide">Wallet-Native Spot</span>
             <span className="text-zinc-400 font-mono tabular-nums">Self-Custody</span>
@@ -369,7 +354,7 @@ export const HoloFeeTierMatrix = ({
   const tiers = Array.isArray(feeTiers) && feeTiers.length ? feeTiers.slice(0, 5) : FALLBACK_FEE_TIERS;
 
   return (
-    <div className="katz-recessed rounded-2xl p-4 sm:p-5 space-y-4">
+    <div className="bitmae-recessed rounded-2xl p-4 sm:p-5 space-y-4">
       <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.16em] text-zinc-400 font-semibold">
         <span>Live Fee Tiers &amp; Rewards</span>
         <span className="tabular-nums text-zinc-300">
@@ -378,7 +363,7 @@ export const HoloFeeTierMatrix = ({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-        <div className="katz-holo-card rounded-xl p-4 space-y-2.5" onPointerMove={handleHoloPointerMove}>
+        <div className="bitmae-holo-card rounded-xl p-4 space-y-2.5" onPointerMove={handleHoloPointerMove}>
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-bold text-white">5 Volume Tiers</span>
             <span className="font-mono text-zinc-400 tabular-nums">Perp / Swap / Pts</span>
@@ -413,25 +398,25 @@ export const HoloFeeTierMatrix = ({
           </div>
         </div>
 
-        <div className="katz-recessed rounded-xl p-4 space-y-2.5">
+        <div className="bitmae-recessed rounded-xl p-4 space-y-2.5">
           <div className="flex items-center justify-between text-[11px]">
             <span className="font-bold text-white">Account &amp; Referrals</span>
             <span className="font-mono text-zinc-400 tabular-nums">Live Rules</span>
           </div>
           <div className="grid grid-cols-2 gap-2.5 pt-1">
-            <div className="katz-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
+            <div className="bitmae-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
               <div className="text-base font-bold font-mono tabular-nums text-white">{kickbackPct}%</div>
               <div className="text-[10px] text-zinc-400">Referrer Kickback</div>
             </div>
-            <div className="katz-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
+            <div className="bitmae-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
               <div className="text-base font-bold font-mono tabular-nums text-white">{inviteeDiscountPct}%</div>
               <div className="text-[10px] text-zinc-400">Invitee Fee Discount</div>
             </div>
-            <div className="katz-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
+            <div className="bitmae-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
               <div className="text-base font-bold font-mono tabular-nums text-white">7 Days</div>
               <div className="text-[10px] text-zinc-400">SIWS Session Auth</div>
             </div>
-            <div className="katz-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
+            <div className="bitmae-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
               <div className="text-base font-bold font-mono tabular-nums text-white">DeFi</div>
               <div className="text-[10px] text-zinc-400">Multi-Wallet Account</div>
             </div>
@@ -443,7 +428,7 @@ export const HoloFeeTierMatrix = ({
 };
 
 /**
- * Interactive 3-step monochrome terminal flow diagram matching Katz's actual execution path.
+ * Interactive 3-step monochrome terminal flow diagram matching Bitmae's actual execution path.
  */
 export const HoloPortfolioDiagram = ({ activeStep = 0 }) => {
   const nodes = [
@@ -471,7 +456,7 @@ export const HoloPortfolioDiagram = ({ activeStep = 0 }) => {
   ];
 
   return (
-    <div className="katz-recessed rounded-2xl p-5 sm:p-6 space-y-4">
+    <div className="bitmae-recessed rounded-2xl p-5 sm:p-6 space-y-4">
       <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.16em] text-zinc-400 font-semibold">
         <span>Modular Flow Topology</span>
         <span className="tabular-nums text-zinc-300">Step {nodes[activeStep]?.step || '01'} Active</span>
@@ -487,7 +472,7 @@ export const HoloPortfolioDiagram = ({ activeStep = 0 }) => {
                 onPointerMove={handleHoloPointerMove}
                 className={`rounded-xl p-4 transition-all duration-300 flex items-center justify-between gap-4 ${
                   active
-                    ? 'katz-holo-card shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_16px_40px_-14px_rgba(0,0,0,0.85)]'
+                    ? 'bitmae-holo-card shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_16px_40px_-14px_rgba(0,0,0,0.85)]'
                     : 'bg-white/[0.025] opacity-60'
                 }`}
               >

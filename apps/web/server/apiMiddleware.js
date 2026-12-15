@@ -1,4 +1,4 @@
-import { handleMcpRequest } from '@katz/mcp';
+import { handleMcpRequest } from '@bitmae/mcp';
 import {
   CORS_HEADERS,
   getActionHeaders,
@@ -92,7 +92,7 @@ async function readNodeBody(req) {
   }
 }
 
-export function katzApiVitePlugin() {
+export function bitmaeApiVitePlugin() {
   let resolvedEnv = { ...process.env };
 
   function attachMiddleware(server) {
@@ -396,7 +396,7 @@ export function katzApiVitePlugin() {
             res.writeHead(200, { 'content-type': 'application/json', ...CORS_HEADERS });
             res.end(
               JSON.stringify({
-                name: 'katz-perps-mcp',
+                name: 'bitmaes-mcp',
                 transport: 'streamable-http',
                 endpoint: `${origin}/api/mcp`
               })
@@ -566,7 +566,7 @@ export function katzApiVitePlugin() {
   }
 
   return {
-    name: 'katz-api-middleware',
+    name: 'bitmae-api-middleware',
     async configResolved(config) {
       try {
         const { loadEnv } = await import('vite');

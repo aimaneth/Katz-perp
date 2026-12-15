@@ -7,8 +7,8 @@ import {
   LineSeries,
   LineStyle
 } from 'lightweight-charts';
-import { fetchMarketCandles } from '@katz/sdk';
-import { useKatz } from '../../context/KatzContext';
+import { fetchMarketCandles } from '@bitmae/sdk';
+import { useBitmae } from '../../context/BitmaeContext';
 import { calcBollingerBands, calcEMA, calcVWAP } from '../../lib/chartIndicators';
 import { formatPairText, formatPrice } from '../../lib/format';
 import { CandlestickChart, LineChart as LineChartIcon, Activity, Maximize2, Minimize2, Pencil, RefreshCw } from 'lucide-react';
@@ -50,7 +50,7 @@ function getPriceFormat(price) {
 }
 
 export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
-  const { activeMarket, prices, livePositions, openOrders, theme, apiAvailable } = useKatz();
+  const { activeMarket, prices, livePositions, openOrders, theme, apiAvailable } = useBitmae();
   const containerRef = useRef(null);
   const chartRef = useRef(null);
   const mainSeriesRef = useRef(null);
@@ -406,8 +406,8 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
   return (
     <div
       className={`${
-        isFullscreen ? 'fixed inset-2 z-[90] katz-panel rounded-2xl' : 'flex-1 min-w-0 h-full'
-      } ${edgeToEdge ? 'bg-[#07090d]' : 'katz-card rounded-xl'} flex flex-col overflow-hidden select-none relative`}
+        isFullscreen ? 'fixed inset-2 z-[90] bitmae-panel rounded-2xl' : 'flex-1 min-w-0 h-full'
+      } ${edgeToEdge ? 'bg-[#07090d]' : 'bitmae-card rounded-xl'} flex flex-col overflow-hidden select-none relative`}
     >
       {/* Chart Toolbar */}
       <div className="h-[38px] px-3 flex items-center justify-between gap-2 bg-white/[0.015] shrink-0 text-xs">
@@ -446,7 +446,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
               <span className="hidden sm:inline">Indicators</span>
             </button>
             {showIndicatorsMenu && (
-              <div className="absolute top-8 left-0 w-44 katz-panel rounded-xl p-2 z-50 space-y-1 shadow-2xl">
+              <div className="absolute top-8 left-0 w-44 bitmae-panel rounded-xl p-2 z-50 space-y-1 shadow-2xl">
                 {[
                   { id: 'ema9', label: 'EMA 9' },
                   { id: 'ema21', label: 'EMA 21' },
@@ -533,7 +533,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
           <div ref={containerRef} className="w-full h-full relative" />
           {!candlesLoading && (hasEmptyCandles || candlesError) && (
             <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-auto">
-              <div className="katz-panel rounded-2xl px-5 py-4 text-center space-y-2.5 max-w-xs">
+              <div className="bitmae-panel rounded-2xl px-5 py-4 text-center space-y-2.5 max-w-xs">
                 <div className="text-xs font-extrabold text-white">
                   {formatPairText(activeMarket)} Chart Unavailable
                 </div>

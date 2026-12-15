@@ -6,7 +6,7 @@ import {
   formatPacificaStep,
   getPacificaMarketBySymbol,
   preparePacificaMessage
-} from '@katz/sdk';
+} from '@bitmae/sdk';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -14,7 +14,7 @@ import {
   signOffchainMessageWithWallet
 } from './walletStandard';
 
-const AGENT_STORAGE_PREFIX = 'katz_pacifica_agent_v1:';
+const AGENT_STORAGE_PREFIX = 'bitmae_pacifica_agent_v1:';
 const DEFAULT_EXPIRY_WINDOW = 5000;
 
 export function resolvePacificaBuilderConfig(override = {}) {

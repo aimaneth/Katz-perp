@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Live Verification Probe for Katz Infrastructure (zero secret leakage):
+ * Live Verification Probe for Bitmae Infrastructure (zero secret leakage):
  * - Helius Devnet & Mainnet RPCs (+ getPriorityFeeEstimate)
  * - OrbitFlare RPC + WebSocket (API key verification, genesis hash cluster + RTT)
  * - MagicBlock Ephemeral Rollups (Devnet slot & latency)
@@ -10,15 +10,15 @@
 
 import './load-env.mjs';
 import {
-  KATZ_MARKETS,
-  KatzTransport,
+  BITMAE_MARKETS,
+  BitmaeTransport,
   PYTH_RECEIVER_PROGRAM_ID,
   fetchGlobalTickerStats,
   fetchMainnetVenueSnapshots,
   fetchMarketCandlesWithSource,
   fetchPythOnChainPrices,
   isLiveDeployedProgram
-} from '../packages/katz-sdk/src/index.js';
+} from '../packages/bitmae-sdk/src/index.js';
 
 const GENESIS_TO_CLUSTER = {
   EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG: 'devnet',
@@ -138,7 +138,7 @@ async function probeWsEndpoint(label, wsUrl) {
   });
 }
 
-const activeCluster = process.env.KATZ_CLUSTER || process.env.VITE_SOLANA_CLUSTER || 'devnet';
+const activeCluster = process.env.BITMAE_CLUSTER || process.env.VITE_SOLANA_CLUSTER || 'devnet';
 const heliusKey = (process.env.VITE_HELIUS_API_KEY || '').trim();
 const heliusDevUrl = heliusKey ? `https://devnet.helius-rpc.com/?api-key=${heliusKey}` : '';
 const heliusMainUrl = heliusKey
@@ -151,10 +151,10 @@ const orbitRpc = appendOrbitKey(rawOrbitRpc, orbitApiKey);
 const orbitWs = appendOrbitKey(rawOrbitWs, orbitApiKey);
 const erRpc = (process.env.VITE_MAGICBLOCK_ER_RPC_URL || 'https://devnet-as.magicblock.app').trim();
 
-console.log('=== Katz Live RPC & Market Telemetry Check ===');
-console.log(`Active KATZ_CLUSTER : ${activeCluster}`);
-console.log(`Core Program ID     : ${process.env.VITE_KATZ_PROGRAM_ID || 'placeholder'} (${isLiveDeployedProgram(process.env.VITE_KATZ_PROGRAM_ID) ? 'LIVE' : 'PLACEHOLDER'})`);
-console.log(`Matcher Program ID  : ${process.env.VITE_KATZ_MATCHER_PROGRAM_ID || 'placeholder'}\n`);
+console.log('=== Bitmae Live RPC & Market Telemetry Check ===');
+console.log(`Active BITMAE_CLUSTER : ${activeCluster}`);
+console.log(`Core Program ID     : ${process.env.VITE_BITMAE_PROGRAM_ID || 'placeholder'} (${isLiveDeployedProgram(process.env.VITE_BITMAE_PROGRAM_ID) ? 'LIVE' : 'PLACEHOLDER'})`);
+console.log(`Matcher Program ID  : ${process.env.VITE_BITMAE_MATCHER_PROGRAM_ID || 'placeholder'}\n`);
 
 console.log('1. Solana RPC & Stream Lanes:');
 const devHelius = await probeRpcEndpoint('Helius Devnet  ', heliusDevUrl);
@@ -169,17 +169,17 @@ const orbitInfo = await probeRpcEndpoint('OrbitFlare RPC ', orbitRpc);
 await probeWsEndpoint('OrbitFlare WS  ', orbitWs);
 if (orbitInfo && !orbitInfo.ok && String(orbitInfo.error || '').includes('missing API key')) {
   console.log('  [HINT] OrbitFlare needs your license key: add VITE_ORBITFLARE_API_KEY=<key> (or append ?api_key=<key> to VITE_ORBITFLARE_RPC_URL/WS_URL).');
-  console.log('         Until added, Katz automatically routes Devnet reads to Helius Devnet safely (zero 401 failures).');
+  console.log('         Until added, Bitmae automatically routes Devnet reads to Helius Devnet safely (zero 401 failures).');
 } else if (orbitInfo?.ok && orbitInfo.cluster !== activeCluster) {
-  console.log(`  [HINT] OrbitFlare RPC is on '${orbitInfo.cluster}' while KATZ_CLUSTER='${activeCluster}'.`);
+  console.log(`  [HINT] OrbitFlare RPC is on '${orbitInfo.cluster}' while BITMAE_CLUSTER='${activeCluster}'.`);
 }
 await probeRpcEndpoint('MagicBlock ER  ', erRpc);
 
 console.log('\n2. Solana On-Chain Pyth PriceUpdateV2 Accounts (Mainnet Push Oracles):');
 if (heliusMainUrl) {
   try {
-    const onChain = await fetchPythOnChainPrices(KATZ_MARKETS, heliusMainUrl);
-    for (const m of KATZ_MARKETS.filter((x) => x.marketKind === 0)) {
+    const onChain = await fetchPythOnChainPrices(BITMAE_MARKETS, heliusMainUrl);
+    for (const m of BITMAE_MARKETS.filter((x) => x.marketKind === 0)) {
       const p = onChain[m.id];
       if (p) {
         const ownerOk = p.owner === PYTH_RECEIVER_PROGRAM_ID ? 'rec5..ok' : p.owner;
@@ -199,11 +199,11 @@ if (heliusMainUrl) {
 
 console.log('\n3. Fused Global Ticker Feed (Pyth L1 + OKX SWAP + Hyperliquid L1):');
 try {
-  const fused = await fetchGlobalTickerStats(KATZ_MARKETS, {
+  const fused = await fetchGlobalTickerStats(BITMAE_MARKETS, {
     solanaRpcUrl: heliusMainUrl,
     pythApiKey: process.env.PYTH_API_KEY || ''
   });
-  for (const m of KATZ_MARKETS.filter((x) => x.marketKind === 0)) {
+  for (const m of BITMAE_MARKETS.filter((x) => x.marketKind === 0)) {
     const u = fused[m.id];
     if (u) {
       const chg = Number.isFinite(u.change24h) ? `${u.change24h >= 0 ? '+' : ''}${u.change24h}%` : 'n/a';
@@ -221,7 +221,7 @@ try {
 
 console.log('\n4. Live OHLCV Candles (Global Cascade):');
 for (const sym of ['SOL-PERP', 'BTC-PERP', 'HYPE-PERP']) {
-  const m = KATZ_MARKETS.find((x) => x.id === sym);
+  const m = BITMAE_MARKETS.find((x) => x.id === sym);
   const { source, candles } = await fetchMarketCandlesWithSource(m, '1h', 60);
   const last = candles[candles.length - 1];
   console.log(`  [OK]   ${sym.padEnd(10)} | source=${source.padEnd(16)} | bars=${candles.length} | latestClose=$${last?.close}`);
@@ -233,9 +233,9 @@ console.log(
   `  [OK]   source=${venues.source} | SOL last=$${venues.drift['SOL-PERP']?.lastPrice ?? 'n/a'} | spread=${venues.drift['SOL-PERP']?.spreadBps}bps | 1hFunding=${venues.drift['SOL-PERP']?.funding1hPct}%`
 );
 
-const transport = new KatzTransport(activeCluster, {
-  katzCoreProgramId: process.env.KATZ_PROGRAM_ID || process.env.VITE_KATZ_PROGRAM_ID || '',
-  katzMatcherProgramId: process.env.KATZ_MATCHER_PROGRAM_ID || process.env.VITE_KATZ_MATCHER_PROGRAM_ID || '',
+const transport = new BitmaeTransport(activeCluster, {
+  bitmaeCoreProgramId: process.env.BITMAE_PROGRAM_ID || process.env.VITE_BITMAE_PROGRAM_ID || '',
+  bitmaeMatcherProgramId: process.env.BITMAE_MATCHER_PROGRAM_ID || process.env.VITE_BITMAE_MATCHER_PROGRAM_ID || '',
   heliusApiKey: heliusKey,
   heliusRpcUrl: process.env.VITE_HELIUS_RPC_URL || '',
   orbitflareRpcUrl: rawOrbitRpc,

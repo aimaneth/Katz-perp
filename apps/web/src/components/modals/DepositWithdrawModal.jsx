@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { resolveSwapToken } from '@katz/sdk';
-import { useKatz } from '../../context/KatzContext';
+import { resolveSwapToken } from '@bitmae/sdk';
+import { useBitmae } from '../../context/BitmaeContext';
 import { formatUsd } from '../../lib/format';
 import { ArrowDownUp, RefreshCw, X } from 'lucide-react';
-import { CoinIcon } from '../ui/KatzMark';
+import { CoinIcon } from '../ui/BitmaeMark';
 
 export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }) => {
   const {
@@ -24,7 +24,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
     isMainnetJupiter,
     setMainnetVenue,
     refreshMainnetState
-  } = useKatz();
+  } = useBitmae();
 
   const [tab, setTab] = useState(initialTab);
   const [asset, setAsset] = useState('USDC');
@@ -183,7 +183,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
       <div className="fixed inset-0 z-[110] bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={onClose}>
         <div
           onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
+          className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar bitmae-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
         >
           <div className="flex items-center justify-between">
             <span className="text-sm font-extrabold text-white">Connected Mainnet Wallet</span>
@@ -212,7 +212,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
 
           {tab === 'swap' ? (
             <form onSubmit={submitMainForm} className="space-y-3">
-              <div className="katz-surface rounded-xl p-3 space-y-2">
+              <div className="bitmae-surface rounded-xl p-3 space-y-2">
                 <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
                   <span>Pay Asset</span>
                   <button
@@ -235,7 +235,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                       if (val === swapTo) setSwapTo(swapFrom);
                       setSwapFrom(val);
                     }}
-                    className="katz-input px-2.5 py-2 rounded-lg text-white font-bold text-xs cursor-pointer"
+                    className="bitmae-input px-2.5 py-2 rounded-lg text-white font-bold text-xs cursor-pointer"
                   >
                     {['SOL', 'USDC', 'jitoSOL'].map((sym) => (
                       <option key={sym} value={sym} className="bg-[#0e1017] text-white">{sym}</option>
@@ -247,7 +247,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                     required
                     value={swapAmount}
                     onChange={(e) => setSwapAmount(e.target.value)}
-                    className="katz-input px-3 py-2 rounded-lg text-white font-bold text-sm text-right w-full tabular-nums"
+                    className="bitmae-input px-3 py-2 rounded-lg text-white font-bold text-sm text-right w-full tabular-nums"
                   />
                 </div>
               </div>
@@ -256,14 +256,14 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                 <button
                   type="button"
                   onClick={flipSwapPair}
-                  className="p-1.5 rounded-lg katz-surface text-zinc-300 hover:text-white cursor-pointer"
+                  className="p-1.5 rounded-lg bitmae-surface text-zinc-300 hover:text-white cursor-pointer"
                   title="Flip swap assets"
                 >
                   <ArrowDownUp className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              <div className="katz-surface rounded-xl p-3 space-y-2">
+              <div className="bitmae-surface rounded-xl p-3 space-y-2">
                 <div className="flex items-center justify-between text-[11px] text-zinc-400">
                   <span>Receive Estimate</span>
                   <span>Wallet: {walletBalanceFor(swapTo).toFixed(4)} {swapTo}</span>
@@ -276,13 +276,13 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                       if (val === swapFrom) setSwapFrom(swapTo);
                       setSwapTo(val);
                     }}
-                    className="katz-input px-2.5 py-2 rounded-lg text-white font-bold text-xs cursor-pointer"
+                    className="bitmae-input px-2.5 py-2 rounded-lg text-white font-bold text-xs cursor-pointer"
                   >
                     {['USDC', 'SOL', 'jitoSOL'].map((sym) => (
                       <option key={sym} value={sym} className="bg-[#0e1017] text-white">{sym}</option>
                     ))}
                   </select>
-                  <div className="katz-input px-3 py-2 rounded-lg text-zinc-100 font-bold text-sm text-right w-full tabular-nums">
+                  <div className="bitmae-input px-3 py-2 rounded-lg text-zinc-100 font-bold text-sm text-right w-full tabular-nums">
                     {swapQuoteLoading ? 'Quoting...' : outReadable > 0 ? outReadable.toFixed(swapTo === 'USDC' ? 2 : 5) : '—'}
                   </div>
                 </div>
@@ -308,7 +308,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                   { sym: 'SOL', amt: collateral.sol, usd: collateral.sol * solPx },
                   { sym: 'jitoSOL', amt: collateral.jitosol, usd: collateral.jitosol * jitoPx }
                 ].map((row) => (
-                  <div key={row.sym} className="katz-surface rounded-xl p-3 flex items-center justify-between">
+                  <div key={row.sym} className="bitmae-surface rounded-xl p-3 flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <CoinIcon symbol={row.sym} size="w-5 h-5" />
                       <span className="font-bold text-white">{row.sym}</span>
@@ -340,7 +340,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
       <form
         onSubmit={submitMainForm}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
+        className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar bitmae-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
       >
         <div className="flex items-center justify-between">
           <span className="text-sm font-extrabold text-white">
@@ -371,7 +371,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
 
         {tab === 'swap' && isMainnetDrift ? (
           <div className="space-y-3">
-            <div className="katz-surface rounded-xl p-3 space-y-2">
+            <div className="bitmae-surface rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
                 <span>Pay From Wallet</span>
                 <button
@@ -394,7 +394,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                     if (val === swapTo) setSwapTo(swapFrom);
                     setSwapFrom(val);
                   }}
-                  className="katz-input px-2.5 py-2 rounded-lg text-white font-bold text-xs cursor-pointer"
+                  className="bitmae-input px-2.5 py-2 rounded-lg text-white font-bold text-xs cursor-pointer"
                 >
                   {['SOL', 'USDC', 'jitoSOL'].map((sym) => (
                     <option key={sym} value={sym} className="bg-[#0e1017] text-white">{sym}</option>
@@ -407,7 +407,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                   value={swapAmount}
                   onChange={(e) => setSwapAmount(e.target.value)}
                   placeholder="0.00"
-                  className="katz-input px-3 py-2 rounded-lg text-white font-bold text-sm text-right w-full tabular-nums"
+                  className="bitmae-input px-3 py-2 rounded-lg text-white font-bold text-sm text-right w-full tabular-nums"
                 />
               </div>
             </div>
@@ -416,14 +416,14 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
               <button
                 type="button"
                 onClick={flipSwapPair}
-                className="p-1.5 rounded-lg katz-surface text-zinc-300 hover:text-white cursor-pointer"
+                className="p-1.5 rounded-lg bitmae-surface text-zinc-300 hover:text-white cursor-pointer"
                 title="Flip assets"
               >
                 <ArrowDownUp className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <div className="katz-surface rounded-xl p-3 space-y-2">
+            <div className="bitmae-surface rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between text-[11px] text-zinc-400 tabular-nums">
                 <span>Receive Into Wallet</span>
                 <span>Wallet: {walletBalanceFor(swapTo).toFixed(4)} {swapTo}</span>
@@ -436,13 +436,13 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                     if (val === swapFrom) setSwapFrom(swapTo);
                     setSwapTo(val);
                   }}
-                  className="katz-input px-2.5 py-2 rounded-lg text-white font-bold text-xs cursor-pointer"
+                  className="bitmae-input px-2.5 py-2 rounded-lg text-white font-bold text-xs cursor-pointer"
                 >
                   {['USDC', 'SOL', 'jitoSOL'].map((sym) => (
                     <option key={sym} value={sym} className="bg-[#0e1017] text-white">{sym}</option>
                   ))}
                 </select>
-                <div className="katz-input px-3 py-2 rounded-lg text-zinc-100 font-bold text-sm text-right w-full tabular-nums flex items-center justify-end gap-1.5">
+                <div className="bitmae-input px-3 py-2 rounded-lg text-zinc-100 font-bold text-sm text-right w-full tabular-nums flex items-center justify-end gap-1.5">
                   {swapQuoteLoading && <RefreshCw className="w-3 h-3 animate-spin text-zinc-400" />}
                   <span>
                     {swapQuoteLoading
@@ -455,7 +455,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
               </div>
             </div>
 
-            <div className="katz-surface rounded-xl p-3 space-y-1.5 text-[11px] text-zinc-400 tabular-nums">
+            <div className="bitmae-surface rounded-xl p-3 space-y-1.5 text-[11px] text-zinc-400 tabular-nums">
               <div className="flex items-center justify-between">
                 <span>Max Slippage</span>
                 <div className="flex items-center gap-1">
@@ -505,7 +505,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
         ) : (
           <>
             {isMainnetDrift ? (
-              <div className="katz-surface rounded-xl p-3 flex items-center justify-between gap-2">
+              <div className="bitmae-surface rounded-xl p-3 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <CoinIcon symbol="USDC" size="w-6 h-6" />
                   <div>
@@ -529,7 +529,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                     type="button"
                     onClick={() => setAsset(sym)}
                     className={`py-2 px-2 rounded-xl font-bold cursor-pointer ${
-                      asset === sym ? 'bg-zinc-100 text-zinc-950' : 'katz-surface text-zinc-300'
+                      asset === sym ? 'bg-zinc-100 text-zinc-950' : 'bitmae-surface text-zinc-300'
                     }`}
                   >
                     <div className="flex items-center justify-center gap-1.5">
@@ -568,7 +568,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder={isMainnetDrift ? (tab === 'deposit' ? 'Min 10.00 USDC' : 'Over 1.00 USDC') : asset === 'USDC' ? '100.00' : '0.50'}
-                className="w-full katz-input px-3 py-2.5 rounded-xl text-white font-bold text-sm tabular-nums"
+                className="w-full bitmae-input px-3 py-2.5 rounded-xl text-white font-bold text-sm tabular-nums"
               />
               {isMainnetDrift && (
                 tab === 'deposit' ? (
@@ -578,7 +578,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                         key={usd}
                         type="button"
                         onClick={() => setAmount(usd.toFixed(2))}
-                        className="py-1 rounded-lg katz-surface text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                        className="py-1 rounded-lg bitmae-surface text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
                       >
                         ${usd}
                       </button>
@@ -586,7 +586,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                     <button
                       type="button"
                       onClick={() => setAmount(availableForCurrentTab > 0 ? String(Number(availableForCurrentTab.toFixed(2))) : '0')}
-                      className="py-1 rounded-lg katz-surface text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                      className="py-1 rounded-lg bitmae-surface text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
                     >
                       Max
                     </button>
@@ -601,7 +601,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
                           const val = (availableForCurrentTab * pct) / 100;
                           setAmount(val > 0 ? String(Number(val.toFixed(2))) : '0');
                         }}
-                        className="py-1 rounded-lg katz-surface text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
+                        className="py-1 rounded-lg bitmae-surface text-[10px] font-semibold text-zinc-300 hover:text-white cursor-pointer"
                       >
                         {pct}%
                       </button>
@@ -636,7 +636,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
               )}
 
               {isMainnetDrift && tab === 'deposit' && availableForCurrentTab < 10 && (
-                <div className="katz-surface rounded-xl p-2.5 space-y-1.5 text-[10px]">
+                <div className="bitmae-surface rounded-xl p-2.5 space-y-1.5 text-[10px]">
                   <div className="text-zinc-400">
                     Wallet has <strong className="text-zinc-200">{availableForCurrentTab.toFixed(2)} USDC</strong> (minimum $10.00 for Cross-Margin).
                   </div>
@@ -665,7 +665,7 @@ export const DepositWithdrawModal = ({ isOpen, onClose, initialTab = 'deposit' }
               )}
             </div>
 
-            <div className="katz-surface rounded-xl p-3 space-y-1 text-[11px] text-zinc-400 tabular-nums">
+            <div className="bitmae-surface rounded-xl p-3 space-y-1 text-[11px] text-zinc-400 tabular-nums">
               {isMainnetDrift ? (
                 <>
                   <div className="flex justify-between">

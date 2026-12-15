@@ -18,11 +18,11 @@ import {
   Wallet,
   Zap
 } from 'lucide-react';
-import { useKatz } from '../context/KatzContext';
+import { useBitmae } from '../context/BitmaeContext';
 import { fetchWaitlistStatsData, joinWaitlistApi } from '../lib/platformApi';
 import { formatCompactUsd, formatPairText, formatPrice, truncatePubkey } from '../lib/format';
 import { formatUserError } from '../lib/errors';
-import { KatzMark } from '../components/ui/KatzMark';
+import { BitmaeMark } from '../components/ui/BitmaeMark';
 import {
   HoloFeeTierMatrix,
   HoloMarketsMatrix,
@@ -42,7 +42,7 @@ const PASS_CARDS = [
     perk: 'Immediate genesis queue onboarding across 63 perps and wallet spot.',
     presetRole: 'Trader',
     presetVol: '$100K',
-    cardClass: 'katz-holo-pass-obsidian',
+    cardClass: 'bitmae-holo-pass-obsidian',
     rotateClass: 'md:-rotate-3 md:translate-y-4'
   },
   {
@@ -54,7 +54,7 @@ const PASS_CARDS = [
     perk: 'Lower builder fees plus 20% referral kickbacks & priority wave.',
     presetRole: 'Market Maker',
     presetVol: '$10M',
-    cardClass: 'katz-holo-pass-titanium',
+    cardClass: 'bitmae-holo-pass-titanium',
     rotateClass: 'md:z-10 md:-translate-y-2'
   },
   {
@@ -66,7 +66,7 @@ const PASS_CARDS = [
     perk: 'Zero platform builder/swap fees, multi-wallet sync & priority pass.',
     presetRole: 'Institutional',
     presetVol: '$100M',
-    cardClass: 'katz-holo-pass-platinum',
+    cardClass: 'bitmae-holo-pass-platinum',
     rotateClass: 'md:rotate-3 md:translate-y-4'
   }
 ];
@@ -109,7 +109,7 @@ const ARCH_STEPS = [
   {
     num: '03',
     title: 'Earn Tiers & Share',
-    desc: 'Scale volume from 5 bps down to 0 bps, earn 20% referral kickbacks, and share verified trades on the Katz Feed.'
+    desc: 'Scale volume from 5 bps down to 0 bps, earn 20% referral kickbacks, and share verified trades on the Bitmae Feed.'
   }
 ];
 
@@ -133,7 +133,7 @@ export const LandingView = () => {
     platformConfig,
     waitlistRefCode,
     pushToast
-  } = useKatz();
+  } = useBitmae();
 
   const [archStep, setArchStep] = useState(0);
   const [waitlistStats, setWaitlistStats] = useState({
@@ -266,9 +266,9 @@ export const LandingView = () => {
   };
 
   return (
-    <div className="h-full w-full overflow-y-auto overflow-x-hidden thin-scrollbar katz-landing-shell selection:bg-white selection:text-zinc-950">
+    <div className="h-full w-full overflow-y-auto overflow-x-hidden thin-scrollbar bitmae-landing-shell selection:bg-white selection:text-zinc-950">
       {/* Frosted Borderless Navigation */}
-      <header className="sticky top-0 z-40 katz-holo-nav">
+      <header className="sticky top-0 z-40 bitmae-holo-nav">
         <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-8">
             <button
@@ -276,8 +276,8 @@ export const LandingView = () => {
               onClick={() => scrollToEl('hero-section')}
               className="flex items-center gap-2.5 cursor-pointer group"
             >
-              <KatzMark className="w-5 h-5 text-white group-hover:scale-105 transition-transform" />
-              <span className="font-extrabold text-[15px] tracking-tight text-white">Katz</span>
+              <BitmaeMark className="w-5 h-5 text-white group-hover:scale-105 transition-transform" />
+              <span className="font-extrabold text-[15px] tracking-tight text-white">Bitmae</span>
               <span className="hidden sm:inline-block px-2 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-[0.14em] bg-white/[0.07] text-zinc-300">
                 Mainnet Beta
               </span>
@@ -319,7 +319,7 @@ export const LandingView = () => {
             <button
               type="button"
               onClick={toggleTheme}
-              className="w-8 h-8 rounded-lg katz-recessed flex items-center justify-center text-zinc-400 hover:text-white transition-colors cursor-pointer"
+              className="w-8 h-8 rounded-lg bitmae-recessed flex items-center justify-center text-zinc-400 hover:text-white transition-colors cursor-pointer"
               aria-label="Toggle color theme"
             >
               {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
@@ -364,7 +364,7 @@ export const LandingView = () => {
 
         <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8 space-y-14">
           <div className="max-w-3xl mx-auto text-center space-y-6">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full katz-recessed text-[11px] font-mono uppercase tracking-[0.18em] text-zinc-300">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bitmae-recessed text-[11px] font-mono uppercase tracking-[0.18em] text-zinc-300">
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
               <span>
                 {waitlistStats.gateEnabled === false
@@ -389,7 +389,7 @@ export const LandingView = () => {
                 <button
                   type="button"
                   onClick={handleOpenTerminal}
-                  className="katz-chamfer-btn px-7 py-3.5 text-xs sm:text-sm font-extrabold uppercase tracking-[0.12em] flex items-center gap-2 cursor-pointer"
+                  className="bitmae-chamfer-btn px-7 py-3.5 text-xs sm:text-sm font-extrabold uppercase tracking-[0.12em] flex items-center gap-2 cursor-pointer"
                 >
                   <Terminal className="w-4 h-4" />
                   <span>Enter Trading Terminal</span>
@@ -399,7 +399,7 @@ export const LandingView = () => {
                 <button
                   type="button"
                   onClick={() => scrollToEl('waitlist-section')}
-                  className="katz-chamfer-btn px-7 py-3.5 text-xs sm:text-sm font-extrabold uppercase tracking-[0.12em] flex items-center gap-2 cursor-pointer"
+                  className="bitmae-chamfer-btn px-7 py-3.5 text-xs sm:text-sm font-extrabold uppercase tracking-[0.12em] flex items-center gap-2 cursor-pointer"
                 >
                   <span>Request Private Access</span>
                   <ArrowRight className="w-4 h-4" />
@@ -409,7 +409,7 @@ export const LandingView = () => {
               <button
                 type="button"
                 onClick={() => navigateRoute('waitlist')}
-                className="katz-chamfer-btn-subtle px-6 py-3.5 text-xs sm:text-sm font-bold uppercase tracking-[0.1em] flex items-center gap-2 cursor-pointer"
+                className="bitmae-chamfer-btn-subtle px-6 py-3.5 text-xs sm:text-sm font-bold uppercase tracking-[0.1em] flex items-center gap-2 cursor-pointer"
               >
                 <KeyRound className="w-3.5 h-3.5" />
                 <span>{accessState.granted ? 'View Gate Status' : 'Have an Invite Code'}</span>
@@ -439,7 +439,7 @@ export const LandingView = () => {
                     type="button"
                     onClick={() => handleSelectMarketToTrade(m.id)}
                     onPointerMove={handleHoloPointerMove}
-                    className="katz-holo-card rounded-2xl p-4 text-left cursor-pointer group flex flex-col justify-between gap-3"
+                    className="bitmae-holo-card rounded-2xl p-4 text-left cursor-pointer group flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div>
@@ -511,7 +511,7 @@ export const LandingView = () => {
                   <span className="text-[10px] font-mono uppercase tracking-[0.2em] opacity-70">
                     {card.badge}
                   </span>
-                  <KatzMark className="w-4 h-4 opacity-80" />
+                  <BitmaeMark className="w-4 h-4 opacity-80" />
                 </div>
 
                 <div className="space-y-1.5 py-4">
@@ -553,13 +553,13 @@ export const LandingView = () => {
                 recurring DCA directly from your connected wallet.
               </p>
               <div className="grid grid-cols-2 gap-3 pt-2">
-                <div className="katz-recessed rounded-xl p-3.5">
+                <div className="bitmae-recessed rounded-xl p-3.5">
                   <div className="text-lg font-bold font-mono tabular-nums text-white">
                     {markets.length || 63} Markets
                   </div>
                   <div className="text-[11px] text-zinc-500">Cross-Margin Perps</div>
                 </div>
-                <div className="katz-recessed rounded-xl p-3.5">
+                <div className="bitmae-recessed rounded-xl p-3.5">
                   <div className="text-lg font-bold font-mono tabular-nums text-white">32+ Spot</div>
                   <div className="text-[11px] text-zinc-500">Stocks, Stables &amp; SPL</div>
                 </div>
@@ -587,16 +587,16 @@ export const LandingView = () => {
                 Volume compresses fees down to zero.
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
-                Every filled perpetual and spot order feeds Katz&apos;s live 5-tier leaderboard
+                Every filled perpetual and spot order feeds Bitmae&apos;s live 5-tier leaderboard
                 engine—cutting platform builder and swap fees while multiplying season points up to
                 3.0x under one multi-wallet SIWS account.
               </p>
               <div className="grid grid-cols-2 gap-3 pt-2">
-                <div className="katz-recessed rounded-xl p-3.5">
+                <div className="bitmae-recessed rounded-xl p-3.5">
                   <div className="text-lg font-bold font-mono tabular-nums text-white">5 → 0 bps</div>
                   <div className="text-[11px] text-zinc-500">Bronze to Diamond Perps</div>
                 </div>
-                <div className="katz-recessed rounded-xl p-3.5">
+                <div className="bitmae-recessed rounded-xl p-3.5">
                   <div className="text-lg font-bold font-mono tabular-nums text-white">
                     {platformConfig?.referralKickbackPct ?? 20}% / {platformConfig?.referralInviteeDiscountPct ?? 10}%
                   </div>
@@ -635,9 +635,9 @@ export const LandingView = () => {
                 <div
                   key={item.title}
                   onPointerMove={handleHoloPointerMove}
-                  className="katz-holo-card rounded-2xl p-5 space-y-3"
+                  className="bitmae-holo-card rounded-2xl p-5 space-y-3"
                 >
-                  <div className="w-9 h-9 rounded-lg katz-recessed flex items-center justify-center text-white">
+                  <div className="w-9 h-9 rounded-lg bitmae-recessed flex items-center justify-center text-white">
                     <Icon className="w-4 h-4" />
                   </div>
                   <h4 className="text-sm font-bold text-white">{item.title}</h4>
@@ -657,7 +657,7 @@ export const LandingView = () => {
               03 // System Architecture
             </span>
             <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white">
-              How Katz works.
+              How Bitmae works.
             </h2>
           </div>
 
@@ -672,7 +672,7 @@ export const LandingView = () => {
                     onClick={() => setArchStep(idx)}
                     onPointerMove={handleHoloPointerMove}
                     className={`w-full text-left rounded-2xl p-5 cursor-pointer transition-all ${
-                      active ? 'katz-holo-card' : 'katz-recessed opacity-65 hover:opacity-90'
+                      active ? 'bitmae-holo-card' : 'bitmae-recessed opacity-65 hover:opacity-90'
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1.5">
@@ -702,11 +702,11 @@ export const LandingView = () => {
         <div className="max-w-4xl mx-auto px-4 sm:px-8">
           <div
             onPointerMove={handleHoloPointerMove}
-            className="katz-holo-card rounded-3xl p-6 sm:p-10 space-y-8"
+            className="bitmae-holo-card rounded-3xl p-6 sm:p-10 space-y-8"
           >
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div className="space-y-2">
-                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full katz-recessed text-[10px] font-mono uppercase tracking-[0.18em] text-zinc-300">
+                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bitmae-recessed text-[10px] font-mono uppercase tracking-[0.18em] text-zinc-300">
                   <Lock className="w-3 h-3" />
                   <span>Early Access Qualification</span>
                 </div>
@@ -720,7 +720,7 @@ export const LandingView = () => {
               </div>
 
               {waitlistStats.totalApplicants > 0 && (
-                <div className="katz-recessed rounded-xl px-4 py-2.5 text-right shrink-0">
+                <div className="bitmae-recessed rounded-xl px-4 py-2.5 text-right shrink-0">
                   <div className="text-lg font-bold font-mono tabular-nums text-white">
                     {waitlistStats.totalApplicants.toLocaleString()}
                   </div>
@@ -732,7 +732,7 @@ export const LandingView = () => {
             </div>
 
             {manualRefCode && !submission && (
-              <div className="katz-recessed rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs">
+              <div className="bitmae-recessed rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs">
                 <div className="flex items-center gap-2 text-zinc-300">
                   <Sparkles className="w-3.5 h-3.5 text-white shrink-0" />
                   <span>
@@ -752,7 +752,7 @@ export const LandingView = () => {
 
             {submission ? (
               /* Confirmation Metallic Receipt Card */
-              <div className="katz-holo-pass-titanium rounded-2xl p-6 sm:p-8 space-y-6 relative overflow-hidden">
+              <div className="bitmae-holo-pass-titanium rounded-2xl p-6 sm:p-8 space-y-6 relative overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div className="space-y-1">
                     <span className="text-[10px] font-mono uppercase tracking-[0.2em] opacity-75">
@@ -849,7 +849,7 @@ export const LandingView = () => {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="desk@institution.xyz"
-                      className="w-full katz-recessed rounded-xl px-4 py-3 text-sm text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/25"
+                      className="w-full bitmae-recessed rounded-xl px-4 py-3 text-sm text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/25"
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -861,7 +861,7 @@ export const LandingView = () => {
                       value={twitterHandle}
                       onChange={(e) => setTwitterHandle(e.target.value)}
                       placeholder="@handle (optional)"
-                      className="w-full katz-recessed rounded-xl px-4 py-3 text-sm text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/25"
+                      className="w-full bitmae-recessed rounded-xl px-4 py-3 text-sm text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/25"
                     />
                   </div>
                 </div>
@@ -878,7 +878,7 @@ export const LandingView = () => {
                         value={applicantWallet}
                         onChange={(e) => setApplicantWallet(e.target.value)}
                         placeholder="Optional Solana address..."
-                        className="flex-1 katz-recessed rounded-xl px-4 py-3 text-xs sm:text-sm font-mono text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/25"
+                        className="flex-1 bitmae-recessed rounded-xl px-4 py-3 text-xs sm:text-sm font-mono text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/25"
                       />
                       <button
                         type="button"
@@ -898,8 +898,8 @@ export const LandingView = () => {
                       type="text"
                       value={manualRefCode}
                       onChange={(e) => setManualRefCode(e.target.value.toUpperCase())}
-                      placeholder="KZ-XXXXXX"
-                      className="w-full katz-recessed rounded-xl px-4 py-3 text-xs sm:text-sm font-mono uppercase text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/25"
+                      placeholder="BM-XXXXXX"
+                      className="w-full bitmae-recessed rounded-xl px-4 py-3 text-xs sm:text-sm font-mono uppercase text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/25"
                     />
                   </div>
                 </div>
@@ -920,7 +920,7 @@ export const LandingView = () => {
                           className={`py-2.5 px-3 rounded-xl text-xs font-semibold cursor-pointer transition-all ${
                             active
                               ? 'bg-zinc-100 text-zinc-950 font-bold shadow-[0_6px_20px_-6px_rgba(255,255,255,0.3)]'
-                              : 'katz-recessed text-zinc-400 hover:text-white'
+                              : 'bitmae-recessed text-zinc-400 hover:text-white'
                           }`}
                         >
                           {item}
@@ -936,7 +936,7 @@ export const LandingView = () => {
                     <span className="text-zinc-400">Estimated Monthly Volume</span>
                     <span className="text-white font-bold">{volumeBand}</span>
                   </div>
-                  <div className="katz-recessed rounded-2xl p-3.5 grid grid-cols-7 gap-2 items-end h-28">
+                  <div className="bitmae-recessed rounded-2xl p-3.5 grid grid-cols-7 gap-2 items-end h-28">
                     {VOLUME_BANDS.map((v) => {
                       const active = volumeBand === v.band;
                       return (
@@ -985,7 +985,7 @@ export const LandingView = () => {
                           className={`py-2.5 px-2 rounded-xl text-[11px] sm:text-xs font-semibold cursor-pointer transition-all truncate ${
                             active
                               ? 'bg-white/[0.16] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
-                              : 'katz-recessed text-zinc-400 hover:text-zinc-200'
+                              : 'bitmae-recessed text-zinc-400 hover:text-zinc-200'
                           }`}
                         >
                           {venue}
@@ -996,7 +996,7 @@ export const LandingView = () => {
                 </div>
 
                 {formError && (
-                  <div className="katz-recessed rounded-xl px-4 py-2.5 text-xs text-zinc-200">
+                  <div className="bitmae-recessed rounded-xl px-4 py-2.5 text-xs text-zinc-200">
                     {formError}
                   </div>
                 )}
@@ -1004,7 +1004,7 @@ export const LandingView = () => {
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full katz-chamfer-btn py-3.5 text-xs sm:text-sm font-extrabold uppercase tracking-[0.14em] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  className="w-full bitmae-chamfer-btn py-3.5 text-xs sm:text-sm font-extrabold uppercase tracking-[0.14em] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                 >
                   <span>{submitting ? 'Submitting Profile...' : 'Reserve Priority Spot'}</span>
                   <ArrowRight className="w-4 h-4" />
@@ -1026,8 +1026,8 @@ export const LandingView = () => {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-8 text-xs">
             <div className="space-y-3">
               <div className="flex items-center gap-2 text-white font-bold">
-                <KatzMark className="w-4 h-4" />
-                <span>Katz Protocol</span>
+                <BitmaeMark className="w-4 h-4" />
+                <span>Bitmae Protocol</span>
               </div>
               <p className="text-zinc-500 leading-relaxed">
                 Solana trading terminal for 63 USDC perpetuals, wallet spot swaps, limit/DCA, and
@@ -1108,7 +1108,7 @@ export const LandingView = () => {
               GM SOLANA.
             </div>
             <div className="text-[11px] font-mono text-zinc-500">
-              KATZ // PERPS, SPOT &amp; STOCKS ON SOLANA
+              BITMAE // PERPS, SPOT &amp; STOCKS ON SOLANA
             </div>
           </div>
         </div>

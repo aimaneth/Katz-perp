@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { isDriftSupportedMarket, isLiveDeployedProgram } from '@katz/sdk';
-import { useKatz } from '../../context/KatzContext';
+import { isDriftSupportedMarket, isLiveDeployedProgram } from '@bitmae/sdk';
+import { useBitmae } from '../../context/BitmaeContext';
 import { X } from 'lucide-react';
 
 export const SettingsModal = ({ isOpen, onClose }) => {
@@ -20,24 +20,24 @@ export const SettingsModal = ({ isOpen, onClose }) => {
     priorityTier,
     setPriorityTier,
     pushToast
-  } = useKatz();
+  } = useBitmae();
 
   const crossCount = useMemo(
     () => (markets || []).filter((m) => isDriftSupportedMarket(m)).length,
     [markets]
   );
-  const showDevnetSlabControls = cluster === 'devnet' || activeEngine === 'katz-slab';
+  const showDevnetSlabControls = cluster === 'devnet' || activeEngine === 'bitmae-slab';
 
   const [heliusKey, setHeliusKey] = useState(rpcOverrides.heliusApiKey || '');
   const [orbitRpc, setOrbitRpc] = useState(rpcOverrides.orbitflareRpcUrl || '');
   const [orbitWs, setOrbitWs] = useState(rpcOverrides.orbitflareWsUrl || '');
   const [erRpc, setErRpc] = useState(rpcOverrides.magicblockErRpcUrl || '');
-  const [programId, setProgramId] = useState(rpcOverrides.katzCoreProgramId || '');
-  const [matcherProgramId, setMatcherProgramId] = useState(rpcOverrides.katzMatcherProgramId || '');
+  const [programId, setProgramId] = useState(rpcOverrides.bitmaeCoreProgramId || '');
+  const [matcherProgramId, setMatcherProgramId] = useState(rpcOverrides.bitmaeMatcherProgramId || '');
 
   if (!isOpen || typeof document === 'undefined') return null;
 
-  const isLive = isLiveDeployedProgram(programId.trim() || clusterConfig?.katzCoreProgramId);
+  const isLive = isLiveDeployedProgram(programId.trim() || clusterConfig?.bitmaeCoreProgramId);
 
   const save = (e) => {
     e.preventDefault();
@@ -47,8 +47,8 @@ export const SettingsModal = ({ isOpen, onClose }) => {
       orbitflareRpcUrl: orbitRpc.trim(),
       orbitflareWsUrl: orbitWs.trim(),
       magicblockErRpcUrl: erRpc.trim(),
-      katzCoreProgramId: programId.trim(),
-      katzMatcherProgramId: matcherProgramId.trim()
+      bitmaeCoreProgramId: programId.trim(),
+      bitmaeMatcherProgramId: matcherProgramId.trim()
     }));
     pushToast('RPC & Cluster Settings Saved', `Active target: ${cluster}`, 'success');
     onClose();
@@ -59,7 +59,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
       <form
         onSubmit={save}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar katz-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
+        className="w-full max-w-md max-h-[90dvh] overflow-y-auto thin-scrollbar bitmae-panel rounded-t-2xl sm:rounded-2xl p-5 space-y-4 text-xs"
       >
         <div className="flex items-center justify-between">
           <span className="text-sm font-extrabold text-white">Solana Infrastructure &amp; Cluster</span>
@@ -81,7 +81,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                 type="button"
                 onClick={() => setCluster(c.id)}
                 className={`py-2 rounded-xl font-bold cursor-pointer ${
-                  cluster === c.id ? 'bg-zinc-100 text-zinc-950' : 'katz-surface text-zinc-400'
+                  cluster === c.id ? 'bg-zinc-100 text-zinc-950' : 'bitmae-surface text-zinc-400'
                 }`}
               >
                 {c.label}
@@ -90,7 +90,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
           </div>
         </div>
 
-        {cluster === 'mainnet-beta' && activeEngine !== 'katz-slab' && (
+        {cluster === 'mainnet-beta' && activeEngine !== 'bitmae-slab' && (
           <div className="space-y-1.5">
             <label className="text-zinc-400 font-semibold">Mainnet Execution Venue</label>
             <div className="grid grid-cols-2 gap-2">
@@ -103,7 +103,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                   type="button"
                   onClick={() => setMainnetVenue(v.id)}
                   className={`py-2 px-2 rounded-xl font-bold cursor-pointer text-[11px] ${
-                    mainnetVenue === v.id ? 'bg-zinc-100 text-zinc-950' : 'katz-surface text-zinc-400'
+                    mainnetVenue === v.id ? 'bg-zinc-100 text-zinc-950' : 'bitmae-surface text-zinc-400'
                   }`}
                 >
                   {v.label}
@@ -121,7 +121,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
             value={heliusKey}
             onChange={(e) => setHeliusKey(e.target.value)}
             placeholder="Paste Helius Developer API key..."
-            className="w-full katz-input px-3 py-2 rounded-xl text-white"
+            className="w-full bitmae-input px-3 py-2 rounded-xl text-white"
           />
         </div>
 
@@ -134,7 +134,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
               value={orbitRpc}
               onChange={(e) => setOrbitRpc(e.target.value)}
               placeholder="https://...orbitflare.com"
-              className="w-full katz-input px-3 py-2 rounded-xl text-white"
+              className="w-full bitmae-input px-3 py-2 rounded-xl text-white"
             />
           </div>
           <div className="space-y-1">
@@ -144,7 +144,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
               value={orbitWs}
               onChange={(e) => setOrbitWs(e.target.value)}
               placeholder="wss://...orbitflare.com"
-              className="w-full katz-input px-3 py-2 rounded-xl text-white"
+              className="w-full bitmae-input px-3 py-2 rounded-xl text-white"
             />
           </div>
         </div>
@@ -160,28 +160,28 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                   value={erRpc}
                   onChange={(e) => setErRpc(e.target.value)}
                   placeholder="https://devnet-as.magicblock.app"
-                  className="w-full katz-input px-3 py-2 rounded-xl text-white"
+                  className="w-full bitmae-input px-3 py-2 rounded-xl text-white"
                 />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label className="text-zinc-400">Katz Core Program ID</label>
+                  <label className="text-zinc-400">Bitmae Core Program ID</label>
                   <input
                     type="text"
                     value={programId}
                     onChange={(e) => setProgramId(e.target.value)}
-                    placeholder="Custom Katz Core Program ID (optional)"
-                    className="w-full katz-input px-3 py-2 rounded-xl text-white"
+                    placeholder="Custom Bitmae Core Program ID (optional)"
+                    className="w-full bitmae-input px-3 py-2 rounded-xl text-white"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-zinc-400">Katz Matcher Program ID</label>
+                  <label className="text-zinc-400">Bitmae Matcher Program ID</label>
                   <input
                     type="text"
                     value={matcherProgramId}
                     onChange={(e) => setMatcherProgramId(e.target.value)}
-                    placeholder="Custom Katz Matcher Program ID (optional)"
-                    className="w-full katz-input px-3 py-2 rounded-xl text-white"
+                    placeholder="Custom Bitmae Matcher Program ID (optional)"
+                    className="w-full bitmae-input px-3 py-2 rounded-xl text-white"
                   />
                 </div>
               </div>
@@ -195,9 +195,9 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                   ? `Cross-Margin Orderbook (${crossCount} Markets)`
                   : isMainnetJupiter
                     ? '100x Instant Pool (SOL / BTC / ETH)'
-                    : activeEngine === 'katz-slab' && cluster === 'mainnet-beta'
-                      ? 'Katz Pinocchio Slab (Mainnet Native)'
-                      : 'Katz Pinocchio Slab (Devnet · Beta)'}
+                    : activeEngine === 'bitmae-slab' && cluster === 'mainnet-beta'
+                      ? 'Bitmae Pinocchio Slab (Mainnet Native)'
+                      : 'Bitmae Pinocchio Slab (Devnet · Beta)'}
               </strong>
             </div>
             {showDevnetSlabControls && (
@@ -209,7 +209,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                   </strong>
                 </div>
                 <div className="text-[10px] text-zinc-500">
-                  Set <code className="text-zinc-300">VITE_MAINNET_ENGINE=katz-slab</code> in env to switch Mainnet to Katz&apos;s native Slab after LP funding.
+                  Set <code className="text-zinc-300">VITE_MAINNET_ENGINE=bitmae-slab</code> in env to switch Mainnet to Bitmae&apos;s native Slab after LP funding.
                 </div>
               </>
             )}
@@ -226,7 +226,7 @@ export const SettingsModal = ({ isOpen, onClose }) => {
                 type="button"
                 onClick={() => setPriorityTier(tier)}
                 className={`py-1.5 rounded-lg font-semibold cursor-pointer ${
-                  priorityTier === tier ? 'bg-white/[0.12] text-white' : 'katz-surface text-zinc-400'
+                  priorityTier === tier ? 'bg-white/[0.12] text-white' : 'bitmae-surface text-zinc-400'
                 }`}
               >
                 {tier}

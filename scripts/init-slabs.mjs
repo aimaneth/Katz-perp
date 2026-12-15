@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Initializes all 10 Katz isolated MarketSlab PDAs + vault ATAs + MatcherState PDAs.
+ * Initializes all 10 Bitmae isolated MarketSlab PDAs + vault ATAs + MatcherState PDAs.
  *
  * Usage:
  *   node scripts/init-slabs.mjs           -> Dry-run preview (derives all PDAs & prints instruction counts)
@@ -12,8 +12,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  KATZ_MARKETS,
-  KatzTransport,
+  BITMAE_MARKETS,
+  BitmaeTransport,
   address,
   compileTransaction,
   createKeyPairSignerFromBytes,
@@ -23,20 +23,20 @@ import {
   getSolscanTxUrl,
   isLiveDeployedProgram,
   signTransaction
-} from '../packages/katz-sdk/src/index.js';
+} from '../packages/bitmae-sdk/src/index.js';
 
 const args = process.argv.slice(2);
 const sendFlag = args.includes('--send');
 const keypairArg = args.find((a) => a.startsWith('--keypair='))?.split('=')[1];
 const marketFilter = args.find((a) => a.startsWith('--market='))?.split('=')[1]?.toUpperCase();
 
-const cluster = process.env.KATZ_CLUSTER || process.env.VITE_SOLANA_CLUSTER || 'devnet';
-const coreProgramId = process.env.KATZ_PROGRAM_ID || process.env.VITE_KATZ_PROGRAM_ID || '';
-const matcherProgramId = process.env.KATZ_MATCHER_PROGRAM_ID || process.env.VITE_KATZ_MATCHER_PROGRAM_ID || '';
+const cluster = process.env.BITMAE_CLUSTER || process.env.VITE_SOLANA_CLUSTER || 'devnet';
+const coreProgramId = process.env.BITMAE_PROGRAM_ID || process.env.VITE_BITMAE_PROGRAM_ID || '';
+const matcherProgramId = process.env.BITMAE_MATCHER_PROGRAM_ID || process.env.VITE_BITMAE_MATCHER_PROGRAM_ID || '';
 
-const transport = new KatzTransport(cluster, {
-  katzCoreProgramId: coreProgramId,
-  katzMatcherProgramId: matcherProgramId,
+const transport = new BitmaeTransport(cluster, {
+  bitmaeCoreProgramId: coreProgramId,
+  bitmaeMatcherProgramId: matcherProgramId,
   heliusApiKey: process.env.VITE_HELIUS_API_KEY || '',
   heliusRpcUrl: process.env.VITE_HELIUS_RPC_URL || '',
   heliusSenderUrl: process.env.VITE_HELIUS_SENDER_URL || '',
@@ -48,7 +48,7 @@ const transport = new KatzTransport(cluster, {
 });
 
 async function loadAuthoritySigner() {
-  const inlineRaw = String(process.env.KATZ_AUTHORITY_KEYPAIR || '').trim();
+  const inlineRaw = String(process.env.BITMAE_AUTHORITY_KEYPAIR || '').trim();
   if (inlineRaw) {
     const parsed = JSON.parse(inlineRaw);
     return createKeyPairSignerFromBytes(new Uint8Array(parsed));
@@ -59,7 +59,7 @@ async function loadAuthoritySigner() {
     path.join(os.homedir(), '.config', 'solana', 'id.json');
   if (!fs.existsSync(kpPath)) {
     throw new Error(
-      `Authority keypair not found at ${kpPath}. Pass --keypair=<path> or set KATZ_AUTHORITY_KEYPAIR.`
+      `Authority keypair not found at ${kpPath}. Pass --keypair=<path> or set BITMAE_AUTHORITY_KEYPAIR.`
     );
   }
   const raw = JSON.parse(fs.readFileSync(kpPath, 'utf8'));
@@ -83,29 +83,29 @@ async function confirmSignature(sig, timeoutMs = 30_000) {
 }
 
 const signer = sendFlag ? await loadAuthoritySigner() : null;
-const authority = signer?.address || process.env.KATZ_AUTHORITY_PUBKEY || '11111111111111111111111111111111';
-const coreLive = isLiveDeployedProgram(transport.config.katzCoreProgramId);
+const authority = signer?.address || process.env.BITMAE_AUTHORITY_PUBKEY || '11111111111111111111111111111111';
+const coreLive = isLiveDeployedProgram(transport.config.bitmaeCoreProgramId);
 
-console.log(`Katz Isolated Slab & Prop-AMM Registry — Cluster: ${transport.config.label}`);
-console.log(`Core Program   : ${transport.config.katzCoreProgramId} (${coreLive ? 'LIVE' : 'DRY-RUN PLACEHOLDER'})`);
-console.log(`Matcher Program: ${transport.config.katzMatcherProgramId}`);
+console.log(`Bitmae Isolated Slab & Prop-AMM Registry — Cluster: ${transport.config.label}`);
+console.log(`Core Program   : ${transport.config.bitmaeCoreProgramId} (${coreLive ? 'LIVE' : 'DRY-RUN PLACEHOLDER'})`);
+console.log(`Matcher Program: ${transport.config.bitmaeMatcherProgramId}`);
 console.log(`Write Lane     : ${transport.config.writeProvider}`);
 if (signer) console.log(`Authority      : ${signer.address}`);
 console.log('');
 
 if (sendFlag && !coreLive) {
-  console.error('Refusing --send: VITE_KATZ_PROGRAM_ID / KATZ_PROGRAM_ID is still the placeholder.');
+  console.error('Refusing --send: VITE_BITMAE_PROGRAM_ID / BITMAE_PROGRAM_ID is still the placeholder.');
   console.error('Deploy programs first (`bash scripts/deploy-devnet.sh` inside WSL), paste both Program IDs into .env, then re-run.');
   process.exit(1);
 }
 
 const targetMarkets = marketFilter
-  ? KATZ_MARKETS.filter((m) => m.id === marketFilter || String(m.marketId) === marketFilter)
-  : KATZ_MARKETS;
+  ? BITMAE_MARKETS.filter((m) => m.id === marketFilter || String(m.marketId) === marketFilter)
+  : BITMAE_MARKETS;
 
 for (const market of targetMarkets) {
-  const [slabPda, slabBump] = await deriveMarketSlabPda(transport.config.katzCoreProgramId, market.marketId);
-  const [matcherPda] = await deriveMatcherStatePda(transport.config.katzMatcherProgramId, slabPda);
+  const [slabPda, slabBump] = await deriveMarketSlabPda(transport.config.bitmaeCoreProgramId, market.marketId);
+  const [matcherPda] = await deriveMatcherStatePda(transport.config.bitmaeMatcherProgramId, slabPda);
   const ixs = await transport.buildInitializeMarketAndMatcherBundleIxs({
     authority,
     market,

@@ -1,15 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, KeyRound, Moon, ShieldCheck, Sun, Wallet, X } from 'lucide-react';
-import { useKatz } from '../context/KatzContext';
+import { useBitmae } from '../context/BitmaeContext';
 import { fetchWaitlistStatsData } from '../lib/platformApi';
 import { formatUserError } from '../lib/errors';
 import { truncatePubkey } from '../lib/format';
-import { KatzMark } from '../components/ui/KatzMark';
+import { BitmaeMark } from '../components/ui/BitmaeMark';
 import { HoloEmblemCanvas } from '../components/landing/HoloVisuals';
 
 const FAQ_ITEMS = [
   {
-    q: 'Why is Katz gated behind an invite code?',
+    q: 'Why is Bitmae gated behind an invite code?',
     a: 'Genesis cohorts open terminal access in staged waves while fee tiers, referral tracking, and delegated Mainnet execution scale cleanly.'
   },
   {
@@ -17,7 +17,7 @@ const FAQ_ITEMS = [
     a: 'Queue priority scores your declared monthly volume band, whether you link a Solana wallet (+15 pts), and verified peer referrals (+50 pts each).'
   },
   {
-    q: 'What can I trade once inside Katz?',
+    q: 'What can I trade once inside Bitmae?',
     a: 'Trade 63 USDC cross-margin perpetual markets (crypto, stocks, indices, commodities, FX) plus wallet-native spot swaps, limit orders, and recurring DCA.'
   },
   {
@@ -35,7 +35,7 @@ export const WaitlistGateView = () => {
     accessState,
     unlockWithInviteCode,
     navigateRoute
-  } = useKatz();
+  } = useBitmae();
 
   const [codeModalOpen, setCodeModalOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState(null); // null | 'about' | 'faq'
@@ -76,9 +76,9 @@ export const WaitlistGateView = () => {
   };
 
   return (
-    <div className="h-full w-full overflow-y-auto katz-landing-shell p-3 sm:p-6 md:p-8 flex items-center justify-center">
+    <div className="h-full w-full overflow-y-auto bitmae-landing-shell p-3 sm:p-6 md:p-8 flex items-center justify-center">
       {/* Main Borderless Chamfered Gate Canvas */}
-      <div className="katz-chamfer-frame w-full max-w-6xl min-h-[min(780px,calc(100dvh-2.5rem))] flex flex-col justify-between p-5 sm:p-8 md:p-10 relative overflow-hidden">
+      <div className="bitmae-chamfer-frame w-full max-w-6xl min-h-[min(780px,calc(100dvh-2.5rem))] flex flex-col justify-between p-5 sm:p-8 md:p-10 relative overflow-hidden">
         {/* Top Micro-Utility Header */}
         <header className="flex flex-wrap items-center justify-between gap-4 z-10">
           <button
@@ -86,8 +86,8 @@ export const WaitlistGateView = () => {
             onClick={() => navigateRoute('landing')}
             className="flex items-center gap-2.5 cursor-pointer group"
           >
-            <KatzMark className="w-5 h-5 text-white group-hover:scale-105 transition-transform" />
-            <span className="text-xs font-extrabold tracking-[0.16em] uppercase text-white">Katz</span>
+            <BitmaeMark className="w-5 h-5 text-white group-hover:scale-105 transition-transform" />
+            <span className="text-xs font-extrabold tracking-[0.16em] uppercase text-white">Bitmae</span>
             <span className="hidden sm:inline text-[10px] font-mono uppercase tracking-[0.16em] text-zinc-500">
               // Private Gate
             </span>
@@ -99,7 +99,7 @@ export const WaitlistGateView = () => {
               onClick={() => setDrawerTab('about')}
               className="hover:text-white transition-colors cursor-pointer"
             >
-              What&apos;s Katz
+              What&apos;s Bitmae
             </button>
             <button
               type="button"
@@ -136,7 +136,7 @@ export const WaitlistGateView = () => {
           </div>
 
           <div className="space-y-3 max-w-lg">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full katz-recessed text-[10px] font-mono uppercase tracking-[0.2em] text-zinc-300">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bitmae-recessed text-[10px] font-mono uppercase tracking-[0.2em] text-zinc-300">
               {accessState.granted ? (
                 <>
                   <CheckCircle2 className="w-3 h-3 text-white" />
@@ -157,7 +157,7 @@ export const WaitlistGateView = () => {
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
               {accessState.granted
-                ? 'Your pass is verified on this browser. Enter the Katz Solana perpetuals and spot workstation.'
+                ? 'Your pass is verified on this browser. Enter the Bitmae Solana perpetuals and spot workstation.'
                 : '63 USDC cross-margin perpetual markets, wallet-native spot swaps, limit & DCA, and tokenized equities. Request access or enter an invite code.'}
             </p>
           </div>
@@ -167,16 +167,16 @@ export const WaitlistGateView = () => {
               <button
                 type="button"
                 onClick={() => navigateRoute('app', { view: 'trade' })}
-                className="katz-chamfer-btn px-8 py-3.5 text-xs sm:text-sm font-extrabold uppercase tracking-[0.14em] flex items-center gap-2.5 cursor-pointer"
+                className="bitmae-chamfer-btn px-8 py-3.5 text-xs sm:text-sm font-extrabold uppercase tracking-[0.14em] flex items-center gap-2.5 cursor-pointer"
               >
-                <span>Enter Katz Terminal</span>
+                <span>Enter Bitmae Terminal</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             ) : (
               <button
                 type="button"
                 onClick={handleGoToWaitlistForm}
-                className="katz-chamfer-btn px-8 py-3.5 text-xs sm:text-sm font-extrabold uppercase tracking-[0.14em] flex items-center gap-2.5 cursor-pointer"
+                className="bitmae-chamfer-btn px-8 py-3.5 text-xs sm:text-sm font-extrabold uppercase tracking-[0.14em] flex items-center gap-2.5 cursor-pointer"
               >
                 <span>Join the Waitlist</span>
                 <ArrowRight className="w-4 h-4" />
@@ -230,7 +230,7 @@ export const WaitlistGateView = () => {
             <button
               type="button"
               onClick={toggleTheme}
-              className="w-7 h-7 rounded-md katz-recessed flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
+              className="w-7 h-7 rounded-md bitmae-recessed flex items-center justify-center text-zinc-400 hover:text-white cursor-pointer"
               aria-label="Toggle theme"
             >
               {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
@@ -246,7 +246,7 @@ export const WaitlistGateView = () => {
           onClick={() => setCodeModalOpen(false)}
         >
           <div
-            className="katz-chamfer-frame w-full max-w-md p-6 sm:p-8 space-y-6 relative"
+            className="bitmae-chamfer-frame w-full max-w-md p-6 sm:p-8 space-y-6 relative"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
@@ -262,7 +262,7 @@ export const WaitlistGateView = () => {
               <button
                 type="button"
                 onClick={() => setCodeModalOpen(false)}
-                className="p-1.5 rounded-lg katz-recessed text-zinc-400 hover:text-white cursor-pointer"
+                className="p-1.5 rounded-lg bitmae-recessed text-zinc-400 hover:text-white cursor-pointer"
                 aria-label="Close invite modal"
               >
                 <X className="w-4 h-4" />
@@ -280,8 +280,8 @@ export const WaitlistGateView = () => {
                   autoFocus
                   value={inviteCode}
                   onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
-                  placeholder="KATZ-XXXX-XXXX"
-                  className="w-full katz-recessed rounded-xl px-4 py-3.5 text-center font-mono text-base font-bold tracking-[0.2em] uppercase text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/30"
+                  placeholder="BITMAE-XXXX-XXXX"
+                  className="w-full bitmae-recessed rounded-xl px-4 py-3.5 text-center font-mono text-base font-bold tracking-[0.2em] uppercase text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/30"
                 />
               </div>
 
@@ -294,12 +294,12 @@ export const WaitlistGateView = () => {
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
                   placeholder="Match your waitlist email..."
-                  className="w-full katz-recessed rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/25"
+                  className="w-full bitmae-recessed rounded-xl px-4 py-2.5 text-xs sm:text-sm text-white placeholder:text-zinc-600 outline-none focus:ring-1 focus:ring-white/25"
                 />
               </div>
 
               {codeError && (
-                <div className="katz-recessed rounded-xl px-3.5 py-2.5 text-xs text-zinc-200">
+                <div className="bitmae-recessed rounded-xl px-3.5 py-2.5 text-xs text-zinc-200">
                   {codeError}
                 </div>
               )}
@@ -307,7 +307,7 @@ export const WaitlistGateView = () => {
               <button
                 type="submit"
                 disabled={verifying || !inviteCode.trim()}
-                className="w-full katz-chamfer-btn py-3.5 text-xs font-extrabold uppercase tracking-[0.14em] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                className="w-full bitmae-chamfer-btn py-3.5 text-xs font-extrabold uppercase tracking-[0.14em] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
               >
                 <span>{verifying ? 'Verifying Pass...' : 'Unlock Terminal'}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -338,12 +338,12 @@ export const WaitlistGateView = () => {
           onClick={() => setDrawerTab(null)}
         >
           <aside
-            className="katz-holo-card w-full max-w-md h-full p-6 sm:p-8 flex flex-col justify-between overflow-y-auto thin-scrollbar"
+            className="bitmae-holo-card w-full max-w-md h-full p-6 sm:p-8 flex flex-col justify-between overflow-y-auto thin-scrollbar"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="space-y-6">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 p-1 rounded-xl katz-recessed text-[11px] font-mono uppercase">
+                <div className="flex items-center gap-2 p-1 rounded-xl bitmae-recessed text-[11px] font-mono uppercase">
                   <button
                     type="button"
                     onClick={() => setDrawerTab('about')}
@@ -351,7 +351,7 @@ export const WaitlistGateView = () => {
                       drawerTab === 'about' ? 'bg-zinc-100 text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
                     }`}
                   >
-                    What&apos;s Katz
+                    What&apos;s Bitmae
                   </button>
                   <button
                     type="button"
@@ -366,7 +366,7 @@ export const WaitlistGateView = () => {
                 <button
                   type="button"
                   onClick={() => setDrawerTab(null)}
-                  className="p-2 rounded-lg katz-recessed text-zinc-400 hover:text-white cursor-pointer"
+                  className="p-2 rounded-lg bitmae-recessed text-zinc-400 hover:text-white cursor-pointer"
                   aria-label="Close drawer"
                 >
                   <X className="w-4 h-4" />
@@ -384,7 +384,7 @@ export const WaitlistGateView = () => {
                     </h3>
                   </div>
                   <p className="text-xs sm:text-sm text-zinc-400">
-                    Katz brings 63 USDC cross-margin perpetual markets and direct wallet spot swaps,
+                    Bitmae brings 63 USDC cross-margin perpetual markets and direct wallet spot swaps,
                     limit orders, and recurring DCA into one self-custodial terminal—backed by live
                     5-tier volume fee discounts, verified trade threads, and 7-day SIWS sessions.
                   </p>
@@ -395,7 +395,7 @@ export const WaitlistGateView = () => {
                       { label: 'Fee & Point Tiers', value: 'Bronze (5 bps) -> Diamond (0 bps, 3.0x pts)' },
                       { label: 'Custody & Auth', value: 'Self-Custodial Wallets · 7-Day SIWS · CeDeFi Ready' }
                     ].map((row) => (
-                      <div key={row.label} className="katz-recessed rounded-xl p-3.5">
+                      <div key={row.label} className="bitmae-recessed rounded-xl p-3.5">
                         <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-500">
                           {row.label}
                         </div>
@@ -410,7 +410,7 @@ export const WaitlistGateView = () => {
                     Frequently Asked Questions
                   </div>
                   {FAQ_ITEMS.map((item) => (
-                    <div key={item.q} className="katz-recessed rounded-2xl p-4 space-y-1.5">
+                    <div key={item.q} className="bitmae-recessed rounded-2xl p-4 space-y-1.5">
                       <h4 className="text-xs sm:text-sm font-bold text-white">{item.q}</h4>
                       <p className="text-xs text-zinc-400 leading-relaxed">{item.a}</p>
                     </div>
@@ -426,7 +426,7 @@ export const WaitlistGateView = () => {
                   setDrawerTab(null);
                   handleGoToWaitlistForm();
                 }}
-                className="w-full katz-chamfer-btn py-3 text-xs font-extrabold uppercase tracking-[0.14em] cursor-pointer"
+                className="w-full bitmae-chamfer-btn py-3 text-xs font-extrabold uppercase tracking-[0.14em] cursor-pointer"
               >
                 Join Waitlist
               </button>
@@ -436,7 +436,7 @@ export const WaitlistGateView = () => {
                   setDrawerTab(null);
                   setCodeModalOpen(true);
                 }}
-                className="w-full katz-chamfer-btn-subtle py-2.5 text-xs font-bold uppercase tracking-[0.12em] cursor-pointer"
+                className="w-full bitmae-chamfer-btn-subtle py-2.5 text-xs font-bold uppercase tracking-[0.12em] cursor-pointer"
               >
                 Enter Invite Code
               </button>

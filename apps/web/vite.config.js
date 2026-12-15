@@ -5,14 +5,14 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 
-function katzLazyDevApiPlugin() {
+function bitmaeLazyDevApiPlugin() {
   let savedConfig = null;
   let innerPromise = null;
   const loadInner = async () => {
     if (!innerPromise) {
       const middlewarePath = path.resolve(import.meta.dirname, 'server', 'apiMiddleware.js');
       innerPromise = import(pathToFileURL(middlewarePath).href).then(async (m) => {
-        const plugin = m.katzApiVitePlugin();
+        const plugin = m.bitmaeApiVitePlugin();
         if (savedConfig) await plugin.configResolved?.(savedConfig);
         return plugin;
       });
@@ -21,7 +21,7 @@ function katzLazyDevApiPlugin() {
   };
 
   return {
-    name: 'katz-lazy-dev-api',
+    name: 'bitmae-lazy-dev-api',
     configResolved(config) {
       savedConfig = config;
     },
@@ -40,7 +40,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    katzLazyDevApiPlugin(),
+    bitmaeLazyDevApiPlugin(),
     nodePolyfills({
       globals: { Buffer: true, process: true, global: true },
       protocolImports: true,
@@ -48,7 +48,7 @@ export default defineConfig({
   ],
   envDir: '../..',
   optimizeDeps: {
-    exclude: ['@katz/sdk', '@katz/mcp']
+    exclude: ['@bitmae/sdk', '@bitmae/mcp']
   },
   build: {
     target: 'es2022',
