@@ -27,7 +27,6 @@ import {
   HoloDitherCanvas,
   HoloFeeTierMatrix,
   HoloMarketsMatrix,
-  HoloPortfolioDiagram,
   HoloSkylineCanvas,
   HoloWaveFooterCanvas,
   handleHoloPointerMove
@@ -96,23 +95,22 @@ const PRIMARY_VENUES = [
   'Other'
 ];
 
-const ARCH_STEPS = [
-  {
-    num: '01',
-    title: 'Connect & Authenticate',
-    desc: 'Connect any Solana Wallet Standard extension, sign one 7-day SIWS session, and optionally link secondary wallets.'
+const TERMINAL_PREVIEWS = {
+  perps: {
+    id: 'perps',
+    label: 'Perps',
+    src: '/previews/terminal-perps.png',
+    alt: 'Bitmae Solana Mainnet Perpetuals Terminal — SOL/USDC chart, live orderbook, and cross-margin controls',
+    caption: 'SOL/USDC · 63 Cross-Margin Perpetuals'
   },
-  {
-    num: '02',
-    title: 'Trade Perps & Spot',
-    desc: 'Allocate USDC cross-margin across 63 perpetual markets, or execute Spot swaps, limit orders, and DCA from your wallet.'
-  },
-  {
-    num: '03',
-    title: 'Earn Tiers & Share',
-    desc: 'Scale volume from 5 bps down to 0 bps, earn 20% referral kickbacks, and share verified trades on the Bitmae Feed.'
+  spot: {
+    id: 'spot',
+    label: 'Spot & Stocks',
+    src: '/previews/terminal-spot.png',
+    alt: 'Bitmae Solana Spot and Tokenized Stocks Terminal — NVDAx/USDC live chart, feed, and swap controls',
+    caption: 'NVDAx/USDC · Wallet-Native Spot, Limit & DCA'
   }
-];
+};
 
 function scrollToEl(id) {
   if (typeof document === 'undefined') return;
@@ -136,7 +134,8 @@ export const LandingView = () => {
     pushToast
   } = useBitmae();
 
-  const [archStep, setArchStep] = useState(0);
+  const [previewMode, setPreviewMode] = useState('perps');
+  const activePreview = TERMINAL_PREVIEWS[previewMode] || TERMINAL_PREVIEWS.perps;
   const [waitlistStats, setWaitlistStats] = useState({
     totalApplicants: 0,
     approvedCount: 0,
@@ -301,10 +300,10 @@ export const LandingView = () => {
               </button>
               <button
                 type="button"
-                onClick={() => scrollToEl('architecture-section')}
+                onClick={() => scrollToEl('terminal-section')}
                 className="hover:text-white transition-colors cursor-pointer"
               >
-                Workflow
+                Terminal
               </button>
               <button
                 type="button"
@@ -655,50 +654,73 @@ export const LandingView = () => {
         </div>
       </section>
 
-      {/* 03 Interactive Architecture Section */}
-      <section id="architecture-section" className="py-16 sm:py-24">
-        <div className="w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 space-y-12">
-          <div className="max-w-2xl space-y-3">
-            <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
-              03 // System Architecture
-            </span>
-            <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white">
-              How Bitmae works.
-            </h2>
-          </div>
+      {/* 03 Full-Width Live Terminal Showcase */}
+      <section id="terminal-section" className="py-16 sm:py-24">
+        <div className="w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-2">
+              <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
+                03 // Live Terminal
+              </span>
+              <h2 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white">
+                Built for execution.
+              </h2>
+            </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 xl:gap-14 items-start">
-            <div className="lg:col-span-5 space-y-3">
-              {ARCH_STEPS.map((st, idx) => {
-                const active = idx === archStep;
+            <div className="bitmae-recessed rounded-xl p-1 inline-flex items-center gap-1 self-start sm:self-auto">
+              {[TERMINAL_PREVIEWS.perps, TERMINAL_PREVIEWS.spot].map((tab) => {
+                const active = previewMode === tab.id;
                 return (
                   <button
-                    key={st.num}
+                    key={tab.id}
                     type="button"
-                    onClick={() => setArchStep(idx)}
-                    onPointerMove={handleHoloPointerMove}
-                    className={`w-full text-left rounded-2xl p-5 cursor-pointer transition-all ${
-                      active ? 'bitmae-holo-card' : 'bitmae-recessed opacity-65 hover:opacity-90'
+                    onClick={() => setPreviewMode(tab.id)}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs cursor-pointer transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-zinc-100 text-zinc-950 font-bold'
+                        : 'text-zinc-400 hover:text-white font-medium'
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <span className="text-[11px] font-mono text-zinc-400">{st.num}</span>
-                      {active && (
-                        <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-white">
-                          Active Stage
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-base font-bold text-white mb-1">{st.title}</div>
-                    <p className="text-xs text-zinc-400 leading-relaxed">{st.desc}</p>
+                    {tab.label}
                   </button>
                 );
               })}
             </div>
+          </div>
 
-            <div className="lg:col-span-7">
-              <HoloPortfolioDiagram activeStep={archStep} />
+          <div
+            onPointerMove={handleHoloPointerMove}
+            className="bitmae-holo-card rounded-2xl sm:rounded-3xl p-2 sm:p-3 xl:p-4 relative overflow-hidden"
+          >
+            <HoloDitherCanvas theme={theme} variant="subtle" />
+            <div
+              className="relative z-10 rounded-xl sm:rounded-2xl overflow-hidden shadow-[0_32px_90px_-24px_rgba(0,0,0,0.85)]"
+              style={{ backgroundColor: '#0b0d12' }}
+            >
+              <img
+                src={activePreview.src}
+                alt={activePreview.alt}
+                width={2880}
+                height={1760}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-auto block select-none"
+              />
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-zinc-500">
+            <span className="font-mono uppercase tracking-[0.14em] text-[11px] text-zinc-400">
+              {activePreview.caption}
+            </span>
+            <button
+              type="button"
+              onClick={handleOpenTerminal}
+              className="inline-flex items-center gap-1.5 font-semibold text-zinc-300 hover:text-white transition-colors cursor-pointer"
+            >
+              <span>Open Terminal</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       </section>
@@ -1156,10 +1178,10 @@ export const LandingView = () => {
               </button>
               <button
                 type="button"
-                onClick={() => scrollToEl('architecture-section')}
+                onClick={() => scrollToEl('terminal-section')}
                 className="block text-zinc-500 hover:text-white cursor-pointer"
               >
-                How It Works
+                Live Terminal
               </button>
             </div>
 
