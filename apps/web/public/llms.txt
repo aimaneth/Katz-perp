@@ -1,0 +1,25 @@
+# Bitmae (https://bitmae.xyz)
+
+> Bitmae is a self-custodial Solana trading terminal combining 63 USDC cross-margin perpetual futures markets with wallet-native spot swaps, on-chain trigger limit orders, recurring DCA, tokenized U.S. equities, position-verified social threads, live trader leaderboards, and AI agent execution via MCP and Solana Blinks.
+
+## Core Facts
+- **Canonical URL:** https://bitmae.xyz
+- **Network:** Solana Mainnet-Beta
+- **Perpetual Markets:** 63 live pairs (Crypto, Memes, Solana ecosystem, Tokenized U.S. Stocks & Indices, Commodities, Forex, Macro Outcomes) with up to 50x leverage backed by USDC cross-margin ($10 minimum deposit).
+- **Spot & Tokenized Equities:** 32+ curated Spot & Token-2022 equity tokens plus open search/trading for any Solana SPL mint via instant swap, trigger limit order, and recurring DCA directly from user wallets.
+- **Volume Fee Tiers:** 5 transparent volume tiers from Bronze ($0+, 5 bps perp / 20 bps swap, 1.0x points) down to Diamond ($5M+, 0 bps perp / 0 bps swap, 3.0x points).
+- **Referral Split:** 20% fee kickback for referrers + 10% trading fee discount for invitees.
+- **Account & Auth:** Solana Wallet Standard extensions with 7-day Ed25519 SIWS sessions, multi-wallet linking, and delegated Mainnet signing keys (DeFi-first open mode, CeDeFi/KYC-ready compliance controls).
+- **Social & AI Ecosystem:** Position-verified community Feed, real-time Leaderboard ranks, shareable PnL cards, Solana Actions (`/actions.json`), and a non-withdrawing Model Context Protocol (MCP) server.
+
+## Primary Pages & Endpoints
+- [Overview & Qualification Waitlist](https://bitmae.xyz/): Product overview, live market feed matrix, fee tiers, FAQ, and priority waitlist.
+- [Private Access Gate](https://bitmae.xyz/waitlist): Invite-code redemption (`BITMAE-XXXX-XXXX`) and Genesis wallet verification.
+- [Markets Explorer](https://bitmae.xyz/markets): Unified 63 Perps + Spot & Tokenized Stocks directory.
+- [Perpetuals Terminal](https://bitmae.xyz/trade): Cross-margin perpetual futures orderbook, charts, and delegated execution.
+- [Spot Terminal](https://bitmae.xyz/spot): Direct-wallet instant swaps, trigger limit orders, and recurring DCA.
+- [Trader Leaderboard](https://bitmae.xyz/leaderboard): Real-time 24h / 7d / 30d / All-Time volume, PnL, and points ranks.
+- [Verified Trade Feed](https://bitmae.xyz/feed): Community theses stamped with live wallet position snapshots.
+- [Full Technical Reference](https://bitmae.xyz/llms-full.txt): Extended protocol, market, fee, MCP, and Q&A specification.
+- [MCP Endpoint](https://bitmae.xyz/api/mcp): Streamable HTTP Model Context Protocol server (`/.well-known/mcp.json`).
+- [Solana Actions](https://bitmae.xyz/actions.json): Solana Blinks trade route metadata.

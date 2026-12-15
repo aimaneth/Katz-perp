@@ -1015,6 +1015,50 @@ export const LandingView = () => {
         </div>
       </section>
 
+      {/* Protocol & Ecosystem FAQ (matches JSON-LD FAQPage schema) */}
+      <section id="faq-section" className="py-16 sm:py-20">
+        <div className="max-w-5xl mx-auto px-4 sm:px-8 space-y-8">
+          <div className="max-w-xl space-y-2">
+            <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
+              04 // Protocol Reference
+            </span>
+            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
+              Frequently Asked Questions.
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {[
+              {
+                q: 'What is Bitmae (bitmae.xyz)?',
+                a: 'Bitmae is a self-custodial Solana trading terminal combining 63 USDC cross-margin perpetual markets with wallet-native spot swaps, trigger limit orders, recurring DCA, tokenized U.S. stocks, verified trade threads, live leaderboards, and AI MCP tools.'
+              },
+              {
+                q: 'Does Bitmae support both perpetual futures and spot?',
+                a: 'Yes. Trade 63 USDC cross-margin perpetual contracts up to 50x leverage across crypto, stocks, indices, commodities, and FX alongside direct wallet-native spot swaps, limit orders, and DCA across any SPL mint.'
+              },
+              {
+                q: 'How do volume fee tiers and referrals work?',
+                a: 'Fees scale automatically across five tiers from Bronze ($0+, 5 bps perp / 20 bps swap, 1.0x points) to Diamond ($5M+ 30d volume, 0 bps perp / 0 bps swap, 3.0x points), with 20% referrer kickbacks and 10% invitee discounts.'
+              },
+              {
+                q: 'Is Bitmae self-custodial and AI-agent compatible?',
+                a: 'Yes. Spot orders execute directly from your wallet, Perp execution uses your delegated USDC margin account, and our Streamable HTTP MCP server enforces session limits with zero withdrawal capabilities.'
+              }
+            ].map((item) => (
+              <div
+                key={item.q}
+                onPointerMove={handleHoloPointerMove}
+                className="bitmae-holo-card rounded-2xl p-5 space-y-2"
+              >
+                <h3 className="text-sm font-bold text-white">{item.q}</h3>
+                <p className="text-xs text-zinc-400 leading-relaxed">{item.a}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* Editorial Footer with Halftone Wave Horizon */}
       <footer className="relative pt-16 pb-12 overflow-hidden">
         <div className="absolute inset-x-0 bottom-0 h-56 opacity-60 pointer-events-none">

@@ -422,7 +422,7 @@ function getHeader(headers, name) {
 
 function resolveRpcCorsOrigin(reqUrl, origin, env = {}, reqHeaders = {}) {
   const expectedOrigin = new URL(reqUrl, origin).origin;
-  const allowed = new Set([expectedOrigin]);
+  const allowed = new Set([expectedOrigin, 'https://bitmae.xyz', 'https://www.bitmae.xyz']);
   for (const extra of String(env?.BITMAE_ALLOWED_ORIGINS || '').split(',')) {
     const clean = extra.trim();
     if (clean) allowed.add(clean);

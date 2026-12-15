@@ -3,23 +3,197 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#07080b" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Bitmae Perps" />
+    <meta name="apple-mobile-web-app-title" content="Bitmae" />
+
+    <title>Bitmae | Solana Perps, Spot &amp; Tokenized Stocks Terminal</title>
+    <meta
+      name="description"
+      content="Bitmae (bitmae.xyz) is a self-custodial Solana trading terminal combining 63 USDC cross-margin perpetual markets, wallet-native spot swaps, limit orders, recurring DCA, tokenized equities, verified trade feed, and 5 to 0 bps volume fee tiers."
+    />
+    <meta
+      name="keywords"
+      content="Bitmae, bitmae.xyz, Solana perpetuals, Solana DEX, crypto perp terminal, tokenized stocks Solana, Solana spot swaps, limit orders Solana, recurring DCA Solana, on-chain perpetual futures, MCP trading Solana, Solana Blinks"
+    />
+    <meta name="author" content="Bitmae" />
+    <meta name="application-name" content="Bitmae" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+
+    <link rel="canonical" href="https://bitmae.xyz/" />
+    <link rel="alternate" type="text/plain" title="Bitmae LLMs Guide" href="https://bitmae.xyz/llms.txt" />
+    <link rel="alternate" type="text/plain" title="Bitmae Full Specification" href="https://bitmae.xyz/llms-full.txt" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>Bitmae | Solana Perps, Spot &amp; Tokenized Stocks Terminal</title>
-    <meta name="description" content="One Solana terminal for 63 USDC cross-margin perpetual markets, wallet-native spot swaps, limit orders, recurring DCA, tokenized equities, and live volume fee tiers." />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png" />
+
+    <!-- Open Graph / Social Unfurl -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Bitmae" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content="https://bitmae.xyz/" />
+    <meta property="og:title" content="Bitmae | One Solana Terminal for Perps, Spot &amp; Tokenized Stocks" />
+    <meta
+      property="og:description"
+      content="Trade 63 USDC cross-margin perpetual markets and wallet-native SPL swaps, trigger limit orders, recurring DCA, and tokenized equities inside one self-custodial workspace."
+    />
+    <meta property="og:image" content="https://bitmae.xyz/og-image.png" />
+    <meta property="og:image:secure_url" content="https://bitmae.xyz/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Bitmae — Monochrome Solana trading terminal for Perps, Spot and Tokenized Stocks at bitmae.xyz" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:domain" content="bitmae.xyz" />
+    <meta name="twitter:url" content="https://bitmae.xyz/" />
+    <meta name="twitter:title" content="Bitmae | One Solana Terminal for Perps, Spot &amp; Tokenized Stocks" />
+    <meta
+      name="twitter:description"
+      content="63 USDC cross-margin perpetuals, direct wallet spot swaps/limit/DCA, tokenized stocks, 5 to 0 bps fee tiers, verified feed, and scoped MCP agent APIs."
+    />
+    <meta name="twitter:image" content="https://bitmae.xyz/og-image.png" />
+
+    <!-- Structured Data for Search Engines & AI Knowledge Graphs -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://bitmae.xyz/#organization",
+            "name": "Bitmae",
+            "url": "https://bitmae.xyz",
+            "logo": {
+              "@type": "ImageObject",
+              "url": "https://bitmae.xyz/icons/icon-512.png",
+              "width": 512,
+              "height": 512
+            },
+            "description": "Self-custodial Solana trading terminal uniting 63 USDC cross-margin perpetual futures, wallet-native spot swaps, limit orders, recurring DCA, tokenized equities, verified social feed, and AI MCP execution."
+          },
+          {
+            "@type": "WebSite",
+            "@id": "https://bitmae.xyz/#website",
+            "url": "https://bitmae.xyz/",
+            "name": "Bitmae",
+            "description": "One Terminal. Perps, Spot & Stocks on Solana.",
+            "publisher": { "@id": "https://bitmae.xyz/#organization" },
+            "potentialAction": {
+              "@type": "SearchAction",
+              "target": "https://bitmae.xyz/markets?q={search_term_string}",
+              "query-input": "required name=search_term_string"
+            }
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://bitmae.xyz/#app",
+            "name": "Bitmae Trading Terminal",
+            "applicationCategory": "FinanceApplication",
+            "operatingSystem": "Web, iOS, Android, Solana",
+            "url": "https://bitmae.xyz/",
+            "screenshot": "https://bitmae.xyz/og-image.png",
+            "featureList": [
+              "63 USDC cross-margin perpetual markets up to 50x leverage",
+              "Wallet-native Solana SPL spot swaps, trigger limit orders, and recurring DCA",
+              "Tokenized U.S. equities, indices, commodities, and FX",
+              "5 volume fee tiers scaling from 5 bps down to 0 bps at Diamond tier",
+              "20% referrer kickback and 10% invitee fee discount",
+              "7-day Ed25519 SIWS authentication and multi-wallet account linking",
+              "Position-verified community feed and seasonal leaderboard ranks",
+              "Non-withdrawing MCP agent API and Solana Blinks Actions"
+            ],
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "USD"
+            },
+            "publisher": { "@id": "https://bitmae.xyz/#organization" }
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://bitmae.xyz/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What is Bitmae (bitmae.xyz)?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Bitmae is a self-custodial Solana trading terminal combining 63 USDC cross-margin perpetual futures markets with wallet-native spot swaps, on-chain trigger limit orders, recurring DCA, tokenized U.S. stocks, position-verified trade threads, live leaderboards, and AI agent MCP tools."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does Bitmae support both perpetual futures and spot trading?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Bitmae supports 63 USDC cross-margin perpetual contracts up to 50x leverage across crypto, stocks, indices, commodities, and FX alongside direct wallet-native spot swaps, trigger limit orders, and automated recurring DCA across 32+ curated assets and any SPL mint."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do Bitmae fee tiers and referrals work?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Bitmae automatically lowers fees across five volume tiers: Bronze ($0+, 5 bps perp / 20 bps swap, 1.0x points) through Diamond ($5M+ 30d volume, 0 bps perp / 0 bps swap, 3.0x points). Referrers earn a 20% fee kickback and invited traders receive a 10% fee discount."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Is Bitmae self-custodial?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Spot swaps, limit orders, and DCA execute directly from your connected Solana wallet, while Perpetual trades use your self-custodial USDC cross-margin account secured by Wallet Standard signing, 7-day SIWS sessions, and optional multi-wallet linking."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can AI agents connect to Bitmae safely?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Bitmae exposes a Streamable HTTP Model Context Protocol server at https://bitmae.xyz/api/mcp (with discovery metadata at /.well-known/mcp.json) enforcing per-session notional, leverage, and market limits with zero withdrawal or transfer tools."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I access Bitmae Mainnet?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Apply for Genesis priority queue access on https://bitmae.xyz/ or redeem a private invite code at https://bitmae.xyz/waitlist."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   </head>
   <body class="bg-[#07080b] text-[#f4f4f5] antialiased overflow-hidden select-none">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:760px;margin:48px auto;padding:24px;font-family:system-ui,sans-serif;color:#f4f4f5;">
+        <h1>Bitmae — Solana Perps, Spot &amp; Tokenized Stocks Terminal</h1>
+        <p>Trade 63 USDC cross-margin perpetual contracts and wallet-native SPL spot swaps, trigger limit orders, recurring DCA, and tokenized equities inside one self-custodial Solana terminal at bitmae.xyz.</p>
+        <ul>
+          <li>63 Perpetual Markets (Crypto, Tokenized Stocks, Indices, Commodities, FX, Outcomes)</li>
+          <li>32+ Curated Spot &amp; Tokenized Stock Assets plus open SPL search</li>
+          <li>5 Volume Fee Tiers scaling from 5 bps (Bronze) to 0 bps (Diamond)</li>
+          <li>20% Referrer Kickback &amp; 10% Invitee Fee Discount</li>
+          <li>AI Agent MCP Endpoint (/api/mcp) &amp; Solana Blinks (/actions.json)</li>
+        </ul>
+        <p>Explore <a href="https://bitmae.xyz/markets" style="color:#fff;">Markets</a> · <a href="https://bitmae.xyz/waitlist" style="color:#fff;">Waitlist Gate</a> · <a href="https://bitmae.xyz/llms.txt" style="color:#fff;">LLMs Reference</a></p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

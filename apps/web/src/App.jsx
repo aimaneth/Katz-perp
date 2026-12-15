@@ -7,6 +7,7 @@ import { TradeView } from './views/TradeView';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { ToastContainer } from './components/ui/ToastContainer';
 import { BitmaeMark } from './components/ui/BitmaeMark';
+import { SITE_ORIGIN, getRouteSeoMeta } from '../server/seoMeta';
 
 import {
   loadAdminView,
@@ -174,8 +175,41 @@ function SurfaceFallback() {
   );
 }
 
+function setHeadMeta(name, content, attr = 'name') {
+  if (typeof document === 'undefined') return;
+  let el = document.head.querySelector(`meta[${attr}="${name}"]`);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attr, name);
+    document.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
+}
+
 function AppRouter() {
-  const { surfaceRoute, navigateRoute, accessState, isConnectModalOpen, setIsConnectModalOpen } = useBitmae();
+  const { surfaceRoute, activeView, navigateRoute, accessState, isConnectModalOpen, setIsConnectModalOpen } = useBitmae();
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const routePath =
+      surfaceRoute === 'landing'
+        ? '/'
+        : surfaceRoute === 'waitlist'
+          ? '/waitlist'
+          : `/${activeView || 'app'}`;
+    const meta = getRouteSeoMeta(routePath);
+    const canonicalUrl = `${SITE_ORIGIN}${meta.canonicalPath}`;
+    document.title = meta.title;
+    setHeadMeta('description', meta.description);
+    setHeadMeta('robots', meta.robots);
+    setHeadMeta('og:title', meta.title, 'property');
+    setHeadMeta('og:description', meta.description, 'property');
+    setHeadMeta('og:url', canonicalUrl, 'property');
+    setHeadMeta('twitter:title', meta.title);
+    setHeadMeta('twitter:description', meta.description);
+    const canon = document.head.querySelector('link[rel="canonical"]');
+    if (canon) canon.setAttribute('href', canonicalUrl);
+  }, [surfaceRoute, activeView]);
 
   let content = null;
   if (surfaceRoute === 'landing') {

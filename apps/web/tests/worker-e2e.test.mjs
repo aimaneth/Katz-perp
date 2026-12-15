@@ -1696,3 +1696,73 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   assert.equal(stats.totalApplicants, 2);
   assert.equal(stats.gateEnabled, false);
 });
+
+test('Canonical bitmae.xyz redirect, edge HTML SEO injection & GEO/discovery static assets', async () => {
+  const fs = require('node:fs');
+  const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+
+  const htmlEnv = {
+    ASSETS: {
+      fetch: async () =>
+        new Response(indexHtml, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' }
+        })
+    }
+  };
+
+  // 1. Canonical www -> apex 301 redirect preserving path + query
+  const wwwRes = await workerMod.default.fetch(
+    new Request('https://www.bitmae.xyz/waitlist?wref=BM-123456'),
+    htmlEnv
+  );
+  assert.equal(wwwRes.status, 301);
+  assert.equal(wwwRes.headers.get('location'), 'https://bitmae.xyz/waitlist?wref=BM-123456');
+
+  // 2. Per-route SEO HTML injection
+  const homeHtml = await (await workerMod.default.fetch(new Request('https://bitmae.xyz/'), htmlEnv)).text();
+  assert.match(homeHtml, /<link rel="canonical" href="https:\/\/bitmae\.xyz\/" \/>/);
+  assert.match(homeHtml, /<meta property="og:image" content="https:\/\/bitmae\.xyz\/og-image\.png" \/>/);
+  assert.match(homeHtml, /"@type": "FAQPage"/);
+
+  const marketsHtml = await (await workerMod.default.fetch(new Request('https://bitmae.xyz/markets'), htmlEnv)).text();
+  assert.match(marketsHtml, /All Markets — 63 Perps &amp; 32\+ Spot \/ xStocks \| Bitmae/);
+  assert.match(marketsHtml, /<link rel="canonical" href="https:\/\/bitmae\.xyz\/markets" \/>/);
+
+  const waitlistHtml = await (await workerMod.default.fetch(new Request('https://bitmae.xyz/waitlist'), htmlEnv)).text();
+  assert.match(waitlistHtml, /Private Access &amp; Invite Code Gate \| Bitmae/);
+  assert.match(waitlistHtml, /<link rel="canonical" href="https:\/\/bitmae\.xyz\/waitlist" \/>/);
+
+  const adminHtml = await (await workerMod.default.fetch(new Request('https://bitmae.xyz/admin'), htmlEnv)).text();
+  assert.match(adminHtml, /<meta name="robots" content="noindex, nofollow" \/>/);
+
+  // 3. Static SEO, GEO (llms.txt), MCP discovery, security & OG preview assets
+  const robots = fs.readFileSync(path.join(webDir, 'public', 'robots.txt'), 'utf8');
+  assert.match(robots, /GPTBot/);
+  assert.match(robots, /PerplexityBot/);
+  assert.match(robots, /Sitemap: https:\/\/bitmae\.xyz\/sitemap\.xml/);
+
+  const sitemap = fs.readFileSync(path.join(webDir, 'public', 'sitemap.xml'), 'utf8');
+  assert.match(sitemap, /https:\/\/bitmae\.xyz\/markets/);
+  assert.match(sitemap, /https:\/\/bitmae\.xyz\/llms\.txt/);
+
+  const llms = fs.readFileSync(path.join(webDir, 'public', 'llms.txt'), 'utf8');
+  assert.match(llms, /https:\/\/bitmae\.xyz/);
+  assert.match(llms, /63/);
+
+  const llmsFull = fs.readFileSync(path.join(webDir, 'public', 'llms-full.txt'), 'utf8');
+  assert.match(llmsFull, /Diamond/);
+
+  const mcpWellKnown = JSON.parse(
+    fs.readFileSync(path.join(webDir, 'public', '.well-known', 'mcp.json'), 'utf8')
+  );
+  assert.equal(mcpWellKnown.endpoint, 'https://bitmae.xyz/api/mcp');
+  assert.equal(mcpWellKnown.capabilities.withdrawalTools, false);
+
+  const secTxt = fs.readFileSync(path.join(webDir, 'public', '.well-known', 'security.txt'), 'utf8');
+  assert.match(secTxt, /https:\/\/bitmae\.xyz\/\.well-known\/security\.txt/);
+
+  const ogPng = fs.readFileSync(path.join(webDir, 'public', 'og-image.png'));
+  assert.equal(ogPng.readUInt32BE(16), 1200);
+  assert.equal(ogPng.readUInt32BE(20), 630);
+});

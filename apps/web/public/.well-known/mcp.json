@@ -1,0 +1,31 @@
+{
+  "name": "bitmae-mcp",
+  "displayName": "Bitmae Solana Execution MCP",
+  "description": "Streamable HTTP Model Context Protocol server for Bitmae perpetuals, live Pyth tickers, orderbook depth, venue comparison, Solana Blinks, and scoped order execution.",
+  "homepage": "https://bitmae.xyz",
+  "documentation": "https://bitmae.xyz/llms-full.txt",
+  "protocolVersion": "2025-03-26",
+  "transport": "streamable-http",
+  "endpoint": "https://bitmae.xyz/api/mcp",
+  "authentication": {
+    "type": "headers",
+    "requiredForExecution": ["x-bitmae-wallet", "x-bitmae-session-key"],
+    "guardrailHeaders": ["x-bitmae-max-notional", "x-bitmae-max-leverage", "x-bitmae-allowed-markets"]
+  },
+  "capabilities": {
+    "withdrawalTools": false,
+    "transferTools": false,
+    "tools": [
+      "bitmae_get_markets",
+      "bitmae_get_ticker",
+      "bitmae_get_orderbook",
+      "bitmae_get_slab_health",
+      "bitmae_compare_venues",
+      "bitmae_preview_order",
+      "bitmae_place_order",
+      "bitmae_get_position",
+      "bitmae_generate_blink",
+      "bitmae_check_execution_lane"
+    ]
+  }
+}

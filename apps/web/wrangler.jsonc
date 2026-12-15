@@ -9,7 +9,8 @@
     "run_worker_first": ["/api/*"]
   },
   "vars": {
-    "BITMAE_CLUSTER": "mainnet-beta"
+    "BITMAE_CLUSTER": "mainnet-beta",
+    "BITMAE_SITE_URL": "https://bitmae.xyz"
   },
   "d1_databases": [
     {

@@ -1,8 +1,10 @@
 {
+  "id": "https://bitmae.xyz/",
   "name": "Bitmae",
   "short_name": "Bitmae",
   "description": "One Solana terminal for 63 USDC cross-margin perpetuals, wallet spot swaps, limit orders, recurring DCA, and tokenized equities.",
-  "start_url": "/",
+  "start_url": "/app",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#07080b",
   "theme_color": "#07080b",

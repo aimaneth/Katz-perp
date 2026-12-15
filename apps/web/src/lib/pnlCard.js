@@ -24,7 +24,7 @@ export function renderPnlShareCard({
   markPrice = 0,
   sizeUsd = 0,
   referralCode = '',
-  originHost = 'bitmae'
+  originHost = 'bitmae.xyz'
 }) {
   if (typeof document === 'undefined') return '';
   const width = 1200;

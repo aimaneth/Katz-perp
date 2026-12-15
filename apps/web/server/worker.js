@@ -62,6 +62,7 @@ import {
   handleWaitlistStatsGet,
   handleWaitlistVerifyCodePost
 } from './apiHandlers.js';
+import { injectRouteSeoHtml } from './seoMeta.js';
 
 const EDGE_CACHEABLE_PATHS = new Set([
   '/api/prices',
@@ -385,6 +386,12 @@ async function handleApiRequest(request, env) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.hostname === 'www.bitmae.xyz') {
+      const targetUrl = new URL(request.url);
+      targetUrl.protocol = 'https:';
+      targetUrl.hostname = 'bitmae.xyz';
+      return Response.redirect(targetUrl.toString(), 301);
+    }
     if (url.pathname.startsWith('/api/')) {
       try {
         const edgeCacheable =
@@ -436,7 +443,20 @@ export default {
       }
     }
     if (env?.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      const ct = String(assetRes.headers.get('content-type') || '').toLowerCase();
+      if (request.method === 'GET' && ct.includes('text/html')) {
+        const html = await assetRes.text();
+        const enriched = injectRouteSeoHtml(html, url.pathname);
+        const headers = new Headers(assetRes.headers);
+        headers.delete('content-length');
+        return new Response(enriched, {
+          status: assetRes.status,
+          statusText: assetRes.statusText,
+          headers
+        });
+      }
+      return assetRes;
     }
     return new Response('Not found', { status: 404 });
   }
