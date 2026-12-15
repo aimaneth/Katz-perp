@@ -54,6 +54,7 @@ import {
   handleSpotLimitCancelPost,
   handleSpotLimitCreatePost,
   handleSpotLimitOrdersGet,
+  handleSpotRecordFillPost,
   handleSpotTokensGet,
   handleTradesGet,
   handleVenuesGet,
@@ -277,6 +278,13 @@ export function bitmaeApiVitePlugin() {
 
         if (urlPath === '/api/spot/dca/cancel' && req.method === 'POST') {
           const out = await handleSpotDcaCancelPost(await readNodeBody(req), resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/spot/record-fill' && req.method === 'POST') {
+          const out = await handleSpotRecordFillPost(await readNodeBody(req), resolvedEnv);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;

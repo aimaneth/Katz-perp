@@ -217,7 +217,18 @@ const SCHEMA_STATEMENTS = [
     headline TEXT NOT NULL DEFAULT 'Private Mainnet Access',
     updated_by TEXT NOT NULL DEFAULT '',
     updated_at INTEGER NOT NULL
-  )`
+  )`,
+  `CREATE TABLE IF NOT EXISTS spot_swaps (
+    tx_signature TEXT PRIMARY KEY,
+    wallet TEXT NOT NULL,
+    input_mint TEXT NOT NULL DEFAULT '',
+    output_mint TEXT NOT NULL DEFAULT '',
+    notional_usd REAL NOT NULL DEFAULT 0,
+    fee_bps INTEGER NOT NULL DEFAULT 0,
+    fee_usd REAL NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_spot_swaps_wallet ON spot_swaps (wallet, created_at DESC)`
 ];
 
 const initializedDbs = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
@@ -240,7 +251,8 @@ const memoryStore = {
   waitlistByRefCode: new Map(),
   inviteCodes: new Map(),
   inviteRedemptions: new Map(),
-  accessGateConfig: null
+  accessGateConfig: null,
+  spotSwaps: new Map()
 };
 
 export function resetMemoryPlatformStore() {
@@ -262,6 +274,7 @@ export function resetMemoryPlatformStore() {
   memoryStore.inviteCodes.clear();
   memoryStore.inviteRedemptions.clear();
   memoryStore.accessGateConfig = null;
+  memoryStore.spotSwaps.clear();
 }
 
 function makeHttpError(message, status = 400) {
@@ -678,11 +691,180 @@ export async function resolveUserFeeProfile(env = {}, wallet = '') {
   };
 }
 
+async function getSpotSwapAggregates(env = {}, wallet = '') {
+  const clean = String(wallet || '').trim();
+  const empty = { vol24h: 0, vol7d: 0, vol30d: 0, volAll: 0, feesAll: 0, count: 0 };
+  if (!isValidSolanaPubkey(clean)) return empty;
+
+  const now = Date.now();
+  const ms24h = now - 86_400_000;
+  const ms7d = now - 7 * 86_400_000;
+  const ms30d = now - 30 * 86_400_000;
+
+  let rows = [];
+  const db = getDb(env);
+  if (db) {
+    await ensureD1Schema(db);
+    const res = await db
+      .prepare('SELECT notional_usd, fee_usd, created_at FROM spot_swaps WHERE wallet = ?')
+      .bind(clean)
+      .all();
+    rows = Array.isArray(res?.results) ? res.results : [];
+  } else {
+    for (const row of memoryStore.spotSwaps.values()) {
+      if (row.wallet === clean) rows.push(row);
+    }
+  }
+
+  let vol24h = 0;
+  let vol7d = 0;
+  let vol30d = 0;
+  let volAll = 0;
+  let feesAll = 0;
+  for (const r of rows) {
+    const ntl = Math.abs(Number(r.notional_usd || 0));
+    const fee = Math.abs(Number(r.fee_usd || 0));
+    const ts = Number(r.created_at || 0);
+    volAll += ntl;
+    feesAll += fee;
+    if (ts >= ms30d) vol30d += ntl;
+    if (ts >= ms7d) vol7d += ntl;
+    if (ts >= ms24h) vol24h += ntl;
+  }
+
+  return {
+    vol24h,
+    vol7d,
+    vol30d,
+    volAll,
+    feesAll,
+    count: rows.length
+  };
+}
+
+export async function recordSpotSwapFill(
+  env = {},
+  { wallet = '', txSignature = '', inputMint = '', outputMint = '', notionalUsd = 0, feeBps = 0 } = {}
+) {
+  const cleanWallet = String(wallet || '').trim();
+  const cleanSig = String(txSignature || '').trim();
+  if (!isValidSolanaPubkey(cleanWallet)) {
+    throw makeHttpError('Valid Solana wallet address is required.', 400);
+  }
+  let sigBytesLen = 0;
+  try {
+    sigBytesLen = base58ToBytes(cleanSig, 64).length;
+  } catch {
+    sigBytesLen = 0;
+  }
+  if (!cleanSig || sigBytesLen !== 64) {
+    throw makeHttpError('Valid 64-byte Base58 transaction signature is required.', 400);
+  }
+
+  const rawNotional = Number(notionalUsd);
+  if (!Number.isFinite(rawNotional) || rawNotional <= 0) {
+    throw makeHttpError('Positive notionalUsd is required.', 400);
+  }
+  const cleanNotional = Number(clampNum(rawNotional, 0.01, 50_000_000, 0).toFixed(4));
+  const cleanFeeBps = Math.round(clampNum(feeBps, 0, 200, 0));
+  const feeUsd = Number((cleanNotional * (cleanFeeBps / 10_000)).toFixed(6));
+  const cleanInMint = String(inputMint || '').trim().slice(0, 64);
+  const cleanOutMint = String(outputMint || '').trim().slice(0, 64);
+  const now = Date.now();
+
+  const db = getDb(env);
+  if (db) {
+    await ensureD1Schema(db);
+    const existing = await db
+      .prepare('SELECT tx_signature FROM spot_swaps WHERE tx_signature = ?')
+      .bind(cleanSig)
+      .first();
+    if (existing) {
+      const existingTrader = await getTraderRow(env, cleanWallet);
+      return {
+        ok: true,
+        duplicate: true,
+        txSignature: cleanSig,
+        trader: existingTrader ? formatTraderEntry(existingTrader) : null
+      };
+    }
+    await db
+      .prepare(
+        `INSERT INTO spot_swaps (
+          tx_signature, wallet, input_mint, output_mint, notional_usd, fee_bps, fee_usd, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(cleanSig, cleanWallet, cleanInMint, cleanOutMint, cleanNotional, cleanFeeBps, feeUsd, now)
+      .run();
+  } else {
+    if (memoryStore.spotSwaps.has(cleanSig)) {
+      const existingTrader = await getTraderRow(env, cleanWallet);
+      return {
+        ok: true,
+        duplicate: true,
+        txSignature: cleanSig,
+        trader: existingTrader ? formatTraderEntry(existingTrader) : null
+      };
+    }
+    memoryStore.spotSwaps.set(cleanSig, {
+      tx_signature: cleanSig,
+      wallet: cleanWallet,
+      input_mint: cleanInMint,
+      output_mint: cleanOutMint,
+      notional_usd: cleanNotional,
+      fee_bps: cleanFeeBps,
+      fee_usd: feeUsd,
+      created_at: now
+    });
+  }
+
+  const trader = await syncTraderStats(env, cleanWallet);
+  return {
+    ok: true,
+    duplicate: false,
+    txSignature: cleanSig,
+    notionalUsd: cleanNotional,
+    feeBps: cleanFeeBps,
+    feeUsd,
+    trader
+  };
+}
+
 export async function bindReferral(env = {}, { wallet, referrerWallet }) {
   const cleanWallet = String(wallet || '').trim();
-  const cleanRef = String(referrerWallet || '').trim();
-  if (!isValidSolanaPubkey(cleanWallet) || !isValidSolanaPubkey(cleanRef)) {
-    throw makeHttpError('Both trader and referrer must be valid Solana wallet addresses.', 400);
+  const rawRefInput = String(referrerWallet || '').trim();
+  if (!isValidSolanaPubkey(cleanWallet)) {
+    throw makeHttpError('Trader must be a valid Solana wallet address.', 400);
+  }
+  if (!rawRefInput) {
+    throw makeHttpError('Referrer Solana address or Bitmae referral code is required.', 400);
+  }
+
+  const db = getDb(env);
+  if (db) await ensureD1Schema(db);
+
+  let cleanRef = rawRefInput;
+  if (/^BM-[A-Z0-9]{4,16}$/i.test(rawRefInput)) {
+    const codeUpper = normalizeInviteCodeInput(rawRefInput);
+    let waitlistRefRow = null;
+    if (db) {
+      waitlistRefRow = await db
+        .prepare('SELECT wallet, referral_code FROM waitlist_entries WHERE referral_code = ?')
+        .bind(codeUpper)
+        .first();
+    } else {
+      const refEmail = memoryStore.waitlistByRefCode.get(codeUpper);
+      waitlistRefRow = refEmail ? memoryStore.waitlistEntries.get(refEmail) : null;
+    }
+    const linked = String(waitlistRefRow?.wallet || '').trim();
+    if (!waitlistRefRow || !isValidSolanaPubkey(linked)) {
+      throw makeHttpError('Referral code was not found or has no linked Solana wallet yet.', 400);
+    }
+    cleanRef = linked;
+  }
+
+  if (!isValidSolanaPubkey(cleanRef)) {
+    throw makeHttpError('Referrer must be a valid Solana wallet address or BM-XXXXXX code.', 400);
   }
   if (cleanWallet === cleanRef) {
     throw makeHttpError('You cannot refer your own wallet address.', 400);
@@ -694,9 +876,7 @@ export async function bindReferral(env = {}, { wallet, referrerWallet }) {
   }
 
   const now = Date.now();
-  const db = getDb(env);
   if (db) {
-    await ensureD1Schema(db);
     await db
       .prepare(
         'INSERT INTO referrals (referee_wallet, referrer_wallet, referred_volume_usd, kickback_earned_usd, created_at) VALUES (?, ?, 0, 0, ?)'
@@ -753,20 +933,58 @@ export async function getReferralDashboard(env = {}, wallet = '') {
   const db = getDb(env);
   let myRef = null;
   let invited = [];
+  let myWaitlistRow = null;
+  let suggestedReferrerWallet = '';
+
   if (db) {
     await ensureD1Schema(db);
-    myRef = await db.prepare('SELECT * FROM referrals WHERE referee_wallet = ?').bind(clean).first();
-    const res = await db
-      .prepare('SELECT * FROM referrals WHERE referrer_wallet = ? ORDER BY referred_volume_usd DESC, created_at DESC LIMIT 100')
-      .bind(clean)
-      .all();
-    invited = Array.isArray(res?.results) ? res.results : [];
+    const [refRowRes, invitedRes, wlRes] = await Promise.all([
+      db.prepare('SELECT * FROM referrals WHERE referee_wallet = ?').bind(clean).first(),
+      db
+        .prepare('SELECT * FROM referrals WHERE referrer_wallet = ? ORDER BY referred_volume_usd DESC, created_at DESC LIMIT 100')
+        .bind(clean)
+        .all(),
+      db
+        .prepare('SELECT referral_code, referred_by_code FROM waitlist_entries WHERE wallet = ? ORDER BY updated_at DESC LIMIT 1')
+        .bind(clean)
+        .first()
+    ]);
+    myRef = refRowRes;
+    invited = Array.isArray(invitedRes?.results) ? invitedRes.results : [];
+    myWaitlistRow = wlRes;
+
+    if (!myRef && myWaitlistRow?.referred_by_code) {
+      const suggRow = await db
+        .prepare('SELECT wallet FROM waitlist_entries WHERE referral_code = ?')
+        .bind(myWaitlistRow.referred_by_code)
+        .first();
+      const cand = String(suggRow?.wallet || '').trim();
+      if (isValidSolanaPubkey(cand) && cand !== clean) {
+        suggestedReferrerWallet = cand;
+      }
+    }
   } else {
     myRef = memoryStore.referrals.get(clean) || null;
     for (const row of memoryStore.referrals.values()) {
       if (row.referrer_wallet === clean) invited.push(row);
     }
     invited.sort((a, b) => Number(b.referred_volume_usd || 0) - Number(a.referred_volume_usd || 0));
+
+    for (const entry of memoryStore.waitlistEntries.values()) {
+      if (entry.wallet === clean) {
+        if (!myWaitlistRow || Number(entry.updated_at || 0) > Number(myWaitlistRow.updated_at || 0)) {
+          myWaitlistRow = entry;
+        }
+      }
+    }
+    if (!myRef && myWaitlistRow?.referred_by_code) {
+      const refEmail = memoryStore.waitlistByRefCode.get(myWaitlistRow.referred_by_code);
+      const refEntry = refEmail ? memoryStore.waitlistEntries.get(refEmail) : null;
+      const cand = String(refEntry?.wallet || '').trim();
+      if (isValidSolanaPubkey(cand) && cand !== clean) {
+        suggestedReferrerWallet = cand;
+      }
+    }
   }
 
   const referredVolumeUsd = invited.reduce((s, r) => s + Number(r.referred_volume_usd || 0), 0);
@@ -776,6 +994,8 @@ export async function getReferralDashboard(env = {}, wallet = '') {
     ok: true,
     wallet: clean,
     referrerWallet: myRef?.referrer_wallet || '',
+    waitlistReferralCode: myWaitlistRow?.referral_code || '',
+    suggestedReferrerWallet,
     inviteeDiscountPct: cfg.referralInviteeDiscountPct,
     kickbackPct: cfg.referralKickbackPct,
     invitedCount: invited.length,
@@ -798,17 +1018,22 @@ export async function syncTraderStats(env = {}, wallet, { handle = '' } = {}) {
   }
 
   const cfg = await getPlatformConfig(env);
-  const [snapRes, histRes, prevTrader, myRef] = await Promise.allSettled([
+  const [snapRes, histRes, prevTrader, myRef, spotRes] = await Promise.allSettled([
     fetchPacificaAccountSnapshot(clean, { apiUrl: env?.PACIFICA_API_URL, timeoutMs: 6000 }),
     fetchPacificaUserHistory(clean, { limit: 100, apiUrl: env?.PACIFICA_API_URL, timeoutMs: 6000 }),
     getTraderRow(env, clean),
-    getReferralRow(env, clean)
+    getReferralRow(env, clean),
+    getSpotSwapAggregates(env, clean)
   ]);
 
   const snap = snapRes.status === 'fulfilled' ? snapRes.value : null;
   const hist = histRes.status === 'fulfilled' ? histRes.value : null;
   const existing = prevTrader.status === 'fulfilled' ? prevTrader.value : null;
   const refRow = myRef.status === 'fulfilled' ? myRef.value : null;
+  const spotAgg =
+    spotRes.status === 'fulfilled' && spotRes.value
+      ? spotRes.value
+      : { vol24h: 0, vol7d: 0, vol30d: 0, volAll: 0, feesAll: 0, count: 0 };
 
   const trades = Array.isArray(hist?.trades) ? hist.trades : [];
   const now = Date.now();
@@ -816,17 +1041,17 @@ export async function syncTraderStats(env = {}, wallet, { handle = '' } = {}) {
   const ms7d = now - 7 * 86_400_000;
   const ms30d = now - 30 * 86_400_000;
 
-  let vol24h = 0;
-  let vol7d = 0;
-  let vol30d = 0;
-  let volAll = 0;
+  let vol24h = spotAgg.vol24h;
+  let vol7d = spotAgg.vol7d;
+  let vol30d = spotAgg.vol30d;
+  let volAll = spotAgg.volAll;
   let pnl24h = 0;
   let pnl7d = 0;
   let pnl30d = 0;
   let pnlAll = 0;
   let winTrades = 0;
   let closedTrades = 0;
-  let totalFees = 0;
+  let totalFees = spotAgg.feesAll;
 
   for (const t of trades) {
     const ntl = Math.abs(Number(t?.notionalUsd || 0));
@@ -854,6 +1079,7 @@ export async function syncTraderStats(env = {}, wallet, { handle = '' } = {}) {
     }
   }
 
+  const tradesCount = trades.length + Number(spotAgg.count || 0);
   const unrealizedPnl = Number(snap?.margin?.unrealizedPnl || 0);
   const equityUsd = Number(snap?.margin?.equity || 0);
   const netPnlAll = pnlAll + unrealizedPnl;
@@ -865,7 +1091,7 @@ export async function syncTraderStats(env = {}, wallet, { handle = '' } = {}) {
   const refSummary = await getReferralDashboard(env, clean).catch(() => ({ referralPoints: 0 }));
   const points = Math.round(
     volAll * 0.01 * Number(tier.pointsMultiplier || 1) +
-    trades.length * 25 +
+    tradesCount * 25 +
     (netPnlAll > 0 ? Math.min(5000, netPnlAll * 0.5) : 0) +
     Number(refSummary.referralPoints || 0)
   );
@@ -887,7 +1113,7 @@ export async function syncTraderStats(env = {}, wallet, { handle = '' } = {}) {
     pnl_all: Number(netPnlAll.toFixed(2)),
     equity_usd: Number(equityUsd.toFixed(2)),
     roi_pct: Number(roiPct.toFixed(2)),
-    trades_count: trades.length,
+    trades_count: tradesCount,
     win_rate: Number(winRate.toFixed(1)),
     points,
     tier_name: tier.name,

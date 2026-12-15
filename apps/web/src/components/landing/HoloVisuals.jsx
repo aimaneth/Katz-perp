@@ -601,3 +601,187 @@ export const HoloWaveFooterCanvas = ({ theme = 'dark', className = '' }) => {
     />
   );
 };
+
+const BAYER_4X4 = [
+  [0 / 16, 8 / 16, 2 / 16, 10 / 16],
+  [12 / 16, 4 / 16, 14 / 16, 6 / 16],
+  [3 / 16, 11 / 16, 1 / 16, 9 / 16],
+  [15 / 16, 7 / 16, 13 / 16, 5 / 16]
+];
+
+/**
+ * Interactive 4x4 Bayer ordered-dither canvas field with smooth spring cursor bloom.
+ */
+export const HoloDitherCanvas = ({ theme = 'dark', variant = 'waitlist', className = '' }) => {
+  const canvasRef = useRef(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof window === 'undefined') return undefined;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+
+    const isLight = theme === 'light';
+    const reduceMotion = prefersReducedMotion();
+    let rafId = 0;
+    let width = 0;
+    let height = 0;
+    let isVisible = true;
+    const targetPtr = { x: -1, y: -1, active: 0 };
+    const smoothPtr = { x: 0, y: 0, active: 0 };
+
+    const resize = () => {
+      const rect = canvas.getBoundingClientRect();
+      width = Math.max(240, Math.floor(rect.width));
+      height = Math.max(160, Math.floor(rect.height));
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (smoothPtr.x === 0 && smoothPtr.y === 0) {
+        smoothPtr.x = width * 0.5;
+        smoothPtr.y = height * 0.5;
+      }
+    };
+    resize();
+
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
+    if (ro && canvas.parentElement) ro.observe(canvas.parentElement);
+    window.addEventListener('resize', resize);
+
+    const drawFrame = (time) => {
+      if (!isVisible && !reduceMotion) {
+        rafId = 0;
+        return;
+      }
+
+      if (targetPtr.active > 0.5) {
+        smoothPtr.x += (targetPtr.x - smoothPtr.x) * 0.16;
+        smoothPtr.y += (targetPtr.y - smoothPtr.y) * 0.16;
+        smoothPtr.active += (1 - smoothPtr.active) * 0.16;
+      } else {
+        smoothPtr.active += (0 - smoothPtr.active) * 0.08;
+      }
+
+      ctx.clearRect(0, 0, width, height);
+      const t = reduceMotion ? 0 : time * 0.001;
+      const cell = 6;
+      const cols = Math.ceil(width / cell);
+      const rows = Math.ceil(height / cell);
+      const hoverRadius = variant === 'gate' ? 270 : variant === 'waitlist' ? 245 : 220;
+
+      for (let r = 0; r < rows; r++) {
+        const y = r * cell;
+        const ny = y / Math.max(1, height);
+        const bayerRow = BAYER_4X4[r & 3];
+
+        for (let c = 0; c < cols; c++) {
+          const x = c * cell;
+          const nx = x / Math.max(1, width);
+          const threshold = bayerRow[c & 3];
+
+          let density = 0;
+          if (variant === 'waitlist') {
+            const leftCorner = Math.max(0, 1 - Math.hypot(nx * 1.15, ny * 1.25));
+            const rightBottom = Math.max(0, 1 - Math.hypot((1 - nx) * 1.35, (1 - ny) * 1.35));
+            const edgeDist = Math.hypot((nx - 0.54) * 1.2, (ny - 0.52) * 1.35);
+            const edgeBand = Math.max(0, edgeDist - 0.28) * 0.55;
+            const wave = (Math.sin(nx * 5.2 + ny * 3.1 - t * 0.65) + 1) * 0.055;
+            density = 0.09 + leftCorner * 0.34 + rightBottom * 0.24 + edgeBand + wave;
+          } else if (variant === 'gate') {
+            const radial = Math.hypot((nx - 0.5) * 1.25, (ny - 0.5) * 1.3);
+            const rim = Math.max(0, radial - 0.30) * 0.72;
+            const wave = (Math.cos(nx * 4.2 - ny * 3.4 + t * 0.55) + 1) * 0.045;
+            density = 0.05 + rim + wave;
+          } else {
+            const topWash = Math.max(0, 1 - Math.abs(ny - 0.5) * 1.65) * 0.16;
+            const wave = (Math.sin(nx * 4.8 + t * 0.5) + 1) * 0.04;
+            density = 0.04 + topWash + wave;
+          }
+
+          let hoverBoost = 0;
+          if (smoothPtr.active > 0.01) {
+            const dist = Math.hypot(x + 2 - smoothPtr.x, y + 2 - smoothPtr.y);
+            if (dist < hoverRadius) {
+              hoverBoost = Math.pow(1 - dist / hoverRadius, 1.45) * 0.58 * smoothPtr.active;
+            }
+          }
+
+          const total = Math.min(0.95, density + hoverBoost);
+          if (total <= threshold) continue;
+
+          const baseAlpha =
+            variant === 'subtle'
+              ? (isLight ? 0.055 : 0.065)
+              : variant === 'gate'
+                ? (isLight ? 0.065 : 0.085)
+                : (isLight ? 0.085 : 0.11);
+          const alpha = Math.min(isLight ? 0.22 : 0.28, baseAlpha + hoverBoost * (isLight ? 0.22 : 0.26));
+          const pxSize = hoverBoost > 0.2 ? 2.4 : 1.8;
+
+          ctx.fillStyle = isLight
+            ? `rgba(9, 9, 11, ${alpha.toFixed(3)})`
+            : `rgba(244, 244, 245, ${alpha.toFixed(3)})`;
+          ctx.fillRect(x, y, pxSize, pxSize);
+        }
+      }
+
+      if (!reduceMotion && isVisible) {
+        rafId = window.requestAnimationFrame(drawFrame);
+      }
+    };
+
+    const observer =
+      typeof IntersectionObserver === 'function'
+        ? new IntersectionObserver(
+            (entries) => {
+              const vis = entries.some((entry) => entry.isIntersecting);
+              isVisible = vis;
+              if (vis && !reduceMotion && !rafId) {
+                rafId = window.requestAnimationFrame(drawFrame);
+              }
+            },
+            { threshold: 0.02 }
+          )
+        : null;
+    if (observer) observer.observe(canvas);
+
+    const parent = canvas.parentElement;
+    const onMove = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      targetPtr.x = e.clientX - rect.left;
+      targetPtr.y = e.clientY - rect.top;
+      targetPtr.active = 1;
+      if (reduceMotion) drawFrame(0);
+    };
+    const onLeave = () => {
+      targetPtr.active = 0;
+      if (reduceMotion) drawFrame(0);
+    };
+    parent?.addEventListener('pointermove', onMove, { passive: true });
+    parent?.addEventListener('pointerleave', onLeave, { passive: true });
+
+    if (reduceMotion) {
+      drawFrame(0);
+    } else {
+      rafId = window.requestAnimationFrame(drawFrame);
+    }
+
+    return () => {
+      window.removeEventListener('resize', resize);
+      ro?.disconnect();
+      observer?.disconnect();
+      parent?.removeEventListener('pointermove', onMove);
+      parent?.removeEventListener('pointerleave', onLeave);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [theme, variant]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      className={`pointer-events-none select-none absolute inset-0 w-full h-full ${className}`}
+    />
+  );
+};

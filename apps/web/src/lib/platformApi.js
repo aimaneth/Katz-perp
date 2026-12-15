@@ -395,6 +395,29 @@ export async function cancelSpotDcaTx(body) {
   return parseJsonResponse(res, 'Failed to cancel recurring DCA plan');
 }
 
+export async function recordSpotSwapFillApi({
+  wallet,
+  txSignature,
+  inputMint = '',
+  outputMint = '',
+  notionalUsd = 0,
+  feeBps = 0
+}) {
+  const res = await fetch('/api/spot/record-fill', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      wallet,
+      txSignature,
+      inputMint,
+      outputMint,
+      notionalUsd,
+      feeBps
+    })
+  });
+  return parseJsonResponse(res, 'Failed to record swap fill');
+}
+
 // Unified Account & CeDeFi Verification APIs
 export async function fetchAccountProfileData(walletAddress) {
   const res = await fetch(`/api/account/me?wallet=${encodeURIComponent(walletAddress)}`);

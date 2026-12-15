@@ -54,6 +54,7 @@ import {
   handleSpotLimitCancelPost,
   handleSpotLimitCreatePost,
   handleSpotLimitOrdersGet,
+  handleSpotRecordFillPost,
   handleSpotTokensGet,
   handleTradesGet,
   handleVenuesGet,
@@ -259,6 +260,10 @@ async function handleApiRequest(request, env) {
         const out = await handleSpotDcaCancelPost(await request.json().catch(() => ({})), env);
         return jsonResponse(out.body, out.status, out.headers);
       }
+    }
+    if (action === 'record-fill' && request.method === 'POST') {
+      const out = await handleSpotRecordFillPost(await request.json().catch(() => ({})), env);
+      return jsonResponse(out.body, out.status, out.headers);
     }
   }
   if (pathname.startsWith('/api/account/')) {

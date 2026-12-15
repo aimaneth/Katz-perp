@@ -2,6 +2,7 @@ import {
   BITMAE_MARKETS,
   BitmaeTransport,
   SPOT_TOKEN_CATALOG,
+  base58ToBytes,
   buildCancelSpotLimitOrderTx,
   buildJupiterDecreaseTx,
   buildJupiterIncreaseTx,
@@ -57,10 +58,12 @@ import {
   getReferralDashboard,
   getWaitlistStats,
   isAdminWallet,
+  isValidSolanaPubkey,
   joinWaitlist,
   linkSecondaryWallet,
   listFeedPosts,
   processComplianceWebhook,
+  recordSpotSwapFill,
   resolveUserFeeProfile,
   revokeSiwsSession,
   saveCompliancePolicy,
@@ -1949,6 +1952,127 @@ export async function handleSpotDcaCancelPost(bodyJson = {}, env = {}) {
       status: err?.status || 400,
       headers: { 'content-type': 'application/json', ...CORS_HEADERS },
       body: { ok: false, error: err?.message || 'Failed to cancel recurring DCA plan' }
+    };
+  }
+}
+
+async function fetchConfirmedTransaction(txSignature, rpcPool = []) {
+  const urls = Array.isArray(rpcPool) && rpcPool.length > 0 ? rpcPool : ['https://api.mainnet-beta.solana.com'];
+  const payload = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 'spot-fill-verify',
+    method: 'getTransaction',
+    params: [txSignature, { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }]
+  });
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    for (const rpcUrl of urls) {
+      try {
+        const res = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: payload
+        });
+        if (!res.ok) continue;
+        const json = await res.json();
+        if (json?.result) return json.result;
+      } catch {
+        // try next RPC in pool
+      }
+    }
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
+  return null;
+}
+
+export async function handleSpotRecordFillPost(bodyJson = {}, env = {}) {
+  try {
+    const wallet = String(bodyJson?.wallet || bodyJson?.userPublicKey || '').trim();
+    const txSignature = String(bodyJson?.txSignature || bodyJson?.signature || '').trim();
+    const inputMint = String(bodyJson?.inputMint || '').trim();
+    const outputMint = String(bodyJson?.outputMint || '').trim();
+    const notionalUsd = Number(bodyJson?.notionalUsd || 0);
+    const feeBps = Number(bodyJson?.feeBps ?? 0);
+
+    if (!isValidSolanaPubkey(wallet)) {
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Valid Solana wallet address is required.' }
+      };
+    }
+
+    let sigBytesLen = 0;
+    try {
+      sigBytesLen = base58ToBytes(txSignature, 64).length;
+    } catch {
+      sigBytesLen = 0;
+    }
+    if (!txSignature || sigBytesLen !== 64) {
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Valid 64-byte Base58 txSignature is required.' }
+      };
+    }
+    if (!Number.isFinite(notionalUsd) || notionalUsd <= 0) {
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Positive notionalUsd is required.' }
+      };
+    }
+
+    const { rpcPool } = resolveClusterRpcUrl('mainnet-beta', env);
+    const txResult = await fetchConfirmedTransaction(txSignature, rpcPool);
+    if (!txResult) {
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Swap transaction not confirmed on Solana Mainnet yet.' }
+      };
+    }
+    if (txResult?.meta?.err !== null) {
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Swap transaction failed on-chain and cannot be credited.' }
+      };
+    }
+
+    const msg = txResult?.transaction?.message || {};
+    const accountKeys = Array.isArray(msg.accountKeys) ? msg.accountKeys : [];
+    const signerMatched = accountKeys.some(
+      (k) => k === wallet || (typeof k === 'object' && k?.pubkey === wallet && k?.signer !== false)
+    );
+    if (!signerMatched) {
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Connected wallet is not a verified signer on this transaction.' }
+      };
+    }
+
+    const out = await recordSpotSwapFill(env, {
+      wallet,
+      txSignature,
+      inputMint,
+      outputMint,
+      notionalUsd,
+      feeBps
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to record spot swap fill' }
     };
   }
 }

@@ -1697,6 +1697,193 @@ test('Waitlist Queue, Referral Priority Boost, Invite Gate Enforcement & Admin C
   assert.equal(stats.gateEnabled, false);
 });
 
+test('Verified Spot swap fill telemetry, deduplication, VIP upgrade & Waitlist BM- code referral binding', async () => {
+  const refUser = await makeSignedWallet();
+  const referee = await makeSignedWallet();
+  const wrongSigner = await makeSignedWallet();
+
+  const txSig = bytesToBase58(new Uint8Array(64).fill(7));
+  const badTxSig = bytesToBase58(new Uint8Array(64).fill(9));
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('pacifica')) {
+      return Response.json({ data: [] });
+    }
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (body.method === 'getTransaction') {
+      const requestedSig = body.params?.[0];
+      if (requestedSig === badTxSig) {
+        return Response.json({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            meta: { err: null },
+            transaction: {
+              message: {
+                accountKeys: [{ pubkey: wrongSigner.pubB58, signer: true }]
+              }
+            }
+          }
+        });
+      }
+      if (requestedSig === txSig) {
+        return Response.json({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: {
+            meta: { err: null },
+            transaction: {
+              message: {
+                accountKeys: [{ pubkey: referee.pubB58, signer: true }]
+              }
+            }
+          }
+        });
+      }
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: null });
+    }
+    return new Response('unexpected upstream ' + u, { status: 500 });
+  };
+
+  try {
+    const env = {
+      ASSETS: mockAssets(),
+      BITMAE_CLUSTER: 'mainnet-beta'
+    };
+
+    const joinRefRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/waitlist/join', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'refhost@bitmae.xyz',
+          wallet: refUser.pubB58,
+          role: 'Trader',
+          monthlyVolumeBand: '$100K',
+          primaryVenue: 'Other'
+        })
+      }),
+      env
+    );
+    assert.equal(joinRefRes.status, 200);
+    const joinRefJson = await joinRefRes.json();
+    const bmCode = joinRefJson.referralCode || joinRefJson.entry?.referralCode || '';
+    assert.match(bmCode, /^BM-[A-Z0-9]{4,16}$/);
+
+    const joinRefereeRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/waitlist/join', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'referee@bitmae.xyz',
+          wallet: referee.pubB58,
+          role: 'Trader',
+          monthlyVolumeBand: '$100K',
+          primaryVenue: 'Other',
+          referredByCode: bmCode
+        })
+      }),
+      env
+    );
+    assert.equal(joinRefereeRes.status, 200);
+
+    const refMeBeforeRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/referrals/me?wallet=${referee.pubB58}`),
+      env
+    );
+    assert.equal(refMeBeforeRes.status, 200);
+    const refMeBefore = await refMeBeforeRes.json();
+    assert.equal(refMeBefore.suggestedReferrerWallet, refUser.pubB58);
+    assert.equal(refMeBefore.referrerWallet || '', '');
+    assert.match(String(refMeBefore.waitlistReferralCode || ''), /^BM-[A-Z0-9]{4,16}$/);
+
+    const bindSigned = await signAuth(referee, 'bind_referral', { referrerWallet: bmCode });
+    const bindRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/referrals/bind', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(bindSigned)
+      }),
+      env
+    );
+    assert.equal(bindRes.status, 200);
+    const bindJson = await bindRes.json();
+    assert.equal(bindJson.referrerWallet, refUser.pubB58);
+
+    const badFillRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/spot/record-fill', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          wallet: referee.pubB58,
+          txSignature: badTxSig,
+          inputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+          outputMint: 'So11111111111111111111111111111111111111112',
+          notionalUsd: 60000,
+          feeBps: 15
+        })
+      }),
+      env
+    );
+    assert.equal(badFillRes.status, 400);
+
+    const okFillRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/spot/record-fill', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          wallet: referee.pubB58,
+          txSignature: txSig,
+          inputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+          outputMint: 'So11111111111111111111111111111111111111112',
+          notionalUsd: 60000,
+          feeBps: 15
+        })
+      }),
+      env
+    );
+    assert.equal(okFillRes.status, 200);
+    const okFillJson = await okFillRes.json();
+    assert.equal(okFillJson.ok, true);
+    assert.equal(okFillJson.duplicate, false);
+    assert.ok((okFillJson.trader?.volumeAll || 0) >= 60000);
+    assert.equal(okFillJson.trader?.tierName, 'Silver');
+
+    const dupFillRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/spot/record-fill', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          wallet: referee.pubB58,
+          txSignature: txSig,
+          inputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+          outputMint: 'So11111111111111111111111111111111111111112',
+          notionalUsd: 60000,
+          feeBps: 15
+        })
+      }),
+      env
+    );
+    assert.equal(dupFillRes.status, 200);
+    const dupFillJson = await dupFillRes.json();
+    assert.equal(dupFillJson.ok, true);
+    assert.equal(dupFillJson.duplicate, true);
+
+    const refStatsRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/referrals/me?wallet=${refUser.pubB58}`),
+      env
+    );
+    assert.equal(refStatsRes.status, 200);
+    const refStats = await refStatsRes.json();
+    assert.ok((refStats.referredVolumeUsd || 0) >= 60000);
+    assert.ok((refStats.kickbackEarnedUsd || 0) > 0);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 test('Canonical bitmae.xyz redirect, edge HTML SEO injection & GEO/discovery static assets', async () => {
   const fs = require('node:fs');
   const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');

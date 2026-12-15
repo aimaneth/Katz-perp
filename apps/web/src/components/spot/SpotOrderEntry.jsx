@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useBitmae } from '../../context/BitmaeContext';
 import { formatUserError } from '../../lib/errors';
 import { formatPrice } from '../../lib/format';
-import { createSpotDcaTx, createSpotLimitOrderTx } from '../../lib/platformApi';
+import { createSpotDcaTx, createSpotLimitOrderTx, recordSpotSwapFillApi } from '../../lib/platformApi';
 import { CoinIcon } from '../ui/BitmaeMark';
 import { Clock, ShieldAlert, Wallet } from 'lucide-react';
 
@@ -77,6 +77,8 @@ export const SpotOrderEntry = ({
     cluster,
     switchClusterMode,
     platformConfig,
+    refreshPlatformConfig,
+    refreshReferralStats,
     accountProfile,
     setActiveView,
     refreshSpotBalances,
@@ -227,6 +229,28 @@ export const SpotOrderEntry = ({
           throw new Error(txJson?.error || 'Failed to construct swap transaction');
         }
         const sent = await signAndSendRawBase64Tx(txJson.swapTransaction);
+        const uiAmt = Number(amountInput || 0);
+        const inUsdPx =
+          inputToken.mint === USDC_MINT
+            ? 1
+            : Number(inputToken?.usdPrice || (inputToken.mint === SOL_MINT ? solToken?.usdPrice : selectedToken?.usdPrice) || 0);
+        const computedNotionalUsd = Number(quoteData?.inUsdValue || (uiAmt * inUsdPx) || 0);
+        const appliedFeeBps = Number(quoteData?.feeBps || 0);
+        if (sent?.signature && computedNotionalUsd > 0) {
+          recordSpotSwapFillApi({
+            wallet: wallet.address,
+            txSignature: sent.signature,
+            inputMint: inputToken.mint,
+            outputMint: outputToken.mint,
+            notionalUsd: computedNotionalUsd,
+            feeBps: appliedFeeBps
+          })
+            .then(() => {
+              refreshPlatformConfig?.();
+              refreshReferralStats?.();
+            })
+            .catch(() => {});
+        }
         pushToast(
           `Spot ${side === 'BUY' ? 'Buy' : 'Sell'} Filled`,
           `${side === 'BUY' ? outputToken.symbol : inputToken.symbol} · Tx ${sent.signature?.slice(0, 8)}...`,

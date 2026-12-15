@@ -811,17 +811,21 @@ export function BitmaeProvider({ children }) {
         setIsConnectModalOpen(true);
         return false;
       }
-      const cleanRef = String(rawRef || '').trim();
-      if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(cleanRef)) {
-        pushToast('Invalid Referral Code', 'Enter a valid Solana wallet address.', 'error');
+      const trimmed = String(rawRef || '').trim();
+      const isPubkey = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(trimmed);
+      const isBmCode = /^BM-[A-Z0-9]{4,16}$/i.test(trimmed);
+      if (!isPubkey && !isBmCode) {
+        pushToast('Invalid Referral Code', 'Enter a valid Solana wallet address or BM-XXXXXX code.', 'error');
         return false;
       }
+      const cleanRef = isBmCode ? trimmed.toUpperCase() : trimmed;
       try {
         const res = await bindReferralSigned({ wallet, referrerWallet: cleanRef });
+        const resolvedRef = res.referrerWallet || (isPubkey ? cleanRef : '');
         setReferralStats(res);
-        setReferrerWallet(res.referrerWallet || cleanRef);
+        setReferrerWallet(resolvedRef);
         try {
-          localStorage.setItem('bitmae_referrer_v1', cleanRef);
+          if (resolvedRef) localStorage.setItem('bitmae_referrer_v1', resolvedRef);
         } catch {}
         await refreshPlatformConfig();
         pushToast(

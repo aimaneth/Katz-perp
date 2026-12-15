@@ -5,7 +5,7 @@ import { fetchWaitlistStatsData } from '../lib/platformApi';
 import { formatUserError } from '../lib/errors';
 import { truncatePubkey } from '../lib/format';
 import { BitmaeMark } from '../components/ui/BitmaeMark';
-import { HoloEmblemCanvas } from '../components/landing/HoloVisuals';
+import { HoloDitherCanvas, HoloEmblemCanvas } from '../components/landing/HoloVisuals';
 
 const FAQ_ITEMS = [
   {
@@ -79,6 +79,7 @@ export const WaitlistGateView = () => {
     <div className="h-full w-full overflow-y-auto bitmae-landing-shell p-2.5 sm:p-4 lg:p-5 flex">
       {/* Main Borderless Chamfered Gate Canvas */}
       <div className="bitmae-chamfer-frame w-full min-h-full flex-1 flex flex-col justify-between px-5 py-5 sm:px-8 sm:py-7 lg:px-14 lg:py-9 xl:px-16 xl:py-10 relative overflow-hidden">
+        <HoloDitherCanvas theme={theme} variant="gate" />
         {/* Top Micro-Utility Header */}
         <header className="flex flex-wrap items-center justify-between gap-4 z-10">
           <button

@@ -8,6 +8,7 @@ import {
   handleSpotLimitCancelPost,
   handleSpotLimitCreatePost,
   handleSpotLimitOrdersGet,
+  handleSpotRecordFillPost,
   handleSpotTokensGet
 } from '../../../server/apiHandlers.js';
 
@@ -66,6 +67,11 @@ export async function onRequest(context) {
       const out = await handleSpotDcaCancelPost(body, env);
       return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
     }
+  }
+  if (action === 'record-fill' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const out = await handleSpotRecordFillPost(body, env);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
 
   return new Response(JSON.stringify({ ok: false, error: 'Not found' }), {

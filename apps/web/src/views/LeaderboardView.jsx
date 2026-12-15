@@ -3,6 +3,7 @@ import { useBitmae } from '../context/BitmaeContext';
 import { fetchLeaderboardData } from '../lib/platformApi';
 import { formatCompactUsd, formatPercent, formatSignedUsd, truncatePubkey } from '../lib/format';
 import { Award, ChevronDown, RefreshCw, ShieldCheck, Trophy } from 'lucide-react';
+import { handleHoloPointerMove } from '../components/landing/HoloVisuals';
 
 const WINDOWS = [
   { id: '24h', label: '24h' },
@@ -99,7 +100,10 @@ export const LeaderboardView = () => {
     <div className="flex-1 overflow-y-auto thin-scrollbar px-4 py-5 bg-[#07080b] select-none pb-20 sm:pb-6">
       <div className="max-w-6xl mx-auto space-y-4">
         {/* Top Hero & Sync Control */}
-        <div className="bitmae-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div
+          onPointerMove={handleHoloPointerMove}
+          className="bitmae-card bitmae-dither-card rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+        >
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Trophy className="w-5 h-5 text-amber-400" />
@@ -137,7 +141,10 @@ export const LeaderboardView = () => {
         </div>
 
         {/* My Rank & VIP Tier Progress Card */}
-        <div className="bitmae-card rounded-2xl p-4 space-y-3 text-xs tabular-nums">
+        <div
+          onPointerMove={handleHoloPointerMove}
+          className="bitmae-card bitmae-dither-card rounded-2xl p-4 space-y-3 text-xs tabular-nums"
+        >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
               <div className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold flex items-center gap-1.5">

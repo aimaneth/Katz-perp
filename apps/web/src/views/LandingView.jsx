@@ -24,6 +24,7 @@ import { formatCompactUsd, formatPairText, formatPrice, truncatePubkey } from '.
 import { formatUserError } from '../lib/errors';
 import { BitmaeMark } from '../components/ui/BitmaeMark';
 import {
+  HoloDitherCanvas,
   HoloFeeTierMatrix,
   HoloMarketsMatrix,
   HoloPortfolioDiagram,
@@ -477,8 +478,9 @@ export const LandingView = () => {
       </section>
 
       {/* Access Cohort & Volume Fee Tiers */}
-      <section id="passes-section" className="py-20 sm:py-28">
-        <div className="w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 space-y-14">
+      <section id="passes-section" className="relative py-20 sm:py-28 overflow-hidden">
+        <HoloDitherCanvas theme={theme} variant="subtle" />
+        <div className="relative z-10 w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 space-y-14">
           <div className="max-w-3xl mx-auto text-center space-y-3">
             <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
               Genesis Access &amp; Fee Tiers
@@ -706,9 +708,10 @@ export const LandingView = () => {
         <div className="w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20">
           <div
             onPointerMove={handleHoloPointerMove}
-            className="bitmae-holo-card rounded-3xl p-6 sm:p-10 xl:p-14"
+            className="bitmae-holo-card rounded-3xl p-6 sm:p-10 xl:p-14 relative overflow-hidden"
           >
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 xl:gap-14 items-start">
+            <HoloDitherCanvas theme={theme} variant="waitlist" />
+            <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-10 xl:gap-14 items-start">
               {/* Left Editorial Priority Column */}
               <div className="lg:col-span-5 space-y-6">
                 <div className="space-y-3">

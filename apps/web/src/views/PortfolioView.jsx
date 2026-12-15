@@ -15,6 +15,7 @@ import {
   subscribeSolanaWallets
 } from '../lib/walletStandard';
 import { CoinIcon } from '../components/ui/BitmaeMark';
+import { handleHoloPointerMove } from '../components/landing/HoloVisuals';
 import { Award, CheckCircle2, ChevronDown, Copy, KeyRound, Link2, Shield, ShieldCheck, UserCheck, Wallet, Zap, Layers } from 'lucide-react';
 
 export const PortfolioView = () => {
@@ -61,7 +62,10 @@ export const PortfolioView = () => {
     pushToast
   } = useBitmae();
 
-  const [refInput, setRefInput] = useState(referrerWallet || '');
+  const pendingRef = !referralStats?.referrerWallet
+    ? (referrerWallet || referralStats?.suggestedReferrerWallet || '')
+    : '';
+  const [refInput, setRefInput] = useState(pendingRef);
   const [bindingRef, setBindingRef] = useState(false);
 
   // Unified Account & CeDeFi Verification states
@@ -89,8 +93,8 @@ export const PortfolioView = () => {
   const [showAudit, setShowAudit] = useState(false);
 
   useEffect(() => {
-    if (referrerWallet && !refInput) setRefInput(referrerWallet);
-  }, [referrerWallet]);
+    if (pendingRef) setRefInput((prev) => prev || pendingRef);
+  }, [pendingRef]);
 
   useEffect(() => {
     if (accountProfile?.account) {
@@ -544,7 +548,10 @@ export const PortfolioView = () => {
             </div>
 
             {/* VIP Fee Tier Card */}
-            <div className="bitmae-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
+            <div
+              onPointerMove={handleHoloPointerMove}
+              className="bitmae-card bitmae-dither-card rounded-2xl p-5 space-y-3 text-xs tabular-nums"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-white flex items-center gap-2">
                   <Award className="w-4 h-4 text-amber-400" />
@@ -616,12 +623,19 @@ export const PortfolioView = () => {
             </div>
 
             {/* Referral Program Card */}
-            <div className="bitmae-card rounded-2xl p-5 space-y-3 text-xs tabular-nums">
+            <div
+              onPointerMove={handleHoloPointerMove}
+              className="bitmae-card bitmae-dither-card rounded-2xl p-5 space-y-3 text-xs tabular-nums"
+            >
               <div className="flex items-center justify-between">
                 <span className="text-sm font-bold text-white">Referral Program</span>
-                {referralStats?.referrerWallet || referrerWallet ? (
+                {referralStats?.referrerWallet ? (
                   <span className="text-emerald-400 font-semibold">
                     {platformConfig?.referralInviteeDiscountPct ?? 10}% Off Active
+                  </span>
+                ) : pendingRef ? (
+                  <span className="px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-200 font-semibold">
+                    Pending Bind
                   </span>
                 ) : (
                   <span className="text-zinc-400 font-semibold">
@@ -668,7 +682,7 @@ export const PortfolioView = () => {
                     type="text"
                     value={refInput}
                     onChange={(e) => setRefInput(e.target.value)}
-                    placeholder="Enter referrer Solana address to bind discount..."
+                    placeholder="Enter referrer Solana wallet or BM-XXXXXX code..."
                     className="flex-1 bitmae-input px-3 py-2 rounded-xl text-[11px] text-white placeholder-zinc-500"
                   />
                   <button
@@ -682,9 +696,17 @@ export const PortfolioView = () => {
                         setBindingRef(false);
                       }
                     }}
-                    className="px-3 py-2 rounded-xl bitmae-surface text-zinc-100 hover:text-white font-bold cursor-pointer disabled:opacity-50 shrink-0"
+                    className={`px-3 py-2 rounded-xl font-bold cursor-pointer disabled:opacity-50 shrink-0 ${
+                      pendingRef && refInput.trim() === pendingRef
+                        ? 'bg-zinc-100 hover:bg-white text-zinc-950'
+                        : 'bitmae-surface text-zinc-100 hover:text-white'
+                    }`}
                   >
-                    {bindingRef ? '...' : 'Bind Code'}
+                    {bindingRef
+                      ? '...'
+                      : pendingRef && refInput.trim() === pendingRef
+                        ? 'Bind & Activate'
+                        : 'Bind Code'}
                   </button>
                 </div>
               )}
@@ -725,7 +747,10 @@ export const PortfolioView = () => {
         {/* Unified DeFi -> CeDeFi Account, Multi-Wallet & Compliance System */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
           {/* Canonical Identity, SIWS Session & Multi-Wallet Linking */}
-          <div className="bitmae-card rounded-2xl p-5 space-y-3.5">
+          <div
+            onPointerMove={handleHoloPointerMove}
+            className="bitmae-card bitmae-dither-card rounded-2xl p-5 space-y-3.5"
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <KeyRound className="w-4 h-4 text-emerald-400" />
