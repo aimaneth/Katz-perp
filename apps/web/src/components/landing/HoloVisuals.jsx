@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { ArrowRight, Trophy, Wallet, Zap } from 'lucide-react';
+import { BITMAE_LOGO_PATHS } from '../ui/BitmaeMark';
 
 /**
  * Sets local pointer coordinates (--hx, --hy) for subtle monochrome holo sheen.
@@ -151,7 +152,7 @@ export const HoloSkylineCanvas = ({ theme = 'dark', className = '' }) => {
 };
 
 /**
- * Breathing geometric Bitmae emblem rendered in a precision halftone dot grid.
+ * Breathing Bitmae swirl sphere emblem rendered in a precision halftone dot grid.
  */
 export const HoloEmblemCanvas = ({ theme = 'dark', size = 148, className = '' }) => {
   const canvasRef = useRef(null);
@@ -167,46 +168,56 @@ export const HoloEmblemCanvas = ({ theme = 'dark', size = 148, className = '' })
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = size * dpr;
     canvas.height = size * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 11x11 grid forming a balanced monochrome geometric B inside circular aura
-    const gridN = 11;
-    const bPoints = (gx, gy) => {
-      const cx = gx - 5;
-      const cy = gy - 5;
-      const ringDist = Math.sqrt(cx * cx + cy * cy);
-      if (ringDist >= 4.4 && ringDist <= 5.25) return 0.72;
-      if (gx === 3 && gy >= 2 && gy <= 8) return 1;
-      if ((gy === 2 || gy === 8) && gx >= 4 && gx <= 6) return 1;
-      if (gy === 5 && gx >= 4 && gx <= 6) return 0.96;
-      if (gx === 7 && (gy === 3 || gy === 4 || gy === 6 || gy === 7)) return 0.96;
-      if (ringDist < 4.2) return 0.14;
-      return 0;
-    };
+    // 19x19 grid evaluated once on identity transform via Path2D hit-testing
+    const gridN = 19;
+    const pathObjs = typeof Path2D === 'function' ? BITMAE_LOGO_PATHS.map((d) => new Path2D(d)) : [];
+    const pad = 12;
+    const cell = (size - pad * 2) / (gridN - 1);
+    const dots = [];
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    for (let gy = 0; gy < gridN; gy++) {
+      const ly = 2 + (gy / (gridN - 1)) * 96;
+      for (let gx = 0; gx < gridN; gx++) {
+        const lx = 2 + (gx / (gridN - 1)) * 96;
+        const dist = Math.hypot(lx - 50, ly - 50);
+        let weight = 0;
+        if (pathObjs.some((p) => ctx.isPointInPath(p, lx, ly))) {
+          weight = 1.0;
+        } else if (dist >= 46 && dist <= 49.5) {
+          weight = 0.34;
+        } else if (dist < 44) {
+          weight = 0.08;
+        }
+        if (weight > 0) {
+          dots.push({ gx, gy, weight, x: pad + gx * cell, y: pad + gy * cell });
+        }
+      }
+    }
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     let rafId = 0;
     const draw = (time) => {
       ctx.clearRect(0, 0, size, size);
       const t = reduceMotion ? 0 : time * 0.0018;
-      const pad = 16;
-      const cell = (size - pad * 2) / (gridN - 1);
 
-      for (let gy = 0; gy < gridN; gy++) {
-        for (let gx = 0; gx < gridN; gx++) {
-          const weight = bPoints(gx, gy);
-          if (weight <= 0) continue;
-          const wave = 0.74 + 0.26 * Math.sin(t + gx * 0.42 + gy * 0.31);
-          const alpha = Math.min(0.96, weight * wave);
-          const radius = weight >= 0.8 ? 2.55 * (0.9 + 0.12 * wave) : 1.7;
-          const x = pad + gx * cell;
-          const y = pad + gy * cell;
-          ctx.fillStyle = isLight
-            ? `rgba(9, 9, 11, ${alpha.toFixed(3)})`
-            : `rgba(244, 244, 245, ${alpha.toFixed(3)})`;
-          ctx.beginPath();
-          ctx.arc(x, y, radius, 0, Math.PI * 2);
-          ctx.fill();
-        }
+      for (const dot of dots) {
+        const wave = 0.74 + 0.26 * Math.sin(t + dot.gx * 0.32 + dot.gy * 0.24);
+        const alpha = Math.min(0.96, dot.weight * wave);
+        const radius =
+          dot.weight >= 0.8
+            ? 2.15 * (0.9 + 0.12 * wave)
+            : dot.weight >= 0.25
+              ? 1.3
+              : 0.95;
+        ctx.fillStyle = isLight
+          ? `rgba(9, 9, 11, ${alpha.toFixed(3)})`
+          : `rgba(244, 244, 245, ${alpha.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(dot.x, dot.y, radius, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       if (!reduceMotion) {

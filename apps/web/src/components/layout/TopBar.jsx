@@ -66,7 +66,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
               className="flex items-center gap-2 cursor-pointer group shrink-0"
               title="Back to Bitmae Overview"
             >
-              <BitmaeMark className="w-5 h-5 text-zinc-100 group-hover:text-white transition-colors" />
+              <BitmaeMark className="w-6 h-6 text-zinc-100 group-hover:text-white transition-colors shrink-0" />
               <span className="font-extrabold text-[15px] tracking-tight text-white">Bitmae</span>
             </button>
 
@@ -209,7 +209,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <BitmaeMark className="w-5 h-5 text-white" />
+                  <BitmaeMark className="w-6 h-6 text-white shrink-0" />
                   <span className="font-extrabold text-white">Bitmae</span>
                 </div>
                 <button type="button" onClick={() => setDrawerOpen(false)} className="text-zinc-400 hover:text-white p-1">

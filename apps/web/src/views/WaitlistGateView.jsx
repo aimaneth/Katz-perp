@@ -86,7 +86,7 @@ export const WaitlistGateView = () => {
             onClick={() => navigateRoute('landing')}
             className="flex items-center gap-2.5 cursor-pointer group"
           >
-            <BitmaeMark className="w-5 h-5 text-white group-hover:scale-105 transition-transform" />
+            <BitmaeMark className="w-6 h-6 text-white group-hover:scale-105 transition-transform shrink-0" />
             <span className="text-xs font-extrabold tracking-[0.16em] uppercase text-white">Bitmae</span>
             <span className="hidden sm:inline text-[10px] font-mono uppercase tracking-[0.16em] text-zinc-500">
               // Private Gate

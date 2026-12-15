@@ -276,7 +276,7 @@ export const LandingView = () => {
               onClick={() => scrollToEl('hero-section')}
               className="flex items-center gap-2.5 cursor-pointer group"
             >
-              <BitmaeMark className="w-5 h-5 text-white group-hover:scale-105 transition-transform" />
+              <BitmaeMark className="w-6 h-6 text-white group-hover:scale-105 transition-transform shrink-0" />
               <span className="font-extrabold text-[15px] tracking-tight text-white">Bitmae</span>
               <span className="hidden sm:inline-block px-2 py-0.5 rounded-full text-[10px] font-mono uppercase tracking-[0.14em] bg-white/[0.07] text-zinc-300">
                 Mainnet Beta
@@ -515,7 +515,7 @@ export const LandingView = () => {
                   <span className="text-[10px] font-mono uppercase tracking-[0.2em] opacity-70">
                     {card.badge}
                   </span>
-                  <BitmaeMark className="w-4 h-4 opacity-80" />
+                  <BitmaeMark className="w-5 h-5 opacity-80 shrink-0" />
                 </div>
 
                 <div className="space-y-1.5 py-4">
@@ -1124,7 +1124,7 @@ export const LandingView = () => {
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-8 text-xs">
             <div className="space-y-3">
               <div className="flex items-center gap-2 text-white font-bold">
-                <BitmaeMark className="w-4 h-4" />
+                <BitmaeMark className="w-5 h-5 shrink-0" />
                 <span>Bitmae Protocol</span>
               </div>
               <p className="text-zinc-500 leading-relaxed">

@@ -167,7 +167,7 @@ function MainShell() {
 function SurfaceFallback() {
   return (
     <div className="h-screen h-[100dvh] w-full flex flex-col items-center justify-center bg-[#07080b] text-zinc-400 gap-3">
-      <BitmaeMark className="w-7 h-7 text-zinc-200 animate-pulse" />
+      <BitmaeMark className="w-9 h-9 text-zinc-200 animate-pulse" />
       <span className="text-[11px] uppercase tracking-[0.22em] font-semibold text-zinc-500">
         Verifying Access
       </span>
