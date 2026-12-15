@@ -1953,3 +1953,137 @@ test('Canonical bitmae.xyz redirect, edge HTML SEO injection & GEO/discovery sta
   assert.equal(ogPng.readUInt32BE(16), 1200);
   assert.equal(ogPng.readUInt32BE(20), 630);
 });
+
+test('Transactional waitlist confirmation & invite approval emails via Cloudflare send_email, Resend API & graceful fallback', async () => {
+  const admin = await makeSignedWallet();
+  const sentCfEmails = [];
+
+  const cfEnv = {
+    ASSETS: mockAssets(),
+    BITMAE_ADMIN_WALLETS: admin.pubB58,
+    BITMAE_SITE_URL: 'https://bitmae.xyz',
+    BITMAE_EMAIL_FROM: 'access@bitmae.xyz',
+    BITMAE_EMAIL_FROM_NAME: 'Bitmae',
+    EMAIL: {
+      send: async (msg) => {
+        sentCfEmails.push(msg);
+        return { messageId: `cf-msg-${sentCfEmails.length}` };
+      }
+    }
+  };
+
+  // 1. Waitlist signup triggers confirmation email via Cloudflare send_email binding
+  const joinRes = await workerMod.default.fetch(
+    new Request('https://bitmae.example/api/waitlist/join', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        email: 'alpha@desk.xyz',
+        role: 'Institutional',
+        monthlyVolumeBand: '$10M',
+        primaryVenue: 'Other'
+      })
+    }),
+    cfEnv
+  );
+  assert.equal(joinRes.status, 200);
+  const joinJson = await joinRes.json();
+  assert.equal(joinJson.emailDelivery?.sent, true);
+  assert.equal(joinJson.emailDelivery?.provider, 'cloudflare-email');
+  assert.equal(sentCfEmails.length, 1);
+  assert.equal(sentCfEmails[0].to, 'alpha@desk.xyz');
+  assert.equal(sentCfEmails[0].from?.email, 'access@bitmae.xyz');
+  assert.match(sentCfEmails[0].subject, /Queue #/);
+  assert.ok(sentCfEmails[0].html.includes(`/?wref=${joinJson.referralCode}`));
+  assert.ok(sentCfEmails[0].text.includes(joinJson.referralCode));
+
+  // 2. Signed admin approve_applicant triggers approval email with /waitlist?code=... deep link
+  const approveSigned = await signAuth(admin, 'admin_invite_code', {
+    action: 'approve_applicant',
+    email: 'alpha@desk.xyz',
+    tierLabel: 'PRIME'
+  });
+  const approveRes = await workerMod.default.fetch(
+    new Request('https://bitmae.example/api/admin/invite-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(approveSigned)
+    }),
+    cfEnv
+  );
+  assert.equal(approveRes.status, 200);
+  const approveJson = await approveRes.json();
+  const issuedCode = approveJson.inviteCode?.code;
+  assert.ok(issuedCode);
+  assert.equal(approveJson.emailDelivery?.sent, true);
+  assert.equal(approveJson.emailDelivery?.provider, 'cloudflare-email');
+  assert.equal(sentCfEmails.length, 2);
+  assert.equal(sentCfEmails[1].to, 'alpha@desk.xyz');
+  assert.ok(sentCfEmails[1].html.includes(`/waitlist?code=${issuedCode}`));
+  assert.ok(sentCfEmails[1].text.includes(issuedCode));
+
+  // 3. Resend HTTP API fallback via admin resend_invite_email
+  const origFetch = globalThis.fetch;
+  let resendAuth = '';
+  let resendPayload = null;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) === 'https://api.resend.com/emails') {
+      resendAuth = init?.headers?.authorization || init?.headers?.Authorization || '';
+      resendPayload = JSON.parse(init?.body || '{}');
+      return Response.json({ id: 're_msg_99' }, { status: 200 });
+    }
+    return new Response('unexpected upstream ' + url, { status: 500 });
+  };
+
+  try {
+    const resendEnv = {
+      ASSETS: mockAssets(),
+      BITMAE_ADMIN_WALLETS: admin.pubB58,
+      BITMAE_SITE_URL: 'https://bitmae.xyz',
+      BITMAE_EMAIL_FROM: 'access@bitmae.xyz',
+      RESEND_API_KEY: 're_test_secret_123'
+    };
+    const resendSigned = await signAuth(admin, 'admin_invite_code', {
+      action: 'resend_invite_email',
+      email: 'alpha@desk.xyz'
+    });
+    const resendRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/admin/invite-code', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(resendSigned)
+      }),
+      resendEnv
+    );
+    assert.equal(resendRes.status, 200);
+    const resendJson = await resendRes.json();
+    assert.equal(resendJson.emailDelivery?.sent, true);
+    assert.equal(resendJson.emailDelivery?.provider, 'resend');
+    assert.equal(resendJson.emailDelivery?.messageId, 're_msg_99');
+    assert.equal(resendAuth, 'Bearer re_test_secret_123');
+    assert.deepEqual(resendPayload?.to, ['alpha@desk.xyz']);
+    assert.ok(resendPayload?.html?.includes(`/waitlist?code=${issuedCode}`));
+    assert.ok(resendPayload?.text?.includes(issuedCode));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 4. Graceful skip when neither email provider is configured
+  const skipSigned = await signAuth(admin, 'admin_invite_code', {
+    action: 'resend_invite_email',
+    email: 'alpha@desk.xyz'
+  });
+  const skipRes = await workerMod.default.fetch(
+    new Request('https://bitmae.example/api/admin/invite-code', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(skipSigned)
+    }),
+    { ASSETS: mockAssets(), BITMAE_ADMIN_WALLETS: admin.pubB58 }
+  );
+  assert.equal(skipRes.status, 200);
+  const skipJson = await skipRes.json();
+  assert.equal(skipJson.emailDelivery?.sent, false);
+  assert.equal(skipJson.emailDelivery?.skipped, true);
+  assert.equal(skipJson.emailDelivery?.provider, 'none');
+});

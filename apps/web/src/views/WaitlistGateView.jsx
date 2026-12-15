@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, CheckCircle2, KeyRound, Moon, ShieldCheck, Sun, Wallet, X } from 'lucide-react';
 import { useBitmae } from '../context/BitmaeContext';
 import { fetchWaitlistStatsData } from '../lib/platformApi';
@@ -44,6 +44,7 @@ export const WaitlistGateView = () => {
   const [verifying, setVerifying] = useState(false);
   const [codeError, setCodeError] = useState('');
   const [stats, setStats] = useState({ totalApplicants: 0, approvedCount: 0 });
+  const deepLinkedCodeRef = useRef(false);
 
   useEffect(() => {
     fetchWaitlistStatsData()
@@ -52,6 +53,20 @@ export const WaitlistGateView = () => {
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (deepLinkedCodeRef.current || accessState.granted || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const rawCode = String(params.get('code') || '').trim().toUpperCase();
+    const rawEmail = String(params.get('email') || '').trim().toLowerCase();
+    if (/^[A-Z0-9-]{4,32}$/.test(rawCode)) {
+      deepLinkedCodeRef.current = true;
+      setInviteCode(rawCode);
+      if (rawEmail) setInviteEmail(rawEmail);
+      setCodeError('');
+      setCodeModalOpen(true);
+    }
+  }, [accessState.granted]);
 
   const handleGoToWaitlistForm = () => {
     navigateRoute('landing');

@@ -3581,5 +3581,47 @@ export async function adminManageInviteAccess(env = {}, { actor = '', action = '
     };
   }
 
+  if (cleanAction === 'resend_invite_email') {
+    const targetEmail = payload?.email ? String(payload.email).trim().toLowerCase() : '';
+    const targetId = String(payload?.id || '').trim();
+    if (!targetEmail && !targetId) {
+      throw makeHttpError('Applicant email or id is required.', 400);
+    }
+
+    let applicant = null;
+    if (db) {
+      applicant = targetId
+        ? await db.prepare('SELECT * FROM waitlist_entries WHERE id = ?').bind(targetId).first()
+        : await db.prepare('SELECT * FROM waitlist_entries WHERE email = ?').bind(targetEmail).first();
+    } else if (targetEmail && memoryStore.waitlistEntries.has(targetEmail)) {
+      applicant = memoryStore.waitlistEntries.get(targetEmail);
+    } else {
+      for (const item of memoryStore.waitlistEntries.values()) {
+        if (item.id === targetId || (targetEmail && item.email === targetEmail)) {
+          applicant = item;
+          break;
+        }
+      }
+    }
+    if (!applicant) throw makeHttpError('Waitlist applicant not found.', 404);
+
+    const assignedCode = normalizeInviteCodeInput(applicant.assigned_invite_code || '');
+    if (!assignedCode) {
+      throw makeHttpError('Applicant has no assigned invite code yet. Approve the applicant first.', 400);
+    }
+
+    const inviteCodeRow = db
+      ? await db.prepare('SELECT * FROM invite_codes WHERE code = ?').bind(assignedCode).first()
+      : memoryStore.inviteCodes.get(assignedCode);
+
+    return {
+      ok: true,
+      applicant: formatWaitlistRow(applicant),
+      inviteCode: inviteCodeRow
+        ? formatInviteCodeRow(inviteCodeRow)
+        : { code: assignedCode, tierLabel: 'PRIME' }
+    };
+  }
+
   throw makeHttpError(`Unsupported invite access action: ${cleanAction || 'unknown'}`, 400);
 }

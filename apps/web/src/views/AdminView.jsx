@@ -10,7 +10,7 @@ import {
 } from '../lib/platformApi';
 import { formatCompactUsd } from '../lib/format';
 import { formatUserError } from '../lib/errors';
-import { Copy, Database, KeyRound, Lock, Plus, Save, Settings, ShieldCheck, Unlock, UserCheck, Users } from 'lucide-react';
+import { Copy, Database, KeyRound, Lock, Mail, Plus, Save, Settings, ShieldCheck, Unlock, UserCheck, Users } from 'lucide-react';
 
 export const AdminView = () => {
   const {
@@ -938,7 +938,12 @@ export const AdminView = () => {
                                 payload: { id: app.id, tierLabel: 'PRIME' },
                                 busyKey: `approve:${app.id}`,
                                 okTitle: 'Applicant Approved',
-                                getOkMsg: (res) => `${app.email} -> ${res.inviteCode?.code}`,
+                                getOkMsg: (res) =>
+                                  `${app.email} -> ${res.inviteCode?.code}${
+                                    res.emailDelivery?.sent
+                                      ? ` · emailed via ${res.emailDelivery.provider}`
+                                      : ' · copy code (email not configured)'
+                                  }`,
                                 errTitle: 'Approve Failed'
                               })
                             }
@@ -971,19 +976,41 @@ export const AdminView = () => {
                         </span>
                       )}
                       {app.assignedInviteCode && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await navigator.clipboard.writeText(app.assignedInviteCode);
-                              pushToast('Code Copied', app.assignedInviteCode, 'success');
-                            } catch {}
-                          }}
-                          className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
-                          title="Copy assigned code"
-                        >
-                          <Copy className="w-3 h-3" />
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(app.assignedInviteCode);
+                                pushToast('Code Copied', app.assignedInviteCode, 'success');
+                              } catch {}
+                            }}
+                            className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
+                            title="Copy assigned code"
+                          >
+                            <Copy className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyWaitlistAction === `mail:${app.id}`}
+                            onClick={() =>
+                              runSignedWaitlistAction({
+                                action: 'resend_invite_email',
+                                payload: { id: app.id },
+                                busyKey: `mail:${app.id}`,
+                                okTitle: 'Invite Email Processed',
+                                getOkMsg: (res) =>
+                                  res.emailDelivery?.sent
+                                    ? `Sent ${app.assignedInviteCode} to ${app.email} (${res.emailDelivery.provider})`
+                                    : res.emailDelivery?.error || 'Email provider not configured'
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer disabled:opacity-50"
+                            title="Send / Resend approval email"
+                          >
+                            <Mail className="w-3 h-3" />
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>

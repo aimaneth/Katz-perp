@@ -77,6 +77,7 @@ import {
   verifyInviteCode,
   verifySignedWalletAction
 } from './platformStore.js';
+import { sendInviteApprovalEmail, sendWaitlistConfirmationEmail } from './emailService.js';
 
 export const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -2309,10 +2310,21 @@ export async function handleWaitlistJoinPost(bodyJson = {}, env = {}, reqHeaders
       };
     }
     const out = await joinWaitlist(env, bodyJson || {});
+    let emailDelivery = null;
+    if (!out?.alreadyRegistered && out?.entry?.email) {
+      emailDelivery = await sendWaitlistConfirmationEmail(env, {
+        to: out.entry.email,
+        position: out.position,
+        priorityScore: out.entry.priorityScore,
+        referralCode: out.referralCode,
+        role: out.entry.role,
+        monthlyVolumeBand: out.entry.monthlyVolumeBand
+      });
+    }
     return {
       status: 200,
       headers: { 'content-type': 'application/json', ...CORS_HEADERS },
-      body: out
+      body: { ...out, emailDelivery }
     };
   } catch (err) {
     return {
@@ -2424,10 +2436,23 @@ export async function handleAdminInviteCodePost(bodyJson = {}, env = {}) {
       action: payload.action,
       payload
     });
+    let emailDelivery = null;
+    if (
+      (payload.action === 'approve_applicant' || payload.action === 'resend_invite_email') &&
+      out?.applicant?.email &&
+      out?.inviteCode?.code
+    ) {
+      emailDelivery = await sendInviteApprovalEmail(env, {
+        to: out.applicant.email,
+        code: out.inviteCode.code,
+        tierLabel: out.inviteCode.tierLabel || 'PRIME',
+        position: out.applicant.position || 0
+      });
+    }
     return {
       status: 200,
       headers: { 'content-type': 'application/json', ...CORS_HEADERS },
-      body: out
+      body: emailDelivery ? { ...out, emailDelivery } : out
     };
   } catch (err) {
     return {

@@ -14,6 +14,8 @@
     "init:slabs": "node scripts/init-slabs.mjs",
     "keeper": "node scripts/keeper.mjs",
     "keeper:dry": "node scripts/keeper.mjs --once --dry-run",
-    "rpc:check": "node scripts/check-rpc.mjs"
+    "rpc:check": "node scripts/check-rpc.mjs",
+    "fee-atas:status": "node scripts/init-fee-atas.mjs --status",
+    "fee-atas:init": "node scripts/init-fee-atas.mjs --execute"
   }
 }
