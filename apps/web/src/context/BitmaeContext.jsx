@@ -2442,6 +2442,22 @@ export function BitmaeProvider({ children }) {
     }
   }, [referralLink, pushToast]);
 
+  function resolveBuilderOrderParams(builderStatus, cfg = {}) {
+    if (!builderStatus?.configured || !builderStatus?.builderApproved) {
+      return { builderCode: '', builderFeeRate: '' };
+    }
+    const effectiveBps = Number(cfg?.userFeeProfile?.effectiveBuilderFeeBps ?? cfg?.baseBuilderFeeBps ?? 0);
+    const cap = Number(builderStatus.approvedMaxFeeRate || builderStatus.maxFeeRate || 0.0005);
+    const rate = cap > 0
+      ? Math.min(cap, Math.max(0, effectiveBps / 10000))
+      : Math.max(0, effectiveBps / 10000);
+    const builderFeeRate = rate <= 0 ? '0' : String(Number(rate.toFixed(6)));
+    return {
+      builderCode: builderStatus.builderCode,
+      builderFeeRate
+    };
+  }
+
   const approveMainnetBuilder = useCallback(async () => {
     if (!isMainnetDrift) return false;
     if (!wallet.isConnected || wallet.type !== 'extension') {
@@ -2481,6 +2497,47 @@ export function BitmaeProvider({ children }) {
       return true;
     } catch (err) {
       pushToast('Activation Failed', formatUserError(err), 'error');
+      return false;
+    }
+  }, [isMainnetDrift, wallet, networkStats.slot, pushToast, refreshMainnetState]);
+
+  const revokeMainnetBuilder = useCallback(async () => {
+    if (!isMainnetDrift) return false;
+    if (!wallet.isConnected || wallet.type !== 'extension') {
+      setIsConnectModalOpen(true);
+      return false;
+    }
+    try {
+      driftLoadedRef.current = true;
+      const pac = await import('../lib/pacificaEngine');
+      const cfg = platformConfigRef.current || {};
+      await pac.pacificaRevokeBuilderCode({
+        wallet,
+        builderCode: cfg.builderCode || ''
+      });
+      setExecutionLog((prev) => [
+        {
+          id: `builder-revoke-${Date.now()}`,
+          instruction: 'RevokeBuilderRouting',
+          market: 'CROSS_MARGIN',
+          side: 'REVOKED',
+          lane: 'Bitmae Mainnet',
+          mode: 'Routing Revoked',
+          cu: 0,
+          slot: networkStats.slot,
+          latencyMs: 120,
+          bytes: 0,
+          signature: '',
+          explorerUrl: '',
+          time: Date.now()
+        },
+        ...prev.slice(0, 49)
+      ]);
+      pushToast('Platform Routing Revoked', 'Builder authorization removed from this wallet.', 'info');
+      await refreshMainnetState();
+      return true;
+    } catch (err) {
+      pushToast('Revoke Failed', formatUserError(err), 'error');
       return false;
     }
   }, [isMainnetDrift, wallet, networkStats.slot, pushToast, refreshMainnetState]);
@@ -2725,7 +2782,7 @@ export function BitmaeProvider({ children }) {
             }).catch(() => {});
             syncedLevRef.current[market.id] = cleanLev;
           }
-          const bld = driftAccount.builderStatus;
+          const builderParams = resolveBuilderOrderParams(driftAccount.builderStatus, platformConfigRef.current);
           const res = await pac.pacificaPlaceOrder({
             wallet,
             market,
@@ -2739,7 +2796,7 @@ export function BitmaeProvider({ children }) {
             tpPrice: tpPrice ? Number(tpPrice) : 0,
             slPrice: slPrice ? Number(slPrice) : 0,
             useDelegate: mainnetDelegate.active,
-            builderCode: bld?.configured && bld?.builderApproved ? bld.builderCode : ''
+            ...builderParams
           });
           const latencyMs = Math.max(1, Math.round(performance.now() - t0));
           const ordId = String(res?.data?.order_id || `ord-${Date.now()}`);
@@ -3366,14 +3423,14 @@ export function BitmaeProvider({ children }) {
           const market = markets.find((m) => m.id === pos.marketId) || activeMarket;
           driftLoadedRef.current = true;
           const pac = await import('../lib/pacificaEngine');
-          const bld = driftAccount.builderStatus;
+          const builderParams = resolveBuilderOrderParams(driftAccount.builderStatus, platformConfigRef.current);
           await pac.pacificaClosePosition({
             wallet,
             market,
             position: pos,
             closePct: Math.round(Number(ratio || 1) * 100),
             useDelegate: mainnetDelegate.active,
-            builderCode: bld?.configured && bld?.builderApproved ? bld.builderCode : ''
+            ...builderParams
           });
           const pctLabel = ratio < 0.99 ? `${Math.round(ratio * 100)}% ` : '';
           setExecutionLog((prev) => [
@@ -3504,7 +3561,7 @@ export function BitmaeProvider({ children }) {
           const market = markets.find((m) => m.id === pos.marketId) || activeMarket;
           driftLoadedRef.current = true;
           const pac = await import('../lib/pacificaEngine');
-          const bld = driftAccount.builderStatus;
+          const builderParams = resolveBuilderOrderParams(driftAccount.builderStatus, platformConfigRef.current);
           await pac.pacificaPlaceOrder({
             wallet,
             market,
@@ -3515,7 +3572,7 @@ export function BitmaeProvider({ children }) {
             reduceOnly: false,
             slippageBps: 150,
             useDelegate: mainnetDelegate.active,
-            builderCode: bld?.configured && bld?.builderApproved ? bld.builderCode : ''
+            ...builderParams
           });
           setExecutionLog((prev) => [
             {
@@ -3791,6 +3848,7 @@ export function BitmaeProvider({ children }) {
       triggerPwaInstall,
       copyTradeSetup,
       approveMainnetBuilder,
+      revokeMainnetBuilder,
       fetchSwapQuote,
       executeCollateralSwap,
       jupiterPoolInfo,
@@ -3914,6 +3972,7 @@ export function BitmaeProvider({ children }) {
       triggerPwaInstall,
       copyTradeSetup,
       approveMainnetBuilder,
+      revokeMainnetBuilder,
       fetchSwapQuote,
       executeCollateralSwap,
       jupiterPoolInfo,

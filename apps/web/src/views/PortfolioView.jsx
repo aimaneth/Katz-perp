@@ -54,6 +54,7 @@ export const PortfolioView = () => {
     syncTraderLeaderboardStats,
     setActiveView,
     approveMainnetBuilder,
+    revokeMainnetBuilder,
     isMainnetLive,
     isMainnetDrift,
     isMainnetJupiter,
@@ -493,14 +494,39 @@ export const PortfolioView = () => {
                       )}
                     </div>
                   )}
-                  {isMainnetDrift && driftAccount.userExists && driftAccount.builderStatus?.configured && !driftAccount.builderStatus?.builderApproved && (
-                    <button
-                      type="button"
-                      onClick={approveMainnetBuilder}
-                      className="w-full py-2.5 rounded-xl bitmae-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
-                    >
-                      Approve Platform Routing Fee
-                    </button>
+                  {isMainnetDrift && driftAccount.userExists && driftAccount.builderStatus?.configured && (
+                    driftAccount.builderStatus?.builderApproved ? (
+                      <div className="w-full px-3 py-2 rounded-xl bitmae-surface flex items-center justify-between gap-2 text-[11px]">
+                        <span className="text-emerald-400 font-semibold">
+                          Platform Routing Active · Cap{' '}
+                          {(
+                            Number(
+                              driftAccount.builderStatus.approvedMaxFeeRate ||
+                                driftAccount.builderStatus.maxFeeRate ||
+                                0
+                            ) * 10000
+                          ).toFixed(1)}{' '}
+                          bps
+                        </span>
+                        <button
+                          type="button"
+                          onClick={revokeMainnetBuilder}
+                          className="text-rose-400 hover:text-rose-300 font-bold cursor-pointer shrink-0"
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={approveMainnetBuilder}
+                        className="w-full py-2.5 rounded-xl bitmae-surface text-zinc-100 hover:text-white font-bold cursor-pointer"
+                      >
+                        {driftAccount.builderStatus.needsFeeUpgrade
+                          ? 'Update Platform Routing Cap'
+                          : 'Approve Platform Routing Fee'}
+                      </button>
+                    )
                   )}
                 </div>
               ) : sessionKey.active ? (

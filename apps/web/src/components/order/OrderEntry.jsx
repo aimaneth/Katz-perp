@@ -45,10 +45,13 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     openDepositModal,
     switchClusterMode,
     jupiterPoolInfo,
-    mainnetBalances
+    mainnetBalances,
+    approveMainnetBuilder,
+    platformConfig
   } = useBitmae();
 
   const [isLong, setIsLong] = useState(initialSide);
+  const [approvingBuilder, setApprovingBuilder] = useState(false);
   const [orderType, setOrderType] = useState('Market'); // 'Market' | 'Limit'
   const [limitTif, setLimitTif] = useState('Gtc');
   const [sizeUnit, setSizeUnit] = useState('USD');
@@ -755,6 +758,36 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
         {isMainnetJupiter && wallet.isConnected && mainnetBalances.sol < 0.008 && (
           <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/20 text-[10px] text-amber-300 font-semibold">
             Low SOL balance ({mainnetBalances.sol.toFixed(4)} SOL). Keep at least 0.01 SOL for Mainnet tx fees.
+          </div>
+        )}
+
+        {isMainnetDrift && wallet.isConnected && driftAccount.userExists && driftAccount.builderStatus?.configured && !driftAccount.builderStatus?.builderApproved && (
+          <div className="px-3 py-2.5 rounded-xl bitmae-surface space-y-1.5 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-white">
+                {driftAccount.builderStatus.needsFeeUpgrade ? 'Update Routing Fee Cap' : 'Enable Platform Routing'}
+              </span>
+              <button
+                type="button"
+                disabled={approvingBuilder}
+                onClick={async () => {
+                  setApprovingBuilder(true);
+                  try {
+                    await approveMainnetBuilder();
+                  } finally {
+                    setApprovingBuilder(false);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-[10px] cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {approvingBuilder ? 'Sign in Wallet...' : 'Authorize Once'}
+              </button>
+            </div>
+            <p className="text-[10px] text-zinc-400 leading-relaxed">
+              One free signature authorizes up to{' '}
+              {(Number(driftAccount.builderStatus.maxFeeRate || 0.0005) * 10000).toFixed(1)} bps max routing (your tier:{' '}
+              {Number(platformConfig?.userFeeProfile?.effectiveBuilderFeeBps ?? platformConfig?.baseBuilderFeeBps ?? 5).toFixed(1)} bps).
+            </p>
           </div>
         )}
 

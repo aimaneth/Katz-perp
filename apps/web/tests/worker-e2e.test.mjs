@@ -2087,3 +2087,150 @@ test('Transactional waitlist confirmation & invite approval emails via Cloudflar
   assert.equal(skipJson.emailDelivery?.skipped, true);
   assert.equal(skipJson.emailDelivery?.provider, 'none');
 });
+
+test('Pacifica Builder Program: approval/revoke action forwarding, dynamic fee_rate & Admin builder telemetry', async () => {
+  const admin = await makeSignedWallet();
+  const trader1 = await makeSignedWallet();
+  const trader2 = await makeSignedWallet();
+
+  const capturedBodies = {};
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('/trades/history?builder_code=BITMAE')) {
+      return Response.json({
+        data: [
+          {
+            history_id: 'bld-h1',
+            account: trader1.pubB58,
+            symbol: 'SOL',
+            amount: '10',
+            price: '100',
+            builder_fee: '0.5',
+            created_at: Date.now() - 5000
+          },
+          {
+            history_id: 'bld-h2',
+            account: trader2.pubB58,
+            symbol: 'BTC',
+            amount: '0.02',
+            price: '50000',
+            builder_fee: '0.5',
+            created_at: Date.now() - 2000
+          }
+        ]
+      });
+    }
+    if (u.endsWith('/account/builder_codes/approve')) {
+      capturedBodies.approve = JSON.parse(init?.body || '{}');
+      return Response.json({ success: true, data: { approved: true } });
+    }
+    if (u.endsWith('/orders/create_market')) {
+      capturedBodies.order = JSON.parse(init?.body || '{}');
+      return Response.json({ success: true, data: { order_id: 'ord-bld-1' } });
+    }
+    if (u.endsWith('/account/builder_codes/revoke')) {
+      capturedBodies.revoke = JSON.parse(init?.body || '{}');
+      return Response.json({ success: true, data: { revoked: true } });
+    }
+    return new Response('unexpected upstream ' + u, { status: 500 });
+  };
+
+  try {
+    const env = {
+      ASSETS: mockAssets(),
+      BITMAE_CLUSTER: 'mainnet-beta',
+      BITMAE_ADMIN_WALLETS: admin.pubB58,
+      PACIFICA_BUILDER_CODE: 'BITMAE',
+      VITE_PACIFICA_MAX_FEE_RATE: '0.0005'
+    };
+
+    // 1. Admin overview returns aggregated builder telemetry from /trades/history?builder_code=BITMAE
+    const overviewRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/admin/overview?wallet=${admin.pubB58}`),
+      env
+    );
+    assert.equal(overviewRes.status, 200);
+    const overviewJson = await overviewRes.json();
+    assert.equal(overviewJson.builderMetrics?.builderCode, 'BITMAE');
+    assert.equal(overviewJson.builderMetrics?.tradesCount, 2);
+    assert.equal(overviewJson.builderMetrics?.uniqueTraders, 2);
+    assert.equal(overviewJson.builderMetrics?.volumeUsd, 2000);
+    assert.equal(overviewJson.builderMetrics?.feesUsd, 1);
+
+    // 2. Approve builder code action forwards signed payload cleanly
+    const approveRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/mainnet/pacifica/action', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          path: '/account/builder_codes/approve',
+          payload: {
+            account: trader1.pubB58,
+            signature: '5ApproveSig111111111111111111111111111111111',
+            timestamp: Date.now(),
+            expiry_window: 5000,
+            builder_code: 'BITMAE',
+            max_fee_rate: '0.0005'
+          }
+        })
+      }),
+      env
+    );
+    assert.equal(approveRes.status, 200);
+    assert.equal(capturedBodies.approve?.builder_code, 'BITMAE');
+    assert.equal(capturedBodies.approve?.max_fee_rate, '0.0005');
+
+    // 3. Market order preserves builder_code and dynamic fee_rate
+    const orderRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/mainnet/pacifica/action', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          path: '/orders/create_market',
+          payload: {
+            account: trader1.pubB58,
+            signature: '5OrderSig11111111111111111111111111111111111',
+            timestamp: Date.now(),
+            expiry_window: 5000,
+            symbol: 'SOL',
+            amount: '1',
+            side: 'bid',
+            slippage_percent: '1.00',
+            reduce_only: false,
+            client_order_id: 'cid-bld-1',
+            builder_code: 'BITMAE',
+            fee_rate: '0.0003'
+          }
+        })
+      }),
+      env
+    );
+    assert.equal(orderRes.status, 200);
+    assert.equal(capturedBodies.order?.builder_code, 'BITMAE');
+    assert.equal(capturedBodies.order?.fee_rate, '0.0003');
+
+    // 4. Revoke builder code action forwards signed payload cleanly
+    const revokeRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/mainnet/pacifica/action', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          path: '/account/builder_codes/revoke',
+          payload: {
+            account: trader1.pubB58,
+            signature: '5RevokeSig1111111111111111111111111111111111',
+            timestamp: Date.now(),
+            expiry_window: 5000,
+            builder_code: 'BITMAE'
+          }
+        })
+      }),
+      env
+    );
+    assert.equal(revokeRes.status, 200);
+    assert.equal(capturedBodies.revoke?.builder_code, 'BITMAE');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

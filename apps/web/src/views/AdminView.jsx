@@ -301,6 +301,42 @@ export const AdminView = () => {
           </div>
         )}
 
+        {overview?.builderMetrics?.builderCode && (
+          <div className="bitmae-card rounded-2xl p-4 space-y-2.5 text-[11px] tabular-nums">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-white flex items-center gap-2">
+                <span>Builder Routing Telemetry</span>
+                <span className="px-2 py-0.5 rounded bg-white/[0.08] font-mono text-[10px] text-zinc-200 uppercase">
+                  {overview.builderMetrics.builderCode}
+                </span>
+              </span>
+              <span className={overview.builderMetrics.degraded ? 'text-amber-300' : 'text-emerald-400 font-semibold'}>
+                {overview.builderMetrics.degraded ? 'Upstream Degraded' : 'Live Attribution'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+              <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-zinc-400">Attributed Fills</span>
+                <span className="font-bold text-white">{overview.builderMetrics.tradesCount || 0}</span>
+              </div>
+              <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-zinc-400">Attributed Volume</span>
+                <span className="font-bold text-white">{formatCompactUsd(overview.builderMetrics.volumeUsd || 0)}</span>
+              </div>
+              <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-zinc-400">Unique Traders</span>
+                <span className="font-bold text-white">{overview.builderMetrics.uniqueTraders || 0}</span>
+              </div>
+              <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-zinc-400">Est. Builder Fees</span>
+                <span className="font-bold text-emerald-400">
+                  ${Number(overview.builderMetrics.feesUsd || 0).toFixed(4)}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Revenue & Referral Parameters */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="bitmae-card rounded-2xl p-5 space-y-3">

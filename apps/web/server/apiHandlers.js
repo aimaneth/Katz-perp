@@ -20,6 +20,7 @@ import {
   fetchMainnetVenueSnapshots,
   fetchMarketCandlesWithSource,
   fetchPacificaAccountSnapshot,
+  fetchPacificaBuilderHistory,
   fetchPacificaInfo,
   fetchPacificaPrices,
   fetchPacificaUserHistory,
@@ -1505,10 +1506,19 @@ export async function handleAdminOverviewGet(reqUrl, origin, env = {}) {
       };
     }
     const overview = await getAdminOverview(env);
+    let builderMetrics = null;
+    if (overview?.config?.builderCode) {
+      builderMetrics = await fetchPacificaBuilderHistory(overview.config.builderCode, {
+        limit: 100,
+        apiUrl: env?.PACIFICA_API_URL,
+        apiKey: env?.PACIFICA_API_KEY,
+        timeoutMs: 4000
+      });
+    }
     return {
       status: 200,
       headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
-      body: overview
+      body: { ...overview, builderMetrics }
     };
   } catch (err) {
     return {

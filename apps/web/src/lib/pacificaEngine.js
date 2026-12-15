@@ -172,15 +172,23 @@ export async function pacificaFetchAccountSnapshot(rootAddress, builderOverride 
   }
 
   const approvals = Array.isArray(snap.builderApprovals) ? snap.builderApprovals : [];
-  const builderApproved = builderCfg.configured
-    ? approvals.some((a) => String(a?.builder_code || '').trim() === builderCfg.builderCode)
-    : false;
+  const approvalMatch = builderCfg.configured
+    ? approvals.find((a) => String(a?.builder_code || '').trim() === builderCfg.builderCode) || null
+    : null;
+  const approvedMaxFeeRate = approvalMatch ? Number(approvalMatch.max_fee_rate || 0) : 0;
+  const requiredMaxFeeRate = Number(builderCfg.maxFeeRate || 0);
+  const builderApproved = Boolean(
+    approvalMatch && (requiredMaxFeeRate <= 0 || approvedMaxFeeRate + 1e-9 >= requiredMaxFeeRate)
+  );
+  const needsFeeUpgrade = Boolean(approvalMatch && !builderApproved);
 
   return {
     ...snap,
     builderStatus: {
       ...builderCfg,
-      builderApproved
+      builderApproved,
+      approvedMaxFeeRate,
+      needsFeeUpgrade
     }
   };
 }
@@ -247,6 +255,23 @@ export async function pacificaApproveBuilderCode({ wallet, builderCode, maxFeeRa
   return postPacificaAction('/account/builder_codes/approve', envelope);
 }
 
+export async function pacificaRevokeBuilderCode({ wallet, builderCode } = {}) {
+  const cfg = resolvePacificaBuilderConfig();
+  const code = String(builderCode || cfg.builderCode || '').trim();
+  if (!code) {
+    throw new Error('Platform builder routing code is not configured.');
+  }
+  const envelope = await signAndBuildEnvelope({
+    wallet,
+    opType: 'revoke_builder_code',
+    payload: {
+      builder_code: code
+    },
+    requireRoot: true
+  });
+  return postPacificaAction('/account/builder_codes/revoke', envelope);
+}
+
 export async function pacificaDepositUsdc({
   wallet,
   transport,
@@ -310,7 +335,8 @@ export async function pacificaPlaceOrder({
   tpPrice = 0,
   slPrice = 0,
   useDelegate = true,
-  builderCode = ''
+  builderCode = '',
+  builderFeeRate = ''
 }) {
   const { market: m, symbol, div, tickSize, lotSize, minOrderUsd } = resolvePacificaSymbolAndDivisor(market);
   const rawSize = Number(sizeBase || 0) / div;
@@ -338,6 +364,13 @@ export async function pacificaPlaceOrder({
   const tpObj = tpNum > 0 ? { stop_price: formatPacificaStep(tpNum * div, tickSize, false) } : null;
   const slObj = slNum > 0 ? { stop_price: formatPacificaStep(slNum * div, tickSize, false) } : null;
   const cleanBuilder = String(builderCode || '').trim();
+  const rawFeeStr = builderFeeRate !== '' && builderFeeRate !== null && builderFeeRate !== undefined
+    ? String(builderFeeRate).trim()
+    : '';
+  const cleanFeeRate =
+    cleanBuilder && rawFeeStr && Number.isFinite(Number(rawFeeStr)) && Number(rawFeeStr) >= 0
+      ? rawFeeStr
+      : '';
 
   if (isLimit) {
     const rawLimit = Number(limitPrice || 0) * div;
@@ -363,7 +396,8 @@ export async function pacificaPlaceOrder({
       client_order_id: clientOrderId,
       ...(tpObj ? { take_profit: tpObj } : {}),
       ...(slObj ? { stop_loss: slObj } : {}),
-      ...(cleanBuilder ? { builder_code: cleanBuilder } : {})
+      ...(cleanBuilder ? { builder_code: cleanBuilder } : {}),
+      ...(cleanFeeRate ? { fee_rate: cleanFeeRate } : {})
     };
     const envelope = await signAndBuildEnvelope({
       wallet,
@@ -384,7 +418,8 @@ export async function pacificaPlaceOrder({
     client_order_id: clientOrderId,
     ...(tpObj ? { take_profit: tpObj } : {}),
     ...(slObj ? { stop_loss: slObj } : {}),
-    ...(cleanBuilder ? { builder_code: cleanBuilder } : {})
+    ...(cleanBuilder ? { builder_code: cleanBuilder } : {}),
+    ...(cleanFeeRate ? { fee_rate: cleanFeeRate } : {})
   };
   const envelope = await signAndBuildEnvelope({
     wallet,
@@ -402,7 +437,8 @@ export async function pacificaClosePosition({
   closePct = 100,
   slippageBps = 150,
   useDelegate = true,
-  builderCode = ''
+  builderCode = '',
+  builderFeeRate = ''
 }) {
   const m = market || findMarket(position?.marketId) || getPacificaMarketBySymbol(position?.pacificaSymbol);
   const frac = Math.max(0.01, Math.min(1, Number(closePct || 100) / 100));
@@ -418,7 +454,8 @@ export async function pacificaClosePosition({
     reduceOnly: true,
     slippageBps,
     useDelegate,
-    builderCode
+    builderCode,
+    builderFeeRate
   });
 }
 

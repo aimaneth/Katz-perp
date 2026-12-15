@@ -466,6 +466,99 @@ export async function fetchPacificaUserHistory(accountAddress, opts = {}) {
 }
 
 /**
+ * Fetches & summarizes attributed perpetual trade history for a registered Pacifica builder_code.
+ */
+export async function fetchPacificaBuilderHistory(builderCode, opts = {}) {
+  const cleanCode = String(builderCode || '').trim();
+  if (!cleanCode) {
+    return {
+      ok: true,
+      builderCode: '',
+      tradesCount: 0,
+      uniqueTraders: 0,
+      volumeUsd: 0,
+      feesUsd: 0,
+      recentTrades: [],
+      degraded: false,
+      warning: null
+    };
+  }
+
+  const limit = Math.min(100, Math.max(1, Number(opts.limit ?? 100) || 100));
+  const baseUrl = String(opts.apiUrl || PACIFICA_API_URL).replace(/\/$/, '');
+  const timeoutMs = opts.timeoutMs || 5000;
+
+  try {
+    const qs = new URLSearchParams({
+      builder_code: cleanCode,
+      limit: String(limit)
+    });
+    const res = await fetchJsonWithTimeout(
+      `${baseUrl}/trades/history?${qs.toString()}`,
+      {
+        headers: {
+          ...(opts.apiKey ? { 'PF-API-KEY': String(opts.apiKey) } : {})
+        }
+      },
+      timeoutMs
+    );
+    const rawTrades = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+    const traders = new Set();
+    let volumeUsd = 0;
+    let feesUsd = 0;
+
+    const recentTrades = rawTrades
+      .map((r) => {
+        const m = getPacificaMarketBySymbol(r?.symbol);
+        const div = Number(m?.pacificaPriceDivisor || 1);
+        const sizeBase = Math.abs(Number(r?.amount || 0)) * div;
+        const price = Number(r?.price || 0) / div;
+        const notionalUsd = Number.isFinite(sizeBase * price) ? sizeBase * price : 0;
+        const feeUsd = Math.abs(Number(r?.builder_fee ?? r?.fee ?? 0));
+        const acct = String(r?.account || r?.user || '').trim();
+        if (acct) traders.add(acct);
+        volumeUsd += notionalUsd;
+        if (Number.isFinite(feeUsd)) feesUsd += feeUsd;
+        return {
+          id: String(r?.history_id ?? r?.order_id ?? `${r?.symbol}-${r?.created_at}`),
+          account: acct,
+          symbol: String(r?.symbol || '').toUpperCase(),
+          marketId: m?.id || `${String(r?.symbol || 'SOL').toUpperCase()}-PERP`,
+          notionalUsd,
+          feeUsd,
+          ts: Number(r?.created_at || Date.now())
+        };
+      })
+      .sort((a, b) => b.ts - a.ts)
+      .slice(0, 10);
+
+    return {
+      ok: true,
+      builderCode: cleanCode,
+      tradesCount: rawTrades.length,
+      uniqueTraders: traders.size,
+      volumeUsd: Number(volumeUsd.toFixed(2)),
+      feesUsd: Number(feesUsd.toFixed(4)),
+      recentTrades,
+      degraded: false,
+      warning: null
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      builderCode: cleanCode,
+      tradesCount: 0,
+      uniqueTraders: 0,
+      volumeUsd: 0,
+      feesUsd: 0,
+      recentTrades: [],
+      degraded: true,
+      warning: String(err?.message || 'Builder history unavailable')
+    };
+  }
+}
+
+/**
  * Validates & forwards a pre-signed Pacifica state-changing POST request via allowlisted paths.
  */
 export async function forwardPacificaSignedPost(actionPath, payload = {}, opts = {}) {
