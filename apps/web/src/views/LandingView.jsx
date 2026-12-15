@@ -269,7 +269,7 @@ export const LandingView = () => {
     <div className="h-full w-full overflow-y-auto overflow-x-hidden thin-scrollbar bitmae-landing-shell selection:bg-white selection:text-zinc-950">
       {/* Frosted Borderless Navigation */}
       <header className="sticky top-0 z-40 bitmae-holo-nav">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="w-full max-w-[1920px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-8">
             <button
               type="button"
@@ -362,8 +362,8 @@ export const LandingView = () => {
           />
         </div>
 
-        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8 space-y-14">
-          <div className="max-w-3xl mx-auto text-center space-y-6">
+        <div className="relative z-10 w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 space-y-16">
+          <div className="max-w-5xl mx-auto text-center space-y-6">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bitmae-recessed text-[11px] font-mono uppercase tracking-[0.18em] text-zinc-300">
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
               <span>
@@ -373,13 +373,13 @@ export const LandingView = () => {
               </span>
             </div>
 
-            <h1 className="text-4xl sm:text-6xl md:text-[68px] font-extrabold tracking-[-0.035em] leading-[1.02] text-white">
+            <h1 className="text-4xl sm:text-6xl lg:text-7xl xl:text-[80px] font-extrabold tracking-[-0.038em] leading-[1.0] text-white">
               One Terminal.
               <br />
               <span className="text-zinc-400">Perps, Spot &amp; Stocks.</span>
             </h1>
 
-            <p className="text-sm sm:text-base text-zinc-400 max-w-xl mx-auto leading-relaxed">
+            <p className="text-sm sm:text-base lg:text-lg text-zinc-400 max-w-2xl mx-auto leading-relaxed">
               63 USDC cross-margin perpetual markets, wallet-native spot swaps, limit orders, and
               recurring DCA across crypto, commodities, FX, and tokenized equities on Solana.
             </p>
@@ -418,7 +418,7 @@ export const LandingView = () => {
           </div>
 
           {/* Live Monochrome Execution Matrix */}
-          <div className="max-w-5xl mx-auto">
+          <div className="w-full">
             <div className="flex items-center justify-between px-1 mb-3 text-[11px] font-mono uppercase tracking-[0.16em] text-zinc-500">
               <span>Live Mainnet Matrix</span>
               <span>
@@ -427,7 +427,7 @@ export const LandingView = () => {
                   : 'Sub-Second Oracle Feeds'}
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-4">
               {showcaseMarkets.map((m) => {
                 const live = prices[m.id] || {};
                 const mark = Number(live.price || 0);
@@ -439,30 +439,34 @@ export const LandingView = () => {
                     type="button"
                     onClick={() => handleSelectMarketToTrade(m.id)}
                     onPointerMove={handleHoloPointerMove}
-                    className="bitmae-holo-card rounded-2xl p-4 text-left cursor-pointer group flex flex-col justify-between gap-3"
+                    className="bitmae-holo-card rounded-2xl p-4 xl:p-5 text-left cursor-pointer group flex flex-col justify-between gap-3"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="text-xs font-bold text-white tracking-wide flex items-center gap-1.5">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="text-xs font-bold text-white tracking-wide truncate">
                           <span>{formatPairText(m.id, 'USDC')}</span>
                         </div>
-                        <span className="text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-500">
+                        <ArrowUpRight className="w-4 h-4 text-zinc-500 group-hover:text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all shrink-0" />
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-500">
+                        <span className="truncate">
                           Up to {m.maxLeverage || 20}x · {m.category || 'Perps'}
                         </span>
+                        {vol > 0 && (
+                          <span className="shrink-0 tabular-nums text-zinc-400">
+                            {formatCompactUsd(vol)}
+                          </span>
+                        )}
                       </div>
-                      <ArrowUpRight className="w-4 h-4 text-zinc-500 group-hover:text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
                     </div>
 
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-lg font-bold font-mono tabular-nums text-white">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="text-base xl:text-lg font-bold font-mono tabular-nums text-white">
                         {mark > 0 ? `$${formatPrice(mark)}` : '—'}
                       </span>
-                      <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums">
-                        {vol > 0 && <span className="text-zinc-500">{formatCompactUsd(vol)}</span>}
-                        <span className="px-2 py-0.5 rounded bg-white/[0.06] text-zinc-200">
-                          {chg >= 0 ? `+${chg.toFixed(2)}%` : `${chg.toFixed(2)}%`}
-                        </span>
-                      </div>
+                      <span className="px-2 py-0.5 rounded bg-white/[0.06] text-[11px] font-mono tabular-nums text-zinc-200">
+                        {chg >= 0 ? `+${chg.toFixed(2)}%` : `${chg.toFixed(2)}%`}
+                      </span>
                     </div>
                   </button>
                 );
@@ -474,8 +478,8 @@ export const LandingView = () => {
 
       {/* Access Cohort & Volume Fee Tiers */}
       <section id="passes-section" className="py-20 sm:py-28">
-        <div className="max-w-6xl mx-auto px-4 sm:px-8 space-y-12">
-          <div className="max-w-2xl mx-auto text-center space-y-3">
+        <div className="w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 space-y-14">
+          <div className="max-w-3xl mx-auto text-center space-y-3">
             <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
               Genesis Access &amp; Fee Tiers
             </span>
@@ -488,14 +492,14 @@ export const LandingView = () => {
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6 items-center pt-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8 xl:gap-10 items-stretch pt-4">
             {PASS_CARDS.map((card) => (
               <button
                 key={card.id}
                 type="button"
                 onClick={() => handleSelectPass(card)}
                 onPointerMove={handleHoloPointerMove}
-                className={`${card.cardClass} ${card.rotateClass} relative rounded-2xl p-6 text-left cursor-pointer transition-transform duration-300 hover:scale-[1.02] hover:z-20 min-h-[245px] flex flex-col justify-between overflow-hidden`}
+                className={`${card.cardClass} ${card.rotateClass} relative rounded-2xl p-6 sm:p-8 xl:p-9 text-left cursor-pointer transition-transform duration-300 hover:scale-[1.02] hover:z-20 min-h-[260px] xl:min-h-[300px] flex flex-col justify-between overflow-hidden`}
               >
                 {/* Physical keycard side notches */}
                 <span
@@ -518,7 +522,7 @@ export const LandingView = () => {
                   <div className="text-[11px] font-mono uppercase tracking-[0.16em] opacity-75">
                     {card.tier}
                   </div>
-                  <div className="text-2xl font-extrabold tracking-tight">{card.title}</div>
+                  <div className="text-2xl xl:text-3xl font-extrabold tracking-tight">{card.title}</div>
                   <div className="text-xs font-medium opacity-80">{card.subtitle}</div>
                 </div>
 
@@ -537,14 +541,14 @@ export const LandingView = () => {
 
       {/* Editorial Comparative Sections */}
       <section id="depth-section" className="py-16 sm:py-24">
-        <div className="max-w-6xl mx-auto px-4 sm:px-8 space-y-24">
+        <div className="w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 space-y-24 xl:space-y-32">
           {/* 01 Multi-Asset Execution */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 xl:gap-16 items-center">
             <div className="lg:col-span-5 space-y-4">
               <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
                 01 // Multi-Asset Execution
               </span>
-              <h3 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
+              <h3 className="text-2xl sm:text-4xl xl:text-5xl font-extrabold tracking-tight text-white">
                 {markets.length || 63} perpetuals. Any Solana spot token.
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
@@ -571,7 +575,7 @@ export const LandingView = () => {
           </div>
 
           {/* 02 Dynamic Fee Compression & Referral Split */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 xl:gap-16 items-center">
             <div className="lg:col-span-7 order-2 lg:order-1">
               <HoloFeeTierMatrix
                 feeTiers={platformConfig?.feeTiers}
@@ -583,7 +587,7 @@ export const LandingView = () => {
               <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
                 02 // Fee Tiers &amp; Accounts
               </span>
-              <h3 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
+              <h3 className="text-2xl sm:text-4xl xl:text-5xl font-extrabold tracking-tight text-white">
                 Volume compresses fees down to zero.
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
@@ -607,7 +611,7 @@ export const LandingView = () => {
           </div>
 
           {/* 4 Real Modular Feature Pillars */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 xl:gap-6">
             {[
               {
                 icon: Layers,
@@ -635,7 +639,7 @@ export const LandingView = () => {
                 <div
                   key={item.title}
                   onPointerMove={handleHoloPointerMove}
-                  className="bitmae-holo-card rounded-2xl p-5 space-y-3"
+                  className="bitmae-holo-card rounded-2xl p-6 xl:p-7 space-y-3.5"
                 >
                   <div className="w-9 h-9 rounded-lg bitmae-recessed flex items-center justify-center text-white">
                     <Icon className="w-4 h-4" />
@@ -651,8 +655,8 @@ export const LandingView = () => {
 
       {/* 03 Interactive Architecture Section */}
       <section id="architecture-section" className="py-16 sm:py-24">
-        <div className="max-w-6xl mx-auto px-4 sm:px-8 space-y-10">
-          <div className="max-w-xl space-y-3">
+        <div className="w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 space-y-12">
+          <div className="max-w-2xl space-y-3">
             <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
               03 // System Architecture
             </span>
@@ -661,7 +665,7 @@ export const LandingView = () => {
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 xl:gap-14 items-start">
             <div className="lg:col-span-5 space-y-3">
               {ARCH_STEPS.map((st, idx) => {
                 const active = idx === archStep;
@@ -699,56 +703,104 @@ export const LandingView = () => {
 
       {/* Borderless Qualification Waitlist Form */}
       <section id="waitlist-section" className="py-20 sm:py-28">
-        <div className="max-w-4xl mx-auto px-4 sm:px-8">
+        <div className="w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20">
           <div
             onPointerMove={handleHoloPointerMove}
-            className="bitmae-holo-card rounded-3xl p-6 sm:p-10 space-y-8"
+            className="bitmae-holo-card rounded-3xl p-6 sm:p-10 xl:p-14"
           >
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-              <div className="space-y-2">
-                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bitmae-recessed text-[10px] font-mono uppercase tracking-[0.18em] text-zinc-300">
-                  <Lock className="w-3 h-3" />
-                  <span>Early Access Qualification</span>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 xl:gap-14 items-start">
+              {/* Left Editorial Priority Column */}
+              <div className="lg:col-span-5 space-y-6">
+                <div className="space-y-3">
+                  <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bitmae-recessed text-[10px] font-mono uppercase tracking-[0.18em] text-zinc-300">
+                    <Lock className="w-3 h-3" />
+                    <span>Early Access Qualification</span>
+                  </div>
+                  <h2 className="text-3xl sm:text-4xl xl:text-5xl font-extrabold tracking-tight text-white">
+                    Join the Waitlist.
+                  </h2>
+                  <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed max-w-lg">
+                    Queue positions rank automatically by trading volume profile, linked Solana
+                    address, and referral invites.
+                  </p>
                 </div>
-                <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
-                  Join the Waitlist.
-                </h2>
-                <p className="text-xs sm:text-sm text-zinc-400 max-w-lg">
-                  Queue positions rank automatically by trading volume profile, linked Solana
-                  address, and referral invites.
-                </p>
+
+                {waitlistStats.totalApplicants > 0 && (
+                  <div className="bitmae-recessed rounded-2xl px-5 py-4 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-zinc-500">
+                        Live Cohort Queue
+                      </div>
+                      <div className="text-xs text-zinc-300 mt-0.5">
+                        Genesis waves unlock sequentially by priority rank
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-2xl font-bold font-mono tabular-nums text-white">
+                        {waitlistStats.totalApplicants.toLocaleString()}
+                      </div>
+                      <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-500">
+                        Queued Traders
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2.5">
+                  <div className="text-[10px] font-mono uppercase tracking-[0.18em] text-zinc-500">
+                    Priority Queue Scoring
+                  </div>
+                  {[
+                    {
+                      label: 'Monthly Volume Band',
+                      value: 'Base Priority Tier',
+                      detail: 'Scales from <$50K up to $1B+ monthly volume'
+                    },
+                    {
+                      label: 'Linked Solana Wallet',
+                      value: '+15 Priority Pts',
+                      detail: 'Paste or connect a Solana wallet address'
+                    },
+                    {
+                      label: 'Peer Referral Invites',
+                      value: '+50 Priority Pts / Friend',
+                      detail: 'Share your queue code after submitting'
+                    }
+                  ].map((rule) => (
+                    <div key={rule.label} className="bitmae-recessed rounded-xl px-4 py-3 space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-white">{rule.label}</span>
+                        <span className="font-mono text-[11px] text-zinc-300 tabular-nums">
+                          {rule.value}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-zinc-500">{rule.detail}</div>
+                    </div>
+                  ))}
+                </div>
+
+                {manualRefCode && !submission && (
+                  <div className="bitmae-recessed rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs">
+                    <div className="flex items-center gap-2 text-zinc-300">
+                      <Sparkles className="w-3.5 h-3.5 text-white shrink-0" />
+                      <span>
+                        Priority Referral Applied:{' '}
+                        <strong className="font-mono text-white">{manualRefCode}</strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setManualRefCode('')}
+                      className="text-[11px] text-zinc-500 hover:text-white cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {waitlistStats.totalApplicants > 0 && (
-                <div className="bitmae-recessed rounded-xl px-4 py-2.5 text-right shrink-0">
-                  <div className="text-lg font-bold font-mono tabular-nums text-white">
-                    {waitlistStats.totalApplicants.toLocaleString()}
-                  </div>
-                  <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-zinc-500">
-                    Queued Traders
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {manualRefCode && !submission && (
-              <div className="bitmae-recessed rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-2 text-zinc-300">
-                  <Sparkles className="w-3.5 h-3.5 text-white shrink-0" />
-                  <span>
-                    Priority Referral Applied:{' '}
-                    <strong className="font-mono text-white">{manualRefCode}</strong>
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setManualRefCode('')}
-                  className="text-[11px] text-zinc-500 hover:text-white cursor-pointer"
-                >
-                  Clear
-                </button>
-              </div>
-            )}
+              {/* Right Interactive Qualification Form / Receipt Column */}
+              <div className="lg:col-span-7">
 
             {submission ? (
               /* Confirmation Metallic Receipt Card */
@@ -1011,14 +1063,16 @@ export const LandingView = () => {
                 </button>
               </form>
             )}
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
       {/* Protocol & Ecosystem FAQ (matches JSON-LD FAQPage schema) */}
       <section id="faq-section" className="py-16 sm:py-20">
-        <div className="max-w-5xl mx-auto px-4 sm:px-8 space-y-8">
-          <div className="max-w-xl space-y-2">
+        <div className="w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 space-y-10">
+          <div className="max-w-2xl space-y-2">
             <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
               04 // Protocol Reference
             </span>
@@ -1027,7 +1081,7 @@ export const LandingView = () => {
             </h2>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 xl:gap-6">
             {[
               {
                 q: 'What is Bitmae (bitmae.xyz)?',
@@ -1049,7 +1103,7 @@ export const LandingView = () => {
               <div
                 key={item.q}
                 onPointerMove={handleHoloPointerMove}
-                className="bitmae-holo-card rounded-2xl p-5 space-y-2"
+                className="bitmae-holo-card rounded-2xl p-6 space-y-2.5"
               >
                 <h3 className="text-sm font-bold text-white">{item.q}</h3>
                 <p className="text-xs text-zinc-400 leading-relaxed">{item.a}</p>
@@ -1064,7 +1118,7 @@ export const LandingView = () => {
         <div className="absolute inset-x-0 bottom-0 h-56 opacity-60 pointer-events-none">
           <HoloWaveFooterCanvas theme={theme} />
         </div>
-        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-8 space-y-12">
+        <div className="relative z-10 w-full max-w-[1760px] mx-auto px-5 sm:px-8 lg:px-12 xl:px-16 2xl:px-20 space-y-12">
           <div className="h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-8 text-xs">

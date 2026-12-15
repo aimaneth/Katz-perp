@@ -76,9 +76,9 @@ export const WaitlistGateView = () => {
   };
 
   return (
-    <div className="h-full w-full overflow-y-auto bitmae-landing-shell p-3 sm:p-6 md:p-8 flex items-center justify-center">
+    <div className="h-full w-full overflow-y-auto bitmae-landing-shell p-2.5 sm:p-4 lg:p-5 flex">
       {/* Main Borderless Chamfered Gate Canvas */}
-      <div className="bitmae-chamfer-frame w-full max-w-6xl min-h-[min(780px,calc(100dvh-2.5rem))] flex flex-col justify-between p-5 sm:p-8 md:p-10 relative overflow-hidden">
+      <div className="bitmae-chamfer-frame w-full min-h-full flex-1 flex flex-col justify-between px-5 py-5 sm:px-8 sm:py-7 lg:px-14 lg:py-9 xl:px-16 xl:py-10 relative overflow-hidden">
         {/* Top Micro-Utility Header */}
         <header className="flex flex-wrap items-center justify-between gap-4 z-10">
           <button
@@ -132,10 +132,10 @@ export const WaitlistGateView = () => {
         {/* Center Monolithic Hero Stage */}
         <main className="my-auto py-8 flex flex-col items-center text-center space-y-6 z-10">
           <div className="relative flex items-center justify-center">
-            <HoloEmblemCanvas theme={theme} size={138} />
+            <HoloEmblemCanvas theme={theme} size={152} />
           </div>
 
-          <div className="space-y-3 max-w-lg">
+          <div className="space-y-4 max-w-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bitmae-recessed text-[10px] font-mono uppercase tracking-[0.2em] text-zinc-300">
               {accessState.granted ? (
                 <>
@@ -152,10 +152,10 @@ export const WaitlistGateView = () => {
               )}
             </div>
 
-            <h1 className="text-3xl sm:text-5xl font-extrabold tracking-[-0.03em] text-white">
+            <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-[-0.035em] leading-[1.04] text-white">
               One Terminal. Perps, Spot &amp; Stocks.
             </h1>
-            <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
+            <p className="text-xs sm:text-sm lg:text-base text-zinc-400 leading-relaxed max-w-xl mx-auto">
               {accessState.granted
                 ? 'Your pass is verified on this browser. Enter the Bitmae Solana perpetuals and spot workstation.'
                 : '63 USDC cross-margin perpetual markets, wallet-native spot swaps, limit & DCA, and tokenized equities. Request access or enter an invite code.'}
@@ -338,7 +338,7 @@ export const WaitlistGateView = () => {
           onClick={() => setDrawerTab(null)}
         >
           <aside
-            className="bitmae-holo-card w-full max-w-md h-full p-6 sm:p-8 flex flex-col justify-between overflow-y-auto thin-scrollbar"
+            className="bitmae-holo-card w-full max-w-md sm:max-w-lg h-full p-6 sm:p-8 flex flex-col justify-between overflow-y-auto thin-scrollbar"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="space-y-6">

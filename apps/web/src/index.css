@@ -586,6 +586,13 @@ html.light .bitmae-chamfer-frame {
     0 28px 64px -20px rgba(15, 23, 42, 0.18);
 }
 
+html.light .bitmae-chamfer-frame header,
+html.light .bitmae-chamfer-frame footer,
+html.light .bitmae-landing-shell footer {
+  background-color: transparent !important;
+  box-shadow: none !important;
+}
+
 html.light .bitmae-chamfer-btn {
   background: linear-gradient(180deg, #18181b 0%, #09090b 100%);
   color: #ffffff !important;
