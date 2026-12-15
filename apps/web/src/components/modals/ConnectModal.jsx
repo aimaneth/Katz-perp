@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useBitmae } from '../../context/BitmaeContext';
 import { discoverSolanaWallets, subscribeSolanaWallets } from '../../lib/walletStandard';
 import { ChevronDown, ExternalLink, KeyRound, X } from 'lucide-react';
+import { BitmaeMark } from '../ui/BitmaeMark';
 
 function WalletProviderLogo({ wallet }) {
   const [failed, setFailed] = useState(false);
@@ -102,14 +103,21 @@ export const ConnectModal = ({ isOpen, onClose }) => {
         className="w-full max-w-sm bitmae-panel rounded-2xl p-5 space-y-4 text-xs max-h-[88dvh] overflow-y-auto thin-scrollbar"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-extrabold text-white">Connect Solana Wallet</h2>
-            <p className="text-[11px] text-zinc-500 mt-0.5">{clusterConfig.label} · Wallet Standard</p>
-          </div>
-          <button type="button" onClick={onClose} className="text-zinc-400 hover:text-white cursor-pointer p-1">
+        <div className="relative flex flex-col items-center text-center pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close wallet modal"
+            className="absolute top-0 right-0 text-zinc-400 hover:text-white cursor-pointer p-1"
+          >
             <X className="w-4 h-4" />
           </button>
+          <div className="inline-flex items-center gap-2 mb-3">
+            <BitmaeMark className="w-7 h-7 text-zinc-100 shrink-0" />
+            <span className="font-extrabold text-lg tracking-tight text-white">Bitmae</span>
+          </div>
+          <h2 className="text-sm font-extrabold text-white">Connect Solana Wallet</h2>
+          <p className="text-[11px] text-zinc-500 mt-0.5">{clusterConfig.label} · Wallet Standard</p>
         </div>
 
         <div className="space-y-3">
