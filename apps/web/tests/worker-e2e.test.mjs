@@ -2981,3 +2981,142 @@ test('Candle ?before= history pagination, Ed25519 replay blocking, mutation orig
     globalThis.fetch = origFetch;
   }
 });
+
+test('Worker /api/rpc fast routing (sender, swqos_only, jito fallback) and /api/mainnet/swap-tx priorityTier forwarding', async () => {
+  const origFetch = globalThis.fetch;
+  const seenRpcTargets = [];
+  const seenRpcBodies = [];
+  const seenSwapBodies = [];
+
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('jito-custom.example.com')) {
+      seenRpcTargets.push(u);
+      return new Response('Jito busy', { status: 503 });
+    }
+    if (u.includes('sender.example.com')) {
+      seenRpcTargets.push(u);
+      const body = JSON.parse(init.body);
+      seenRpcBodies.push(body);
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: '5SenderFastSig111' });
+    }
+    if (u.includes('write-rpc.example.com')) {
+      seenRpcTargets.push(u);
+      const body = JSON.parse(init.body);
+      seenRpcBodies.push(body);
+      return Response.json({ jsonrpc: '2.0', id: body.id, result: '5WriteFallbackSig222' });
+    }
+    if (u.includes('/swap/v1/swap')) {
+      seenSwapBodies.push(JSON.parse(init.body));
+      return Response.json({ swapTransaction: 'AQSWAPPRI==', lastValidBlockHeight: 8888 });
+    }
+    return new Response('unexpected ' + u, { status: 404 });
+  };
+
+  try {
+    const env = {
+      ASSETS: mockAssets(),
+      BITMAE_CLUSTER: 'mainnet-beta',
+      HELIUS_RPC_URL: 'https://write-rpc.example.com',
+      HELIUS_SENDER_URL: 'https://sender.example.com/fast',
+      JITO_BLOCK_ENGINE_URL: 'https://jito-custom.example.com/api/v1/transactions'
+    };
+
+    // (a) sender=1&swqos=1 routes to Helius Sender with ?swqos_only=true, skipPreflight: true, maxRetries: 0
+    const senderRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/rpc?cluster=mainnet-beta&lane=write&sender=1&swqos=1', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://bitmae.example',
+          'cf-connecting-ip': '198.51.100.11'
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'sendTransaction', params: ['AQ=='] })
+      }),
+      env
+    );
+    assert.equal(senderRes.status, 200);
+    assert.equal((await senderRes.json()).result, '5SenderFastSig111');
+    assert.ok(seenRpcTargets[0].includes('sender.example.com/fast?swqos_only=true'));
+    assert.equal(seenRpcBodies[0].params[1].skipPreflight, true);
+    assert.equal(seenRpcBodies[0].params[1].maxRetries, 0);
+
+    // (b) sender=0 bypasses Helius Sender straight to writeRpcUrl
+    const noSenderRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/rpc?cluster=mainnet-beta&lane=write&sender=0', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://bitmae.example',
+          'cf-connecting-ip': '198.51.100.12'
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'sendTransaction', params: ['AQ=='] })
+      }),
+      env
+    );
+    assert.equal(noSenderRes.status, 200);
+    assert.equal((await noSenderRes.json()).result, '5WriteFallbackSig222');
+    assert.equal(seenRpcTargets[1], 'https://write-rpc.example.com');
+
+    // (c) jito=1 attempts JITO_BLOCK_ENGINE_URL first and falls back cleanly on error
+    const jitoFallbackRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/rpc?cluster=mainnet-beta&lane=write&jito=1&sender=1', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://bitmae.example',
+          'cf-connecting-ip': '198.51.100.13'
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'sendTransaction', params: ['AQ=='] })
+      }),
+      env
+    );
+    assert.equal(jitoFallbackRes.status, 200);
+    assert.equal((await jitoFallbackRes.json()).result, '5SenderFastSig111');
+    assert.ok(seenRpcTargets[2].includes('jito-custom.example.com'));
+    assert.equal(seenRpcTargets[3], 'https://sender.example.com/fast');
+
+    // (d) /api/mainnet/swap-tx forwards priorityTier: 'VeryHigh' -> jitoTipLamports & 'High' -> priorityLevelWithMaxLamports
+    const sampleQuote = {
+      inputMint: 'So11111111111111111111111111111111111111112',
+      outputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      inAmount: '1000000',
+      outAmount: '150000'
+    };
+    const highSwapRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/mainnet/swap-tx', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://bitmae.example' },
+        body: JSON.stringify({
+          userPublicKey: '11111111111111111111111111111111',
+          quoteResponse: sampleQuote,
+          priorityTier: 'High'
+        })
+      }),
+      env
+    );
+    assert.equal(highSwapRes.status, 200);
+    const highSwapJson = await highSwapRes.json();
+    assert.equal(highSwapJson.usedJitoTip, false);
+    assert.equal(seenSwapBodies[0].prioritizationFeeLamports.priorityLevelWithMaxLamports.priorityLevel, 'high');
+
+    const vhSwapRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/mainnet/swap-tx', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://bitmae.example' },
+        body: JSON.stringify({
+          userPublicKey: '11111111111111111111111111111111',
+          quoteResponse: sampleQuote,
+          priorityTier: 'VeryHigh'
+        })
+      }),
+      env
+    );
+    assert.equal(vhSwapRes.status, 200);
+    const vhSwapJson = await vhSwapRes.json();
+    assert.equal(vhSwapJson.usedJitoTip, true);
+    assert.equal(seenSwapBodies[1].prioritizationFeeLamports.jitoTipLamports, 1_000_000);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

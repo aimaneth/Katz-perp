@@ -315,6 +315,8 @@ export function BitmaeProvider({ children }) {
   activeSpotMintRef.current = activeSpotMint;
   const wsBookLiveAtRef = useRef(0);
   const wsPricesLiveAtRef = useRef(0);
+  const wsAccountLiveAtRef = useRef(0);
+  const lastMainnetPollAtRef = useRef(0);
   const pacificaWsRef = useRef(null);
 
   // Prices & Live Pyth Oracle State (hydrated via 5m SWR cache for instant cold paint)
@@ -876,7 +878,7 @@ export function BitmaeProvider({ children }) {
   );
 
   const signAndSendRawBase64Tx = useCallback(
-    async (serializedTxBase64) => {
+    async (serializedTxBase64, opts = {}) => {
       if (!wallet.isConnected || !wallet.address) {
         setIsConnectModalOpen(true);
         throw new Error('Connect a Solana wallet first.');
@@ -884,7 +886,14 @@ export function BitmaeProvider({ children }) {
       return signAndSendSerializedBase64WithWallet({
         wallet,
         transport: transportRef.current,
-        serializedTxBase64
+        serializedTxBase64,
+        lastValidBlockHeight: opts.lastValidBlockHeight ?? null,
+        useJito: Boolean(opts.useJito),
+        useSender: Boolean(opts.useSender),
+        confirmAndRebroadcast: opts.confirmAndRebroadcast !== false,
+        rebuildTx: typeof opts.rebuildTx === 'function' ? opts.rebuildTx : null,
+        maxBlockhashRetries: opts.maxBlockhashRetries ?? 1,
+        onRetry: typeof opts.onRetry === 'function' ? opts.onRetry : null
       });
     },
     [wallet]
@@ -967,6 +976,7 @@ export function BitmaeProvider({ children }) {
 
   // Poll live Solana Mainnet venue telemetry (/api/venues -> direct browser fallback if /api unavailable)
   useEffect(() => {
+    if (surfaceRoute !== 'app' || !accessState.granted) return undefined;
     let active = true;
     const pullVenues = async () => {
       try {
@@ -1022,10 +1032,12 @@ export function BitmaeProvider({ children }) {
       active = false;
       clearInterval(timer);
     };
-  }, [shouldTryApi, markApiDown, markApiUp]);
+  }, [surfaceRoute, accessState.granted, shouldTryApi, markApiDown, markApiUp]);
 
   // Poll /api/prices -> direct browser Pyth L1 + OKX + HL fallback (pauses when tab hidden)
   useEffect(() => {
+    if (surfaceRoute === 'waitlist') return undefined;
+    if (surfaceRoute === 'app' && !accessState.granted) return undefined;
     let active = true;
     const pullGlobalPrices = async (fromInterval = false) => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -1086,16 +1098,18 @@ export function BitmaeProvider({ children }) {
         // keep live stream state
       }
     };
+    const intervalMs = surfaceRoute === 'landing' ? 15_000 : 2500;
     pullGlobalPrices(false);
-    const timer = setInterval(() => pullGlobalPrices(true), 2500);
+    const timer = setInterval(() => pullGlobalPrices(true), intervalMs);
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [shouldTryApi, markApiDown, markApiUp, getBrowserMainnetRpcUrl, isMainnetDrift]);
+  }, [surfaceRoute, accessState.granted, shouldTryApi, markApiDown, markApiUp, getBrowserMainnetRpcUrl, isMainnetDrift]);
 
-  // Subscribe to Pyth Hermes real-time price & confidence feeds
+  // Subscribe to Pyth Hermes real-time price & confidence feeds (terminal only)
   useEffect(() => {
+    if (surfaceRoute !== 'app' || !accessState.granted) return undefined;
     const unsub = subscribePythPrices(
       markets,
       (updates) => {
@@ -1128,11 +1142,11 @@ export function BitmaeProvider({ children }) {
       { hermesUrl: clusterConfig.pythHermesUrl }
     );
     return unsub;
-  }, [markets, clusterConfig.pythHermesUrl]);
+  }, [surfaceRoute, accessState.granted, markets, clusterConfig.pythHermesUrl]);
 
-  // Subscribe to Binance Futures public miniTicker stream when reachable in user's region
+  // Subscribe to Binance Futures public miniTicker stream when reachable in user's region (terminal only)
   useEffect(() => {
-    if (typeof WebSocket === 'undefined') return undefined;
+    if (surfaceRoute !== 'app' || !accessState.granted || typeof WebSocket === 'undefined') return undefined;
     let ws = null;
     let closed = false;
     const byBn = new Map();
@@ -1182,10 +1196,11 @@ export function BitmaeProvider({ children }) {
         ws?.close();
       } catch {}
     };
-  }, [markets]);
+  }, [surfaceRoute, accessState.granted, markets]);
 
-  // Real Solana Devnet/Mainnet Slot & RTT Polling + OrbitFlare WebSocket Stream
+  // Real Solana Devnet/Mainnet Slot & RTT Polling (15s) + Dedicated WS Stream (skips public Solana WS on Edge Proxy)
   useEffect(() => {
+    if (surfaceRoute !== 'app' || !accessState.granted) return undefined;
     let active = true;
     const poll = async () => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -1200,7 +1215,7 @@ export function BitmaeProvider({ children }) {
       }
     };
     poll();
-    const timer = setInterval(poll, 4500);
+    const timer = setInterval(poll, 15_000);
 
     const unsubWs = transportRef.current.subscribeLiveSlotsAndAccount({
       onSlot: (slot) => {
@@ -1216,16 +1231,17 @@ export function BitmaeProvider({ children }) {
       clearInterval(timer);
       unsubWs();
     };
-  }, [clusterConfig]);
+  }, [surfaceRoute, accessState.granted, clusterConfig]);
 
-  // Sample priority fee estimate for active market Slab PDA or Mainnet execution program every 20s
+  // Sample priority fee estimate for active market Slab PDA or USDC settlement account every 20s (terminal only)
   useEffect(() => {
+    if (surfaceRoute !== 'app' || !accessState.granted) return undefined;
     let cancelled = false;
     const sampleFee = async () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const accounts = isMainnetDrift
-          ? ['dRiftyHA39MWEi3m9aunc5MzRF1JYuBsbn6VPcn33UH']
+          ? ['EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v']
           : [await deriveMarketSlabPda(clusterConfig.bitmaeCoreProgramId, activeMarket.marketId).then((r) => r[0])];
         const est = await transportRef.current.getPriorityFeeEstimate(accounts, priorityTier);
         if (!cancelled) {
@@ -1243,7 +1259,7 @@ export function BitmaeProvider({ children }) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [activeMarket.marketId, clusterConfig, priorityTier, isMainnetDrift]);
+  }, [surfaceRoute, accessState.granted, activeMarket.marketId, clusterConfig, priorityTier, isMainnetDrift]);
 
   // Poll live L2 Order Book & Recent Trades ONLY while Perps workstation is visible & unlocked
   const lastBookMarketIdRef = useRef('');
@@ -1356,6 +1372,7 @@ export function BitmaeProvider({ children }) {
       setJupiterPoolInfo(null);
     }
 
+    lastMainnetPollAtRef.current = Date.now();
     if (!isMainnetLive || !wallet.isConnected || wallet.type !== 'extension') {
       if (!isMainnetLive || !wallet.isConnected) {
         setMainnetBalances({ usdc: 0, sol: 0, jitosol: 0, fetchedAt: 0, loading: false });
@@ -1532,6 +1549,14 @@ export function BitmaeProvider({ children }) {
     refreshMainnetState();
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      const now = Date.now();
+      if (
+        isMainnetDrift &&
+        now - wsAccountLiveAtRef.current < 25_000 &&
+        now - lastMainnetPollAtRef.current < 28_000
+      ) {
+        return;
+      }
       refreshMainnetState();
     }, 6000);
     const onVisibility = () => {
@@ -1548,7 +1573,7 @@ export function BitmaeProvider({ children }) {
         document.removeEventListener('visibilitychange', onVisibility);
       }
     };
-  }, [surfaceRoute, accessState.granted, refreshMainnetState]);
+  }, [surfaceRoute, accessState.granted, isMainnetDrift, refreshMainnetState]);
 
   // Dynamic Perpetual Market Auto-Discovery (/api/mainnet/pacifica/info -> live 80+ markets)
   useEffect(() => {
@@ -1638,6 +1663,7 @@ export function BitmaeProvider({ children }) {
       }
       wsBookLiveAtRef.current = 0;
       wsPricesLiveAtRef.current = 0;
+      wsAccountLiveAtRef.current = 0;
       return undefined;
     }
 
@@ -1849,6 +1875,7 @@ export function BitmaeProvider({ children }) {
                 openedAt: Number(pos?.t || Date.now())
               });
             }
+            wsAccountLiveAtRef.current = Date.now();
             setDriftAccount((prev) => ({
               ...prev,
               userExists: true,
@@ -1857,6 +1884,7 @@ export function BitmaeProvider({ children }) {
             }));
           },
           onAccountInfo: (data) => {
+            wsAccountLiveAtRef.current = Date.now();
             const balanceUsd = Number(data?.b || 0);
             const equity = Number(data?.ae ?? balanceUsd);
             const availableToSpend = Number(data?.as ?? data?.aw ?? equity);
@@ -1888,6 +1916,11 @@ export function BitmaeProvider({ children }) {
             orderRefreshTimer = setTimeout(() => {
               refreshMainnetStateRef.current?.();
             }, 400);
+          },
+          onStatus: (st) => {
+            if (st === 'reconnecting' || st === 'closed') {
+              wsAccountLiveAtRef.current = 0;
+            }
           }
         });
         pacificaWsRef.current = client;
@@ -1900,6 +1933,7 @@ export function BitmaeProvider({ children }) {
 
     return () => {
       cancelled = true;
+      wsAccountLiveAtRef.current = 0;
       if (orderRefreshTimer) clearTimeout(orderRefreshTimer);
       if (client) client.close();
       if (pacificaWsRef.current === client) pacificaWsRef.current = null;
@@ -2628,7 +2662,10 @@ export function BitmaeProvider({ children }) {
             wallet,
             transport: transportRef.current,
             amountUsdc: cleanAmt,
-            microLamports: networkStats.priorityMicroLamports
+            microLamports: networkStats.priorityMicroLamports,
+            priorityTier,
+            onRetry: (n) =>
+              pushToast('Confirming Deposit', `Refreshing blockhash with higher priority (retry ${n})...`, 'info')
           });
           setExecutionLog((prev) => [
             {
@@ -2712,7 +2749,7 @@ export function BitmaeProvider({ children }) {
         return false;
       }
     },
-    [isMainnetDrift, wallet, getBrowserMainnetRpcUrl, activeMarket.marketId, clusterConfig.bitmaeCoreProgramId, networkStats.slot, networkStats.priorityMicroLamports, executeInstructionWithMode, pushToast, refreshMainnetState]
+    [isMainnetDrift, wallet, getBrowserMainnetRpcUrl, activeMarket.marketId, clusterConfig.bitmaeCoreProgramId, networkStats.slot, networkStats.priorityMicroLamports, priorityTier, executeInstructionWithMode, pushToast, refreshMainnetState]
   );
 
   const withdrawCollateral = useCallback(
@@ -3091,45 +3128,59 @@ export function BitmaeProvider({ children }) {
       }
 
       try {
-        const activeQuote = quote || (await fetchSwapQuote({ fromAsset, toAsset, amount, slippageBps }));
-        let txRes = null;
-        if (shouldTryApi('mainnet')) {
-          const res = await fetch('/api/mainnet/swap-tx', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              userPublicKey: wallet.address,
-              quoteResponse: activeQuote.rawQuote || activeQuote,
-              inputMint: activeQuote.inputMint,
-              outputMint: activeQuote.outputMint,
-              amountRaw: activeQuote.inAmount,
-              slippageBps
-            })
-          }).catch(() => null);
-          const ct = res?.headers?.get?.('content-type') || '';
-          if (res?.status === 404 || (res && !ct.includes('application/json'))) {
-            markApiDown('mainnet');
-          } else if (res) {
-            const j = await res.json();
-            if (!res.ok || !j?.ok) throw new Error(j?.error || 'Failed to build swap transaction');
-            txRes = j;
+        const requestSwapTx = async ({ existingQuote = null, bumpPriority = false } = {}) => {
+          const q = existingQuote || (await fetchSwapQuote({ fromAsset, toAsset, amount, slippageBps }));
+          if (shouldTryApi('mainnet')) {
+            const res = await fetch('/api/mainnet/swap-tx', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                userPublicKey: wallet.address,
+                quoteResponse: q.rawQuote || q,
+                inputMint: q.inputMint,
+                outputMint: q.outputMint,
+                amountRaw: q.inAmount,
+                slippageBps,
+                priorityTier,
+                bumpPriority
+              })
+            }).catch(() => null);
+            const ct = res?.headers?.get?.('content-type') || '';
+            if (res?.status === 404 || (res && !ct.includes('application/json'))) {
+              markApiDown('mainnet');
+            } else if (res) {
+              const j = await res.json();
+              if (!res.ok || !j?.ok) throw new Error(j?.error || 'Failed to build swap transaction');
+              return j;
+            }
           }
-        }
-        if (!txRes) {
-          txRes = await buildMainnetSwapTx({
-            quoteResponse: activeQuote.rawQuote || activeQuote,
+          return buildMainnetSwapTx({
+            quoteResponse: q.rawQuote || q,
             userPublicKey: wallet.address,
-            inputMint: activeQuote.inputMint,
-            outputMint: activeQuote.outputMint,
-            amountRaw: activeQuote.inAmount,
-            slippageBps
+            inputMint: q.inputMint,
+            outputMint: q.outputMint,
+            amountRaw: q.inAmount,
+            slippageBps,
+            priorityTier,
+            bumpPriority
           });
-        }
+        };
 
+        const txRes = await requestSwapTx({ existingQuote: quote, bumpPriority: false });
         const sent = await signAndSendSerializedBase64WithWallet({
           wallet,
           transport: transportRef.current,
-          serializedTxBase64: txRes.swapTransaction
+          serializedTxBase64: txRes.swapTransaction,
+          lastValidBlockHeight: txRes.lastValidBlockHeight ?? null,
+          useJito: Boolean(txRes.usedJitoTip),
+          confirmAndRebroadcast: true,
+          rebuildTx: ({ bumpPriority }) => requestSwapTx({ bumpPriority }),
+          onRetry: (attemptNum) =>
+            pushToast(
+              'Refreshing Swap',
+              `Blockhash expired — resending with bumped priority (retry ${attemptNum})...`,
+              'info'
+            )
         });
         setExecutionLog((prev) => [
           {
@@ -3138,7 +3189,7 @@ export function BitmaeProvider({ children }) {
             market: `${inTok.symbol}→${outTok.symbol}`,
             side: `${amount} ${inTok.symbol}`,
             lane: 'Bitmae Mainnet',
-            mode: 'Submitted (Confirming...)',
+            mode: sent.confirmed ? 'Confirmed Mainnet Tx' : 'Submitted (Confirming...)',
             cu: 0,
             slot: networkStats.slot,
             latencyMs: sent.latencyMs,
@@ -3149,15 +3200,20 @@ export function BitmaeProvider({ children }) {
           },
           ...prev.slice(0, 49)
         ]);
-        pushToast('Collateral Swap Submitted', `${inTok.symbol} → ${outTok.symbol} confirming on Solana...`, 'info');
-        trackMainnetConfirmation(sent.signature, 'Swap');
+        if (sent.confirmed) {
+          pushToast('Collateral Swap Confirmed', `${inTok.symbol} → ${outTok.symbol} finalized on Solana`, 'success');
+          refreshMainnetState();
+        } else {
+          pushToast('Collateral Swap Submitted', `${inTok.symbol} → ${outTok.symbol} confirming on Solana...`, 'info');
+          trackMainnetConfirmation(sent.signature, 'Swap');
+        }
         return true;
       } catch (err) {
         pushToast('Collateral Swap Failed', formatUserError(err), 'error');
         return false;
       }
     },
-    [wallet, fetchSwapQuote, shouldTryApi, markApiDown, networkStats.slot, pushToast, trackMainnetConfirmation]
+    [wallet, priorityTier, fetchSwapQuote, shouldTryApi, markApiDown, networkStats.slot, pushToast, refreshMainnetState, trackMainnetConfirmation]
   );
 
   // Place Order (Mainnet -> Jupiter Perps Live; Devnet -> Pinocchio Slab / MagicBlock ER)
@@ -3418,34 +3474,33 @@ export function BitmaeProvider({ children }) {
         }
 
         try {
-          let txRes = null;
-          if (shouldTryApi('mainnet')) {
-            const res = await fetch('/api/mainnet/increase', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                walletAddress: wallet.address,
-                marketId: market.id,
-                side: isLong ? 'LONG' : 'SHORT',
-                collateralUsd,
-                inputMint,
-                inputDecimals,
-                inputTokenPriceUsd,
-                leverage: lev,
-                maxSlippageBps: slippageBps
-              })
-            }).catch(() => null);
-            const ct = res?.headers?.get?.('content-type') || '';
-            if (res?.status === 404 || (res && !ct.includes('application/json'))) {
-              markApiDown('mainnet');
-            } else if (res) {
-              const j = await res.json();
-              if (!res.ok || !j?.ok) throw new Error(j?.error || 'Failed to build Mainnet order tx');
-              txRes = j;
+          const requestPerpIncreaseTx = async () => {
+            if (shouldTryApi('mainnet')) {
+              const res = await fetch('/api/mainnet/increase', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  walletAddress: wallet.address,
+                  marketId: market.id,
+                  side: isLong ? 'LONG' : 'SHORT',
+                  collateralUsd,
+                  inputMint,
+                  inputDecimals,
+                  inputTokenPriceUsd,
+                  leverage: lev,
+                  maxSlippageBps: slippageBps
+                })
+              }).catch(() => null);
+              const ct = res?.headers?.get?.('content-type') || '';
+              if (res?.status === 404 || (res && !ct.includes('application/json'))) {
+                markApiDown('mainnet');
+              } else if (res) {
+                const j = await res.json();
+                if (!res.ok || !j?.ok) throw new Error(j?.error || 'Failed to build Mainnet order tx');
+                return j;
+              }
             }
-          }
-          if (!txRes) {
-            txRes = await buildJupiterIncreaseTx({
+            return buildJupiterIncreaseTx({
               walletAddress: wallet.address,
               market,
               side: isLong ? 'LONG' : 'SHORT',
@@ -3456,12 +3511,22 @@ export function BitmaeProvider({ children }) {
               leverage: lev,
               maxSlippageBps: slippageBps
             });
-          }
+          };
 
+          const txRes = await requestPerpIncreaseTx();
           const sent = await signAndSendSerializedBase64WithWallet({
             wallet,
             transport: transportRef.current,
-            serializedTxBase64: txRes.serializedTxBase64
+            serializedTxBase64: txRes.serializedTxBase64,
+            lastValidBlockHeight: txRes.lastValidBlockHeight ?? null,
+            confirmAndRebroadcast: true,
+            rebuildTx: () => requestPerpIncreaseTx(),
+            onRetry: (attemptNum) =>
+              pushToast(
+                'Refreshing Order',
+                `Blockhash expired — resending Mainnet order (retry ${attemptNum})...`,
+                'info'
+              )
           });
 
           setExecutionLog((prev) => [
@@ -3471,7 +3536,7 @@ export function BitmaeProvider({ children }) {
               market: market.pair,
               side: isLong ? 'LONG' : 'SHORT',
               lane: 'Bitmae Mainnet',
-              mode: 'Submitted (Confirming...)',
+              mode: sent.confirmed ? 'Confirmed Mainnet Tx' : 'Submitted (Confirming...)',
               cu: 0,
               slot: networkStats.slot,
               latencyMs: sent.latencyMs,
@@ -3482,15 +3547,24 @@ export function BitmaeProvider({ children }) {
             },
             ...prev.slice(0, 49)
           ]);
-          pushToast(
-            `Mainnet ${isLong ? 'Long' : 'Short'} Submitted`,
-            `${cleanSize} ${market.symbol} (${lev}x) — waiting for Solana Mainnet confirmation...`,
-            'info'
-          );
-          trackMainnetConfirmation(sent.signature, isLong ? 'Long' : 'Short');
+          if (sent.confirmed) {
+            pushToast(
+              `Mainnet ${isLong ? 'Long' : 'Short'} Confirmed`,
+              `${cleanSize} ${market.symbol} (${lev}x) finalized on Solana Mainnet`,
+              'success'
+            );
+            refreshMainnetState();
+          } else {
+            pushToast(
+              `Mainnet ${isLong ? 'Long' : 'Short'} Submitted`,
+              `${cleanSize} ${market.symbol} (${lev}x) — waiting for Solana Mainnet confirmation...`,
+              'info'
+            );
+            trackMainnetConfirmation(sent.signature, isLong ? 'Long' : 'Short');
+          }
           return true;
         } catch (err) {
-          pushToast('Mainnet Order Failed', err?.message || 'Transaction rejected', 'error');
+          pushToast('Mainnet Order Failed', formatUserError(err), 'error');
           return false;
         }
       }

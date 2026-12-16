@@ -28,7 +28,9 @@ import {
 } from '@solana/transaction-messages';
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
+  HELIUS_SENDER_TIP_ACCOUNTS,
   INSTRUCTIONS_SYSVAR_ID,
+  JITO_TIP_ACCOUNTS,
   JITOSOL_PYTH_FEED_ID,
   MAGICBLOCK_DELEGATION_PROGRAM_ID,
   PYTH_PUSH_ORACLE_PROGRAM_ID,
@@ -166,7 +168,34 @@ function createFetchRpc(rpcUrl) {
     getProgramAccounts: (programId, opts = { encoding: 'base64', commitment: 'confirmed' }) =>
       call('getProgramAccounts', [String(programId), opts]),
     getSignatureStatuses: (signatures = [], opts = { searchTransactionHistory: true }) =>
-      call('getSignatureStatuses', [signatures.map((s) => String(s)), opts])
+      call('getSignatureStatuses', [signatures.map((s) => String(s)), opts]),
+    getBlockHeight: (opts = { commitment: 'confirmed' }) => call('getBlockHeight', [opts])
+  };
+}
+
+export function pickJitoTipAccount(rand = Math.random) {
+  const idx = Math.floor(Math.max(0, Math.min(0.999999, Number(rand()))) * JITO_TIP_ACCOUNTS.length);
+  return JITO_TIP_ACCOUNTS[idx] || JITO_TIP_ACCOUNTS[0];
+}
+
+export function pickHeliusTipAccount(rand = Math.random) {
+  const idx = Math.floor(Math.max(0, Math.min(0.999999, Number(rand()))) * HELIUS_SENDER_TIP_ACCOUNTS.length);
+  return HELIUS_SENDER_TIP_ACCOUNTS[idx] || HELIUS_SENDER_TIP_ACCOUNTS[0];
+}
+
+export function buildSolTipIx({ payer, tipAccount = '', lamports }) {
+  const cleanLamports = Math.max(1, Math.round(Number(lamports || 0)));
+  const data = new Uint8Array(12);
+  const view = new DataView(data.buffer);
+  view.setUint32(0, 2, true); // SystemProgram::Transfer
+  view.setBigUint64(4, BigInt(cleanLamports), true);
+  return {
+    programAddress: address(SYSTEM_PROGRAM_ID),
+    accounts: [
+      { address: address(payer), role: AccountRole.WRITABLE_SIGNER },
+      { address: address(tipAccount || pickHeliusTipAccount()), role: AccountRole.WRITABLE }
+    ],
+    data
   };
 }
 
@@ -359,7 +388,9 @@ export class BitmaeTransport {
     computeUnitLimit = 45_000,
     microLamports = 1_500,
     blockhash = null,
-    useEr = false
+    useEr = false,
+    tipLamports = 0,
+    tipAccount = null
   }) {
     const latestBlockhash = blockhash || (await this.fetchLatestBlockhash(useEr));
     let msg = pipe(
@@ -371,6 +402,14 @@ export class BitmaeTransport {
     );
     for (const ix of instructions) {
       msg = appendTransactionMessageInstruction(ix, msg);
+    }
+    if (this.config.isMainnet && !useEr && Number(tipLamports) >= 5_000) {
+      const tipIx = buildSolTipIx({
+        payer: feePayer,
+        tipAccount: tipAccount || pickHeliusTipAccount(),
+        lamports: Math.round(Number(tipLamports))
+      });
+      msg = appendTransactionMessageInstruction(tipIx, msg);
     }
     return msg;
   }
@@ -863,12 +902,30 @@ export class BitmaeTransport {
 
   /**
    * Dispatches a signed base64 wire transaction across the active lane
-   * (Helius Sender/Staked RPC for L1 or MagicBlock ER endpoint for delegated sessions).
+   * (Helius Sender/Jito/Staked RPC via Edge /api/rpc for L1 or MagicBlock ER endpoint for delegated sessions).
    */
-  async sendSignedTransactionBase64(wireBase64, { useEr = false } = {}) {
-    const targetUrl = useEr
+  async sendSignedTransactionBase64(
+    wireBase64,
+    {
+      useEr = false,
+      skipPreflight = useEr,
+      maxRetries = 0,
+      useSender = false,
+      useJito = false,
+      swqosOnly = false
+    } = {}
+  ) {
+    let targetUrl = useEr
       ? this.config.magicblockErRpcUrl
       : this.config.heliusSenderUrl || this.config.writeRpcUrl;
+
+    if (!useEr && String(targetUrl || '').includes('/api/rpc')) {
+      const sep = targetUrl.includes('?') ? '&' : '?';
+      targetUrl = `${targetUrl}${sep}lane=write&sender=${useSender ? '1' : '0'}&jito=${useJito ? '1' : '0'}&swqos=${swqosOnly ? '1' : '0'}`;
+    }
+
+    const effectiveSkipPreflight = Boolean(skipPreflight || useSender || useJito);
+    const effectiveMaxRetries = Math.max(0, Math.round(Number(maxRetries || 0)));
 
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const res = await fetch(targetUrl, {
@@ -878,7 +935,15 @@ export class BitmaeTransport {
         jsonrpc: '2.0',
         id: `bitmae-send-${Date.now()}`,
         method: 'sendTransaction',
-        params: [wireBase64, { encoding: 'base64', skipPreflight: useEr, preflightCommitment: 'confirmed' }]
+        params: [
+          wireBase64,
+          {
+            encoding: 'base64',
+            skipPreflight: effectiveSkipPreflight,
+            preflightCommitment: 'confirmed',
+            maxRetries: effectiveMaxRetries
+          }
+        ]
       })
     });
     const text = await res.text();
@@ -888,7 +953,13 @@ export class BitmaeTransport {
     } catch {}
     const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (!res.ok || json?.error) {
-      throw new Error(json?.error?.message || `RPC HTTP ${res.status}`);
+      const errMsg = json?.error?.message || `RPC HTTP ${res.status}`;
+      const rpcErr = new Error(errMsg);
+      const lower = String(errMsg).toLowerCase();
+      if (lower.includes('blockhash not found') || lower.includes('block height exceeded')) {
+        rpcErr.code = 'BLOCKHASH_EXPIRED';
+      }
+      throw rpcErr;
     }
     const signature = json?.result;
     if (!signature) {
@@ -900,6 +971,126 @@ export class BitmaeTransport {
       latencyMs: Math.max(1, Math.round(t1 - t0)),
       explorerUrl: getSolscanTxUrl(signature, this.config.id)
     };
+  }
+
+  /**
+   * Broadcasts a signed transaction and rebroadcasts with skipPreflight=true until confirmed,
+   * reverted on-chain, or lastValidBlockHeight/timeout expires (`err.code = 'BLOCKHASH_EXPIRED'`).
+   */
+  async sendAndConfirmWithRebroadcast(
+    wireBase64,
+    {
+      useEr = false,
+      lastValidBlockHeight = null,
+      timeoutMs = 28_000,
+      rebroadcastIntervalMs = 1_800,
+      pollIntervalMs = 1_200,
+      blockHeightCheckIntervalMs = 3_500,
+      skipPreflight = false,
+      useSender = false,
+      useJito = false,
+      swqosOnly = false
+    } = {}
+  ) {
+    const firstSend = await this.sendSignedTransactionBase64(wireBase64, {
+      useEr,
+      skipPreflight,
+      maxRetries: 0,
+      useSender,
+      useJito,
+      swqosOnly
+    });
+    const signature = firstSend.signature;
+    const rpc = useEr ? this.erRpc : this.readRpc;
+    const deadline = Date.now() + Math.max(250, Number(timeoutMs || 28_000));
+    const pollMs = Math.max(25, Number(pollIntervalMs || 1_200));
+    const rebroadcastMs = Math.max(40, Number(rebroadcastIntervalMs || 1_800));
+    const heightIntervalMs = Math.max(pollMs, Number(blockHeightCheckIntervalMs || 3_500));
+    const targetMaxHeight = lastValidBlockHeight != null && Number(lastValidBlockHeight) > 0
+      ? Number(lastValidBlockHeight)
+      : 0;
+
+    let lastRebroadcastAt = Date.now();
+    let lastHeightCheckAt = 0;
+
+    while (Date.now() < deadline) {
+      try {
+        const res = await rpc.getSignatureStatuses([signature], { searchTransactionHistory: true }).send();
+        const status = res?.value?.[0] || null;
+        if (status?.err) {
+          throw new Error(`Transaction failed on-chain: ${JSON.stringify(status.err)}`);
+        }
+        if (status && (status.confirmationStatus === 'confirmed' || status.confirmationStatus === 'finalized')) {
+          return {
+            ...firstSend,
+            confirmed: true,
+            confirmationStatus: status.confirmationStatus,
+            status
+          };
+        }
+      } catch (err) {
+        if (err?.message?.startsWith('Transaction failed on-chain:')) {
+          throw err;
+        }
+      }
+
+      const now = Date.now();
+      if (targetMaxHeight > 0 && now - lastHeightCheckAt >= heightIntervalMs) {
+        lastHeightCheckAt = now;
+        try {
+          const h = Number(await rpc.getBlockHeight({ commitment: 'confirmed' }).send());
+          if (Number.isFinite(h) && h > targetMaxHeight) {
+            const expiredErr = new Error('Transaction blockhash expired (block height exceeded).');
+            expiredErr.code = 'BLOCKHASH_EXPIRED';
+            expiredErr.signature = signature;
+            throw expiredErr;
+          }
+        } catch (err) {
+          if (err?.code === 'BLOCKHASH_EXPIRED') throw err;
+        }
+      }
+
+      if (now - lastRebroadcastAt >= rebroadcastMs) {
+        lastRebroadcastAt = now;
+        await this.sendSignedTransactionBase64(wireBase64, {
+          useEr,
+          skipPreflight: true,
+          maxRetries: 0,
+          useSender,
+          useJito,
+          swqosOnly
+        }).catch(() => {});
+      }
+
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await new Promise((r) => setTimeout(r, Math.min(pollMs, remaining)));
+    }
+
+    try {
+      const finalRes = await rpc.getSignatureStatuses([signature], { searchTransactionHistory: true }).send();
+      const status = finalRes?.value?.[0] || null;
+      if (status?.err) {
+        throw new Error(`Transaction failed on-chain: ${JSON.stringify(status.err)}`);
+      }
+      if (status && (status.confirmationStatus === 'confirmed' || status.confirmationStatus === 'finalized')) {
+        return {
+          ...firstSend,
+          confirmed: true,
+          confirmationStatus: status.confirmationStatus,
+          status
+        };
+      }
+    } catch (err) {
+      if (err?.message?.startsWith('Transaction failed on-chain:')) {
+        throw err;
+      }
+    }
+
+    const expiredErr = new Error('Transaction blockhash expired before confirmation.');
+    expiredErr.code = 'BLOCKHASH_EXPIRED';
+    expiredErr.signature = signature;
+    throw expiredErr;
   }
 
   /**
@@ -939,6 +1130,10 @@ export class BitmaeTransport {
    * subscribing to real-time slots & active account updates.
    */
   subscribeLiveSlotsAndAccount({ accountAddress = null, onSlot, onAccount, onStatus } = {}) {
+    if (!this.config.readWsUrl) {
+      onStatus?.(this.config.usesEdgeRpcProxy ? 'edge-rpc' : 'disabled');
+      return () => {};
+    }
     if (typeof WebSocket === 'undefined') return () => {};
     let closed = false;
     let ws = null;

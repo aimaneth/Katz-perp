@@ -5,6 +5,7 @@ import {
   getBase64EncodedWireTransaction,
   getSolscanTxUrl,
   getTransactionEncoder,
+  resolvePriorityExecutionConfig,
   signTransaction
 } from '@bitmae/sdk';
 
@@ -369,137 +370,16 @@ export async function computeInstructionDigestBase58(bytes) {
   return bytesToBase58(full).slice(0, 88);
 }
 
-/**
- * Signs and broadcasts a real Solana transaction via @solana/kit + Helius / MagicBlock ER
- * when a live deployed `bitmaeCoreProgramId` is configured.
- */
-export async function signAndSendWithWallet({
+async function dispatchExtensionWireTx({
   wallet,
   transport,
-  instructions,
-  feePayer = null,
-  computeUnitLimit = 45_000,
-  microLamports = 1_500,
-  useEr = false
+  wireBytes,
+  sendFn,
+  clusterMode,
+  useEr = false,
+  confirmAndRebroadcast = true
 }) {
-  const txMessage = await transport.buildTransactionMessage({
-    feePayer: feePayer || wallet.address,
-    instructions,
-    computeUnitLimit,
-    microLamports,
-    useEr
-  });
-  const compiled = compileTransaction(txMessage);
-  const clusterMode = useEr
-    ? 'Confirmed ER Tx'
-    : transport.config.isMainnet
-      ? 'Confirmed Mainnet Tx'
-      : 'Confirmed Devnet Tx';
-
-  if (wallet.type === 'local-devnet' && wallet.signer?.keyPair) {
-    const signedTx = await signTransaction([wallet.signer.keyPair], compiled);
-    const wireBase64 = getBase64EncodedWireTransaction(signedTx);
-    const sent = await transport.sendSignedTransactionBase64(wireBase64, { useEr });
-    return { ...sent, mode: clusterMode };
-  }
-
-  if (wallet.type === 'extension' && (wallet.provider || wallet.standardWallet)) {
-    const wireBytes = new Uint8Array(getTransactionEncoder().encode(compiled));
-    const chain = transport?.config?.isMainnet ? 'solana:mainnet' : 'solana:devnet';
-    const stdWallet = wallet.standardWallet || findMatchingStandardWallet(wallet.name || wallet.id);
-    const stdAccount =
-      wallet.standardAccount ||
-      stdWallet?.accounts?.find((a) => a.address === wallet.address) ||
-      stdWallet?.accounts?.[0] ||
-      null;
-
-    if (stdWallet?.features?.['solana:signTransaction'] && stdAccount) {
-      const out = await stdWallet.features['solana:signTransaction'].signTransaction({
-        transaction: wireBytes,
-        account: stdAccount,
-        chain
-      });
-      const first = Array.isArray(out) ? out[0] : out;
-      const rawSigned = first?.signedTransaction ? new Uint8Array(first.signedTransaction) : wireBytes;
-      const sent = await transport.sendSignedTransactionBase64(bytesToBase64(rawSigned), { useEr });
-      return { ...sent, mode: clusterMode };
-    }
-
-    if (stdWallet?.features?.['solana:signAndSendTransaction'] && stdAccount) {
-      const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const out = await stdWallet.features['solana:signAndSendTransaction'].signAndSendTransaction({
-        transaction: wireBytes,
-        account: stdAccount,
-        chain
-      });
-      const first = Array.isArray(out) ? out[0] : out;
-      const sigBytes = first?.signature;
-      const signature = typeof sigBytes === 'string'
-        ? sigBytes
-        : sigBytes
-          ? bytesToBase58(new Uint8Array(sigBytes))
-          : '';
-      const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      return {
-        signature,
-        lane: useEr ? 'MagicBlock ER' : transport.config.writeProvider,
-        latencyMs: Math.max(1, Math.round(t1 - t0)),
-        explorerUrl: getSolscanTxUrl(signature, transport.config.id),
-        mode: clusterMode
-      };
-    }
-
-    const provider = wallet.provider;
-    if (provider && (typeof provider.signTransaction === 'function' || typeof provider.signAndSendTransaction === 'function')) {
-      const { VersionedTransaction } = await import('@solana/web3.js');
-      const vtx = VersionedTransaction.deserialize(wireBytes);
-
-      if (typeof provider.signTransaction === 'function') {
-        const signed = await provider.signTransaction(vtx);
-        const rawBytes = signed?.serialize ? new Uint8Array(signed.serialize()) : new Uint8Array(signed);
-        const wireBase64 = bytesToBase64(rawBytes);
-        const sent = await transport.sendSignedTransactionBase64(wireBase64, { useEr });
-        return { ...sent, mode: clusterMode };
-      }
-
-      if (typeof provider.signAndSendTransaction === 'function') {
-        const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        const out = await provider.signAndSendTransaction(vtx);
-        const signature = out?.signature || String(out || '');
-        const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        return {
-          signature,
-          lane: useEr ? 'MagicBlock ER' : transport.config.writeProvider,
-          latencyMs: Math.max(1, Math.round(t1 - t0)),
-          explorerUrl: getSolscanTxUrl(signature, transport.config.id),
-          mode: clusterMode
-        };
-      }
-    }
-  }
-
-  throw new Error('Connected wallet does not expose a compatible Solana transaction signer.');
-}
-
-/**
- * Signs and broadcasts a pre-serialized unsigned Solana transaction (legacy or v0 with ALTs),
- * used for Mainnet Jupiter Perps execution.
- */
-export async function signAndSendSerializedBase64WithWallet({
-  wallet,
-  transport,
-  serializedTxBase64
-}) {
-  if (!wallet || wallet.type !== 'extension') {
-    throw new Error('Connect a Solana wallet extension for Mainnet trading.');
-  }
-  if (!serializedTxBase64) {
-    throw new Error('Missing serialized transaction payload from execution router.');
-  }
-
-  const wireBytes = base64ToBytes(serializedTxBase64);
   const chain = transport?.config?.isMainnet ? 'solana:mainnet' : 'solana:devnet';
-  const mode = transport?.config?.isMainnet ? 'Confirmed Mainnet Tx' : 'Confirmed Devnet Tx';
   const stdWallet = wallet.standardWallet || findMatchingStandardWallet(wallet.name || wallet.id);
   const stdAccount =
     wallet.standardAccount ||
@@ -515,9 +395,32 @@ export async function signAndSendSerializedBase64WithWallet({
     });
     const first = Array.isArray(out) ? out[0] : out;
     const rawSigned = first?.signedTransaction ? new Uint8Array(first.signedTransaction) : wireBytes;
-    const sent = await transport.sendSignedTransactionBase64(bytesToBase64(rawSigned), { useEr: false });
-    return { ...sent, mode };
+    const sent = await sendFn(bytesToBase64(rawSigned));
+    return { ...sent, mode: clusterMode };
   }
+
+  const confirmDirectSend = async (signature, t0) => {
+    if (confirmAndRebroadcast && signature && transport?.confirmSignature) {
+      const conf = await transport.confirmSignature(signature, { timeoutMs: 28_000, useEr });
+      if (conf?.err) {
+        throw new Error(`Transaction failed on-chain: ${JSON.stringify(conf.err)}`);
+      }
+      if (conf?.timedOut) {
+        const expErr = new Error('Transaction blockhash expired before confirmation.');
+        expErr.code = 'BLOCKHASH_EXPIRED';
+        expErr.signature = signature;
+        throw expErr;
+      }
+    }
+    const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return {
+      signature,
+      lane: useEr ? 'MagicBlock ER' : transport.config.writeProvider,
+      latencyMs: Math.max(1, Math.round(t1 - t0)),
+      explorerUrl: getSolscanTxUrl(signature, transport.config.id),
+      mode: clusterMode
+    };
+  };
 
   if (stdWallet?.features?.['solana:signAndSendTransaction'] && stdAccount) {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -533,14 +436,7 @@ export async function signAndSendSerializedBase64WithWallet({
       : sigBytes
         ? bytesToBase58(new Uint8Array(sigBytes))
         : '';
-    const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    return {
-      signature,
-      lane: transport.config.writeProvider,
-      latencyMs: Math.max(1, Math.round(t1 - t0)),
-      explorerUrl: getSolscanTxUrl(signature, transport.config.id),
-      mode
-    };
+    return confirmDirectSend(signature, t0);
   }
 
   const provider = wallet.provider;
@@ -551,26 +447,199 @@ export async function signAndSendSerializedBase64WithWallet({
     if (typeof provider.signTransaction === 'function') {
       const signed = await provider.signTransaction(vtx);
       const rawBytes = signed?.serialize ? new Uint8Array(signed.serialize()) : new Uint8Array(signed);
-      const sent = await transport.sendSignedTransactionBase64(bytesToBase64(rawBytes), { useEr: false });
-      return { ...sent, mode };
+      const sent = await sendFn(bytesToBase64(rawBytes));
+      return { ...sent, mode: clusterMode };
     }
 
     if (typeof provider.signAndSendTransaction === 'function') {
       const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
       const out = await provider.signAndSendTransaction(vtx);
       const signature = out?.signature || String(out || '');
-      const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      return {
-        signature,
-        lane: transport.config.writeProvider,
-        latencyMs: Math.max(1, Math.round(t1 - t0)),
-        explorerUrl: getSolscanTxUrl(signature, transport.config.id),
-        mode
-      };
+      return confirmDirectSend(signature, t0);
     }
   }
 
-  throw new Error('Connected wallet does not support Wallet Standard v0 transaction signing.');
+  return null;
+}
+
+/**
+ * Signs and broadcasts a real Solana transaction via @solana/kit + Helius / MagicBlock ER
+ * with optional Jito/Helius Sender tip, rebroadcast-until-blockheight, and fresh-blockhash retries.
+ */
+export async function signAndSendWithWallet({
+  wallet,
+  transport,
+  instructions,
+  feePayer = null,
+  computeUnitLimit = 45_000,
+  microLamports = 1_500,
+  useEr = false,
+  priorityTier = 'High',
+  useJitoTip = false,
+  maxBlockhashRetries = 1,
+  confirmAndRebroadcast = true,
+  onRetry = null
+}) {
+  const clusterMode = useEr
+    ? 'Confirmed ER Tx'
+    : transport.config.isMainnet
+      ? 'Confirmed Mainnet Tx'
+      : 'Confirmed Devnet Tx';
+  const maxRetries = Math.max(0, Number(maxBlockhashRetries || 0));
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const bump = attempt > 0;
+    const priorityCfg = resolvePriorityExecutionConfig(priorityTier, { bump });
+    const tipLamports = useJitoTip && transport.config.isMainnet && !useEr ? priorityCfg.heliusTipLamports : 0;
+    const swqosOnly = Boolean(priorityCfg.swqosOnly);
+
+    let baseMicroLamports = Number(microLamports || 0);
+    if (!(baseMicroLamports > 0) && transport?.getPriorityFeeEstimate) {
+      try {
+        const acctKeys = (instructions || [])
+          .flatMap((ix) => (ix?.accounts || []).filter((a) => a?.address).slice(0, 3).map((a) => String(a.address)))
+          .slice(0, 6);
+        const est = await transport.getPriorityFeeEstimate(acctKeys, bump ? 'VeryHigh' : priorityTier);
+        baseMicroLamports = Number(est?.microLamports || 1_500);
+      } catch {
+        baseMicroLamports = 1_500;
+      }
+    }
+    const effectiveMicroLamports = bump
+      ? Math.round(Math.max(1_500, baseMicroLamports) * Math.pow(1.5, attempt))
+      : Math.max(500, Math.round(baseMicroLamports || 1_500));
+
+    const latestBlockhash = await transport.fetchLatestBlockhash(useEr);
+    const txMessage = await transport.buildTransactionMessage({
+      feePayer: feePayer || wallet.address,
+      instructions,
+      computeUnitLimit,
+      microLamports: effectiveMicroLamports,
+      blockhash: latestBlockhash,
+      useEr,
+      tipLamports
+    });
+    const compiled = compileTransaction(txMessage);
+    const lastValidBlockHeight =
+      latestBlockhash?.lastValidBlockHeight != null ? Number(latestBlockhash.lastValidBlockHeight) : null;
+
+    const sendOpts = {
+      useEr,
+      lastValidBlockHeight,
+      skipPreflight: Boolean(useEr || useJitoTip),
+      useSender: Boolean(tipLamports >= 5_000),
+      useJito: false,
+      swqosOnly
+    };
+    const sendFn = (wireBase64) =>
+      confirmAndRebroadcast
+        ? transport.sendAndConfirmWithRebroadcast(wireBase64, sendOpts)
+        : transport.sendSignedTransactionBase64(wireBase64, sendOpts);
+
+    try {
+      if (wallet.type === 'local-devnet' && wallet.signer?.keyPair) {
+        const signedTx = await signTransaction([wallet.signer.keyPair], compiled);
+        const wireBase64 = getBase64EncodedWireTransaction(signedTx);
+        const sent = await sendFn(wireBase64);
+        return { ...sent, mode: clusterMode };
+      }
+
+      if (wallet.type === 'extension' && (wallet.provider || wallet.standardWallet)) {
+        const wireBytes = new Uint8Array(getTransactionEncoder().encode(compiled));
+        const res = await dispatchExtensionWireTx({
+          wallet,
+          transport,
+          wireBytes,
+          sendFn,
+          clusterMode,
+          useEr,
+          confirmAndRebroadcast
+        });
+        if (res) return res;
+      }
+
+      throw new Error('Connected wallet does not expose a compatible Solana transaction signer.');
+    } catch (err) {
+      if (err?.code === 'BLOCKHASH_EXPIRED' && attempt < maxRetries) {
+        onRetry?.(attempt + 1);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+/**
+ * Signs and broadcasts a pre-serialized unsigned Solana transaction (legacy or v0 with ALTs),
+ * supporting rebroadcast confirmation and fresh-transaction rebuild retries on blockhash expiry.
+ */
+export async function signAndSendSerializedBase64WithWallet({
+  wallet,
+  transport,
+  serializedTxBase64,
+  lastValidBlockHeight = null,
+  useJito = false,
+  useSender = false,
+  confirmAndRebroadcast = true,
+  rebuildTx = null,
+  maxBlockhashRetries = 1,
+  onRetry = null
+}) {
+  if (!wallet || wallet.type !== 'extension') {
+    throw new Error('Connect a Solana wallet extension for Mainnet trading.');
+  }
+
+  let currentTxBase64 = serializedTxBase64;
+  let currentLastValidHeight = lastValidBlockHeight;
+  let currentUseJito = Boolean(useJito);
+  let currentUseSender = Boolean(useSender);
+  const clusterMode = transport?.config?.isMainnet ? 'Confirmed Mainnet Tx' : 'Confirmed Devnet Tx';
+  const maxRetries = Math.max(0, Number(maxBlockhashRetries || 0));
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (!currentTxBase64) {
+      throw new Error('Missing serialized transaction payload from execution router.');
+    }
+    const wireBytes = base64ToBytes(currentTxBase64);
+    const sendOpts = {
+      useEr: false,
+      lastValidBlockHeight: currentLastValidHeight,
+      skipPreflight: Boolean(currentUseJito || currentUseSender),
+      useSender: currentUseSender,
+      useJito: currentUseJito,
+      swqosOnly: false
+    };
+    const sendFn = (wireBase64) =>
+      confirmAndRebroadcast
+        ? transport.sendAndConfirmWithRebroadcast(wireBase64, sendOpts)
+        : transport.sendSignedTransactionBase64(wireBase64, sendOpts);
+
+    try {
+      const res = await dispatchExtensionWireTx({
+        wallet,
+        transport,
+        wireBytes,
+        sendFn,
+        clusterMode,
+        useEr: false,
+        confirmAndRebroadcast
+      });
+      if (res) return res;
+      throw new Error('Connected wallet does not support Wallet Standard v0 transaction signing.');
+    } catch (err) {
+      if (err?.code === 'BLOCKHASH_EXPIRED' && typeof rebuildTx === 'function' && attempt < maxRetries) {
+        onRetry?.(attempt + 1);
+        const rebuilt = await rebuildTx({ attempt: attempt + 1, bumpPriority: true });
+        currentTxBase64 = rebuilt?.swapTransaction || rebuilt?.serializedTxBase64 || rebuilt?.transaction || '';
+        currentLastValidHeight = rebuilt?.lastValidBlockHeight ?? null;
+        if (rebuilt?.usedJitoTip !== undefined) {
+          currentUseJito = Boolean(rebuilt.usedJitoTip);
+        }
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 /**

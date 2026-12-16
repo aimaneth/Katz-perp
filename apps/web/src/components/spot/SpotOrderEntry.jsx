@@ -83,6 +83,7 @@ export const SpotOrderEntry = ({
     setActiveView,
     refreshSpotBalances,
     signAndSendRawBase64Tx,
+    priorityTier,
     pushToast
   } = useBitmae();
 
@@ -223,23 +224,51 @@ export const SpotOrderEntry = ({
           String(quoteData.rawQuote.inAmount || '') === rawAmt
             ? quoteData.rawQuote
             : null;
-        const txRes = await fetch('/api/mainnet/swap-tx', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            quoteResponse: matchingQuote,
-            userPublicKey: wallet.address,
-            inputMint: inputToken.mint,
-            outputMint: outputToken.mint,
-            amountRaw: rawAmt,
-            slippageBps
-          })
+        const buildMarketSwapTx = async ({ existingQuote = null, bumpPriority = false } = {}) => {
+          let useQuote = existingQuote;
+          if (!useQuote) {
+            const qParams = new URLSearchParams({
+              inputMint: inputToken.mint,
+              outputMint: outputToken.mint,
+              amount: rawAmt,
+              slippageBps: String(slippageBps)
+            });
+            if (wallet.address) qParams.set('taker', wallet.address);
+            const qRes = await fetch(`/api/mainnet/swap-quote?${qParams.toString()}`);
+            const qJson = await qRes.json();
+            if (qRes.ok && qJson?.ok !== false && qJson?.rawQuote) {
+              useQuote = qJson.rawQuote;
+            }
+          }
+          const txRes = await fetch('/api/mainnet/swap-tx', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              quoteResponse: useQuote,
+              userPublicKey: wallet.address,
+              inputMint: inputToken.mint,
+              outputMint: outputToken.mint,
+              amountRaw: rawAmt,
+              slippageBps,
+              priorityTier,
+              bumpPriority
+            })
+          });
+          const txJson = await txRes.json();
+          if (!txRes.ok || txJson?.ok === false || !txJson?.swapTransaction) {
+            throw new Error(txJson?.error || 'Failed to construct swap transaction');
+          }
+          return txJson;
+        };
+
+        const txJson = await buildMarketSwapTx({ existingQuote: matchingQuote, bumpPriority: false });
+        const sent = await signAndSendRawBase64Tx(txJson.swapTransaction, {
+          lastValidBlockHeight: txJson.lastValidBlockHeight ?? null,
+          useJito: Boolean(txJson.usedJitoTip),
+          rebuildTx: ({ bumpPriority }) => buildMarketSwapTx({ bumpPriority }),
+          onRetry: (attemptNum) =>
+            pushToast('Refreshing Order', `Blockhash expired — resending with higher priority (retry ${attemptNum})...`, 'info')
         });
-        const txJson = await txRes.json();
-        if (!txRes.ok || txJson?.ok === false || !txJson?.swapTransaction) {
-          throw new Error(txJson?.error || 'Failed to construct swap transaction');
-        }
-        const sent = await signAndSendRawBase64Tx(txJson.swapTransaction);
         const uiAmt = Number(amountInput || 0);
         const inUsdPx =
           inputToken.mint === USDC_MINT

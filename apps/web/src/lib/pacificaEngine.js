@@ -360,7 +360,9 @@ export async function pacificaDepositUsdc({
   wallet,
   transport,
   amountUsdc,
-  microLamports = 15_000
+  microLamports = 15_000,
+  priorityTier = 'High',
+  onRetry = null
 }) {
   if (!wallet?.address || wallet.type !== 'extension') {
     throw new Error('Connect a real Solana wallet to deposit Mainnet USDC.');
@@ -373,19 +375,19 @@ export async function pacificaDepositUsdc({
     depositorAddress: wallet.address,
     amountUsdc: amt
   });
-  const sent = await signAndSendWithWallet({
+  return signAndSendWithWallet({
     wallet,
     transport,
     instructions: [ix],
     computeUnitLimit: 120_000,
     microLamports,
-    useEr: false
+    priorityTier,
+    useJitoTip: true,
+    maxBlockhashRetries: 1,
+    confirmAndRebroadcast: true,
+    useEr: false,
+    onRetry
   });
-  const conf = await transport.confirmSignature(sent.signature, { timeoutMs: 25_000 });
-  if (conf?.err) {
-    throw new Error(`Deposit transaction reverted on-chain: ${JSON.stringify(conf.err)}`);
-  }
-  return sent;
 }
 
 export async function pacificaWithdrawUsdc({ wallet, amountUsdc }) {

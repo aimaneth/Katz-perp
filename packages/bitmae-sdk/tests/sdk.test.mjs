@@ -8,6 +8,8 @@ import {
   BOOK_ORDER_SIZE,
   DRIFT_SUPPORTED_MARKETS,
   ENGINE_MODES,
+  HELIUS_SENDER_TIP_ACCOUNTS,
+  JITO_TIP_ACCOUNTS,
   JUPITER_PERPS_PROGRAM_ID,
   BITMAE_MARKETS,
   BitmaeTransport,
@@ -206,7 +208,9 @@ test('cluster config seamlessly flips devnet <-> mainnet-beta and checks deploye
   });
   assert.equal(edgeProxy.readProvider, 'Bitmae Edge RPC');
   assert.equal(edgeProxy.writeProvider, 'Bitmae Edge RPC');
-  assert.equal(edgeProxy.readWsUrl, 'wss://api.mainnet-beta.solana.com');
+  assert.equal(edgeProxy.readWsUrl, '');
+  assert.equal(edgeProxy.usesEdgeRpcProxy, true);
+  assert.equal(edgeProxy.hasDedicatedWs, false);
 });
 
 test('PDA derivation, hardened v2 instruction packing & BITM_SESSION_V1 payload via @solana/kit v8', async () => {
@@ -1295,4 +1299,164 @@ test('Deep historical chart pagination with before cursor across Pacifica, OKX h
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('Edge WS suppression, Mainnet tip instruction, rebroadcast expiry loop & Swap priority/Jito mapping', async () => {
+  // (a) subscribeLiveSlotsAndAccount emits 'edge-rpc' without instantiating WebSocket
+  const origWs = globalThis.WebSocket;
+  let wsConstructed = false;
+  globalThis.WebSocket = class FakeWs {
+    constructor() {
+      wsConstructed = true;
+    }
+  };
+  let emittedStatus = '';
+  try {
+    const edgeTransport = new BitmaeTransport('mainnet-beta', {
+      customRpcUrl: 'https://bitmae.xyz/api/rpc?cluster=mainnet-beta'
+    });
+    const unsub = edgeTransport.subscribeLiveSlotsAndAccount({
+      onStatus: (st) => {
+        emittedStatus = st;
+      }
+    });
+    unsub();
+    assert.equal(wsConstructed, false);
+    assert.equal(emittedStatus, 'edge-rpc');
+  } finally {
+    globalThis.WebSocket = origWs;
+  }
+
+  // (b) buildTransactionMessage appends SystemProgram SOL tip instruction on Mainnet when tipLamports >= 5_000
+  const mainnetTransport = new BitmaeTransport('mainnet-beta', {
+    customRpcUrl: 'https://rpc.example.invalid'
+  });
+  const payer = bytesToBase58(new Uint8Array(32).fill(9));
+  const dummyIx = {
+    programAddress: SYSTEM_PROGRAM_ID,
+    accounts: [],
+    data: new Uint8Array([0])
+  };
+  const txMsg = await mainnetTransport.buildTransactionMessage({
+    feePayer: payer,
+    instructions: [dummyIx],
+    computeUnitLimit: 100_000,
+    microLamports: 10_000,
+    tipLamports: 200_000,
+    blockhash: {
+      blockhash: bytesToBase58(new Uint8Array(32).fill(5)),
+      lastValidBlockHeight: 500n
+    }
+  });
+  const ixs = txMsg.instructions || [];
+  const tipIx = ixs[ixs.length - 1];
+  assert.equal(tipIx.programAddress, SYSTEM_PROGRAM_ID);
+  assert.ok(HELIUS_SENDER_TIP_ACCOUNTS.includes(String(tipIx.accounts[1].address)));
+  const view = new DataView(tipIx.data.buffer, tipIx.data.byteOffset, tipIx.data.byteLength);
+  assert.equal(view.getUint32(0, true), 2);
+  assert.equal(view.getBigUint64(4, true), 200_000n);
+  assert.equal(JITO_TIP_ACCOUNTS.length, 8);
+
+  // (c) sendAndConfirmWithRebroadcast rebroadcasts until confirmed AND throws BLOCKHASH_EXPIRED on block height overrun
+  const origFetch = globalThis.fetch;
+  try {
+    let sendCount = 0;
+    let statusCalls = 0;
+    const seenSendOpts = [];
+    globalThis.fetch = async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      if (body.method === 'sendTransaction') {
+        sendCount++;
+        seenSendOpts.push(body.params[1]);
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: '5RebroadcastSig111' });
+      }
+      if (body.method === 'getSignatureStatuses') {
+        statusCalls++;
+        return Response.json({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: { value: statusCalls >= 4 ? [{ confirmationStatus: 'confirmed', err: null }] : [null] }
+        });
+      }
+      if (body.method === 'getBlockHeight') {
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: 450 });
+      }
+      return new Response('unexpected', { status: 404 });
+    };
+
+    const confirmed = await mainnetTransport.sendAndConfirmWithRebroadcast('AQ==', {
+      lastValidBlockHeight: 500,
+      timeoutMs: 2_000,
+      rebroadcastIntervalMs: 40,
+      pollIntervalMs: 25,
+      blockHeightCheckIntervalMs: 1_000,
+      useSender: true,
+      swqosOnly: true
+    });
+    assert.equal(confirmed.confirmed, true);
+    assert.ok(sendCount >= 2, `Expected rebroadcast >= 2 sends, got ${sendCount}`);
+    assert.equal(seenSendOpts[0].skipPreflight, true);
+    assert.equal(seenSendOpts[0].maxRetries, 0);
+
+    // Block height exceeds lastValidBlockHeight -> throws BLOCKHASH_EXPIRED
+    globalThis.fetch = async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      if (body.method === 'sendTransaction') {
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: '5ExpiredSig222' });
+      }
+      if (body.method === 'getSignatureStatuses') {
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: { value: [null] } });
+      }
+      if (body.method === 'getBlockHeight') {
+        return Response.json({ jsonrpc: '2.0', id: body.id, result: 999 });
+      }
+      return new Response('unexpected', { status: 404 });
+    };
+
+    await assert.rejects(
+      () =>
+        mainnetTransport.sendAndConfirmWithRebroadcast('AQ==', {
+          lastValidBlockHeight: 500,
+          timeoutMs: 1_500,
+          rebroadcastIntervalMs: 200,
+          pollIntervalMs: 30,
+          blockHeightCheckIntervalMs: 30,
+          useSender: true
+        }),
+      (err) => err?.code === 'BLOCKHASH_EXPIRED'
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // (d) buildMainnetSwapTx maps High -> priorityLevelWithMaxLamports and VeryHigh -> jitoTipLamports
+  const seenSwapPayloads = [];
+  const mockSwapFetch = async (url, init) => {
+    seenSwapPayloads.push(JSON.parse(init.body));
+    return Response.json({ swapTransaction: 'AQTX==', lastValidBlockHeight: 777 });
+  };
+  const qSample = {
+    inputMint: 'So11111111111111111111111111111111111111112',
+    outputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    inAmount: '1000000',
+    outAmount: '150000'
+  };
+  const highTx = await buildMainnetSwapTx({
+    quoteResponse: qSample,
+    userPublicKey: payer,
+    priorityTier: 'High',
+    fetchImpl: mockSwapFetch
+  });
+  assert.equal(highTx.usedJitoTip, false);
+  assert.equal(seenSwapPayloads[0].prioritizationFeeLamports.priorityLevelWithMaxLamports.priorityLevel, 'high');
+
+  const veryHighTx = await buildMainnetSwapTx({
+    quoteResponse: qSample,
+    userPublicKey: payer,
+    priorityTier: 'VeryHigh',
+    fetchImpl: mockSwapFetch
+  });
+  assert.equal(veryHighTx.usedJitoTip, true);
+  assert.equal(veryHighTx.jitoTipLamports, 1_000_000);
+  assert.equal(seenSwapPayloads[1].prioritizationFeeLamports.jitoTipLamports, 1_000_000);
 });

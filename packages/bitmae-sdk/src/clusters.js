@@ -36,6 +36,79 @@ export const SOLANA_DEVNET_FALLBACK_RPCS = [
   'https://api.devnet.solana.com'
 ];
 
+export const JITO_BLOCK_ENGINE_URL = 'https://mainnet.block-engine.jito.wtf/api/v1/transactions';
+
+export const JITO_TIP_ACCOUNTS = [
+  '96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5',
+  'HFqU5x63VTqvQss8hp11i4wVV8bD44PvwucfZ2bU7gRe',
+  'Cw8CFyM9FkoMi7K7Crf6HNQqf4uEMzpKw6QNghXLvLkY',
+  'ADaUMid9yfUytqMBgopwjb2DTLSokTSzL1zt6iGPaS49',
+  'DfXygSm4jCyNCybVYYK6DwvWqjKee8pbDmJGcLWNDXjh',
+  'ADuUkR4vqLUMWXxW9gh6D6L8pMSawimctcNZ5pGwDcEt',
+  'DttWaMuVvTiduZRnguLF7jNxTgiMBZ1hyAumKUiL2KRL',
+  '3AVi9Tg9Uo68tJfuvoKvqKNWKkC5wPdSSdeBnizKZ6jT'
+];
+
+export const HELIUS_SENDER_TIP_ACCOUNTS = [
+  '4ACfpUFoaSD9bfPdeu6DBt89gB6ENTeHBXCAi87NhDEE',
+  'D2L6yPZ2FmmmTKPgzaMKdhu6EWZcTpLy1Vhx8uvZe7NZ',
+  '9bnz4RShgq1hAnLnZbP8kbgBg1kEmcJBYQq3gQbmnSta',
+  '5VY91ws6B2hMmBFRsXkoAAdsPHBJwRfBht4DXox3xkwn',
+  '2nyhqdwKcJZR2vcqCyrYsaPVdAnFoJjiksCXJ7hfEYgD',
+  '2q5pghRs6arqVjRvT5gfgWfWcHWmw1ZuCzphgd5KfWGJ',
+  'wyvPkWjVZz1M8fHQnMMCDTQDbkManefNNhweYk5WkcF',
+  '3KCKozbAaF75qEU33jtzozcJ29yJuaLJTy2jFdzUY8bT',
+  '4vieeGHPYPG2MmyPRcYjdiDmmhN3ww7hsFNap8pVN3Ey',
+  '4TQLFNWK8AovT1gFvda5jfw2oJeRMKEmw7aH6MGBJ3or'
+];
+
+const PRIORITY_EXECUTION_PRESETS = {
+  Medium: {
+    priorityLevel: 'medium',
+    maxPriorityLamports: 500_000,
+    jitoTipLamports: 0,
+    heliusTipLamports: 200_000,
+    swqosOnly: true
+  },
+  High: {
+    priorityLevel: 'high',
+    maxPriorityLamports: 1_500_000,
+    jitoTipLamports: 200_000,
+    heliusTipLamports: 200_000,
+    swqosOnly: true
+  },
+  VeryHigh: {
+    priorityLevel: 'veryHigh',
+    maxPriorityLamports: 3_000_000,
+    jitoTipLamports: 1_000_000,
+    heliusTipLamports: 1_000_000,
+    swqosOnly: false
+  }
+};
+
+export function resolvePriorityExecutionConfig(priorityTier = 'High', { bump = false } = {}) {
+  const norm =
+    priorityTier === 'VeryHigh' || priorityTier === 'veryHigh'
+      ? 'VeryHigh'
+      : priorityTier === 'Medium' || priorityTier === 'medium'
+        ? 'Medium'
+        : 'High';
+
+  if (bump && norm === 'VeryHigh') {
+    const base = PRIORITY_EXECUTION_PRESETS.VeryHigh;
+    return {
+      priorityLevel: base.priorityLevel,
+      maxPriorityLamports: Math.round(base.maxPriorityLamports * 1.5),
+      jitoTipLamports: Math.round(base.jitoTipLamports * 1.5),
+      heliusTipLamports: Math.round(base.heliusTipLamports * 1.5),
+      swqosOnly: false
+    };
+  }
+
+  const effectiveTier = bump ? (norm === 'Medium' ? 'High' : 'VeryHigh') : norm;
+  return { ...PRIORITY_EXECUTION_PRESETS[effectiveTier] };
+}
+
 export const CLUSTERS = {
   devnet: {
     id: 'devnet',
@@ -163,11 +236,13 @@ export function resolveClusterConfig(cluster = 'devnet', overrides = {}) {
   const writeRpcPool = usesEdgeRpcProxy
     ? [overrides.customRpcUrl]
     : uniqueUrls([heliusRpcUrl, orbitflareRpcUrl, overrides.customRpcUrl, ...extraFallbacks, ...clusterFallbacks]);
-  const readWsUrl =
-    orbitflareWsUrl ||
-    (orbitflareRpcUrl ? orbitflareRpcUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:') : '') ||
-    (heliusRpcUrl ? heliusRpcUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:') : '') ||
-    base.defaultWsUrl;
+  const hasDedicatedWs = Boolean(orbitflareWsUrl || orbitflareRpcUrl || heliusRpcUrl);
+  const readWsUrl = usesEdgeRpcProxy
+    ? ''
+    : orbitflareWsUrl ||
+      (orbitflareRpcUrl ? orbitflareRpcUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:') : '') ||
+      (heliusRpcUrl ? heliusRpcUrl.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:') : '') ||
+      base.defaultWsUrl;
 
   return {
     ...base,
@@ -182,6 +257,8 @@ export function resolveClusterConfig(cluster = 'devnet', overrides = {}) {
     orbitflareNeedsApiKey,
     orbitflareRpcUrl,
     orbitflareWsUrl,
+    usesEdgeRpcProxy,
+    hasDedicatedWs,
     magicblockErRpcUrl: String(overrides.magicblockErRpcUrl || '').trim() || base.magicblockErRpcUrl,
     magicblockErWsUrl: String(overrides.magicblockErWsUrl || '').trim() || base.magicblockErWsUrl,
     pythHermesUrl: String(overrides.pythHermesUrl || '').trim() || base.pythHermesUrl,

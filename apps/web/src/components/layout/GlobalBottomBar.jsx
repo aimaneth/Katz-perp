@@ -11,7 +11,7 @@ export const GlobalBottomBar = () => {
 
   if (!isTabletOrUp) return null;
 
-  const isLiveWs = networkStats.wsStatus === 'connected';
+  const isLiveWs = networkStats.wsStatus === 'connected' || networkStats.wsStatus === 'edge-rpc';
 
   return (
     <footer className="flex min-h-7 py-1 px-4 safe-px safe-pb bg-[#0b0d12] shadow-[0_-4px_16px_-4px_rgba(0,0,0,0.5)] items-center justify-between text-[11px] text-zinc-500 shrink-0 select-none z-30 tabular-nums">

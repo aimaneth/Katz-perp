@@ -1,4 +1,4 @@
-import { SPL_TOKEN_PROGRAM_ID } from '../clusters.js';
+import { SPL_TOKEN_PROGRAM_ID, resolvePriorityExecutionConfig } from '../clusters.js';
 import { deriveAssociatedTokenAddress } from '../transport.js';
 import { findSpotToken } from './spot.js';
 
@@ -272,6 +272,9 @@ export async function buildMainnetSwapTx({
   feeWallet = '',
   feeBps = 0,
   priorityLamports = 'auto',
+  priorityTier = 'High',
+  jitoTipLamports = 0,
+  bumpPriority = false,
   apiKey = '',
   fetchImpl = fetch
 } = {}) {
@@ -284,6 +287,39 @@ export async function buildMainnetSwapTx({
   const resolvedOut = resolveSwapToken(outputMint || rawFromArg?.outputMint);
   if (!resolvedOut) {
     throw new Error('outputMint or quoteResponse.outputMint is required');
+  }
+
+  const priorityCfg = resolvePriorityExecutionConfig(priorityTier, { bump: bumpPriority });
+  const explicitPriorityOverride =
+    priorityLamports !== undefined &&
+    priorityLamports !== null &&
+    priorityLamports !== 'auto' &&
+    (typeof priorityLamports === 'object' || Number(priorityLamports) > 0);
+
+  let effectivePriorityLamports = priorityLamports;
+  let usedJitoTip = false;
+  let resolvedJitoTipLamports = 0;
+
+  if (explicitPriorityOverride) {
+    if (typeof priorityLamports === 'object' && Number(priorityLamports?.jitoTipLamports) > 0) {
+      usedJitoTip = true;
+      resolvedJitoTipLamports = Math.round(Number(priorityLamports.jitoTipLamports));
+    }
+  } else {
+    const requestedJito = Math.round(Number(jitoTipLamports || 0));
+    if (requestedJito > 0 || priorityTier === 'VeryHigh' || priorityTier === 'veryHigh') {
+      resolvedJitoTipLamports = requestedJito > 0 ? requestedJito : priorityCfg.jitoTipLamports;
+      effectivePriorityLamports = { jitoTipLamports: resolvedJitoTipLamports };
+      usedJitoTip = true;
+    } else {
+      effectivePriorityLamports = {
+        priorityLevelWithMaxLamports: {
+          priorityLevel: priorityCfg.priorityLevel,
+          maxLamports: priorityCfg.maxPriorityLamports,
+          global: false
+        }
+      };
+    }
   }
 
   const cleanFeeWallet = isValidPubkeyStr(feeWallet) ? String(feeWallet).trim() : '';
@@ -316,7 +352,10 @@ export async function buildMainnetSwapTx({
       prioritizationFeeLamports: null,
       feeBps: v2Order.feeBps,
       feeAccount: v2Order.feeAccount,
-      quote: v2Order
+      quote: v2Order,
+      usedJitoTip,
+      priorityLevel: priorityCfg.priorityLevel,
+      jitoTipLamports: resolvedJitoTipLamports
     };
   }
 
@@ -351,7 +390,10 @@ export async function buildMainnetSwapTx({
       lastValidBlockHeight: null,
       prioritizationFeeLamports: null,
       feeBps: activeFeeBps,
-      feeAccount
+      feeAccount,
+      usedJitoTip,
+      priorityLevel: priorityCfg.priorityLevel,
+      jitoTipLamports: resolvedJitoTipLamports
     };
   }
 
@@ -362,7 +404,7 @@ export async function buildMainnetSwapTx({
       userPublicKey: signer,
       wrapAndUnwrapSol: true,
       dynamicComputeUnitLimit: true,
-      prioritizationFeeLamports: priorityLamports,
+      prioritizationFeeLamports: effectivePriorityLamports,
       ...(fAcct && (qHasFee || activeFeeBps > 0) ? { feeAccount: fAcct } : {})
     };
     const reqInit = (headersExtra = {}) => ({
@@ -437,6 +479,9 @@ export async function buildMainnetSwapTx({
     prioritizationFeeLamports: json.prioritizationFeeLamports ?? null,
     feeBps: finalHasFee ? Number(effectiveQuote.platformFee.feeBps) : activeFeeBps,
     feeAccount,
-    feeFallbackZero
+    feeFallbackZero,
+    usedJitoTip,
+    priorityLevel: priorityCfg.priorityLevel,
+    jitoTipLamports: resolvedJitoTipLamports
   };
 }

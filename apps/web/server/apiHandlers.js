@@ -1,6 +1,7 @@
 import {
   BITMAE_MARKETS,
   BitmaeTransport,
+  JITO_BLOCK_ENGINE_URL,
   SPOT_TOKEN_CATALOG,
   base58ToBytes,
   buildCancelSpotLimitOrderTx,
@@ -648,6 +649,9 @@ export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}
   const url = new URL(reqUrl, origin);
   const cluster = url.searchParams.get('cluster') === 'mainnet-beta' ? 'mainnet-beta' : 'devnet';
   const lane = url.searchParams.get('lane') === 'write' ? 'write' : 'read';
+  const senderParam = url.searchParams.get('sender');
+  const jitoParam = url.searchParams.get('jito');
+  const swqosParam = url.searchParams.get('swqos');
   const cfg = buildTransportFromEnv({ ...env, BITMAE_CLUSTER: cluster }).config;
 
   if (method === 'getProgramAccounts') {
@@ -668,31 +672,78 @@ export async function handleRpcProxyPost(reqUrl, origin, bodyJson = {}, env = {}
         ? cfg.writeRpcUrl
         : cfg.readRpcUrl;
 
-  if (cluster === 'mainnet-beta' && method === 'sendTransaction' && cfg.heliusSenderUrl) {
-    try {
-      const senderRes = await fetch(cfg.heliusSenderUrl, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: bodyJson.id ?? 1,
-          method,
-          params: bodyJson.params ?? []
-        }),
-        signal: AbortSignal.timeout(2500)
-      });
-      if (senderRes.ok) {
-        const senderJson = await senderRes.json().catch(() => null);
-        if (senderJson && !senderJson.error && senderJson.result) {
-          return {
-            status: 200,
-            headers: rpcHeaders,
-            body: senderJson
-          };
-        }
+  if (cluster === 'mainnet-beta' && method === 'sendTransaction') {
+    const rawOpts =
+      bodyJson.params?.[1] && typeof bodyJson.params[1] === 'object' ? bodyJson.params[1] : {};
+    const fastParams = [
+      bodyJson.params?.[0],
+      {
+        ...rawOpts,
+        encoding: rawOpts.encoding || 'base64',
+        skipPreflight: true,
+        maxRetries: 0
       }
-    } catch {
-      // Fallback transparently to writeRpcUrl below
+    ];
+
+    if (jitoParam === '1') {
+      try {
+        const jitoUrl = env.JITO_BLOCK_ENGINE_URL || JITO_BLOCK_ENGINE_URL;
+        const jitoRes = await fetch(jitoUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: bodyJson.id ?? 1,
+            method,
+            params: fastParams
+          }),
+          signal: AbortSignal.timeout(2500)
+        });
+        if (jitoRes.ok) {
+          const jitoJson = await jitoRes.json().catch(() => null);
+          if (jitoJson && !jitoJson.error && jitoJson.result) {
+            return {
+              status: 200,
+              headers: rpcHeaders,
+              body: jitoJson
+            };
+          }
+        }
+      } catch {
+        // Fallback transparently to Sender / writeRpcUrl below
+      }
+    }
+
+    if (cfg.heliusSenderUrl && senderParam !== '0') {
+      try {
+        const senderUrl =
+          swqosParam === '1' && !cfg.heliusSenderUrl.includes('swqos_only')
+            ? `${cfg.heliusSenderUrl}${cfg.heliusSenderUrl.includes('?') ? '&' : '?'}swqos_only=true`
+            : cfg.heliusSenderUrl;
+        const senderRes = await fetch(senderUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: bodyJson.id ?? 1,
+            method,
+            params: fastParams
+          }),
+          signal: AbortSignal.timeout(2500)
+        });
+        if (senderRes.ok) {
+          const senderJson = await senderRes.json().catch(() => null);
+          if (senderJson && !senderJson.error && senderJson.result) {
+            return {
+              status: 200,
+              headers: rpcHeaders,
+              body: senderJson
+            };
+          }
+        }
+      } catch {
+        // Fallback transparently to writeRpcUrl below
+      }
     }
   }
 
@@ -1067,6 +1118,9 @@ export async function handleMainnetSwapTxPost(bodyJson = {}, env = {}, reqHeader
       amountRaw: bodyJson?.amountRaw || bodyJson?.amount || '',
       slippageBps: Number(bodyJson?.slippageBps || 50),
       priorityLamports: bodyJson?.priorityLamports ?? 'auto',
+      priorityTier: bodyJson?.priorityTier || 'High',
+      jitoTipLamports: Number(bodyJson?.jitoTipLamports || 0),
+      bumpPriority: Boolean(bodyJson?.bumpPriority),
       ...feeCfg
     });
     return {
