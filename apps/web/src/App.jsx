@@ -45,6 +45,9 @@ const McpModal = lazy(() => import('./components/modals/McpModal').then((m) => (
 const SettingsModal = lazy(() =>
   import('./components/modals/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
+const AlertsModal = lazy(() =>
+  import('./components/modals/AlertsModal').then((m) => ({ default: m.AlertsModal }))
+);
 
 function MainShell() {
   const {
@@ -56,6 +59,8 @@ function MainShell() {
     depositModalTab,
     isSessionModalOpen,
     setIsSessionModalOpen,
+    isAlertsModalOpen,
+    setIsAlertsModalOpen,
     isOffline,
     platformConfig
   } = useBitmae();
@@ -158,6 +163,9 @@ function MainShell() {
           {isSessionModalOpen && <SessionKeyModal isOpen={isSessionModalOpen} onClose={() => setIsSessionModalOpen(false)} />}
           {isMcpOpen && <McpModal isOpen={isMcpOpen} onClose={() => setIsMcpOpen(false)} />}
           {isSettingsOpen && <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} />}
+          {isAlertsModalOpen && (
+            <AlertsModal isOpen={isAlertsModalOpen} onClose={() => setIsAlertsModalOpen(false)} />
+          )}
         </Suspense>
       </ErrorBoundary>
     </div>

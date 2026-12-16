@@ -54,12 +54,13 @@ function mergeOlderSpotCandles(olderRows, existingRows) {
 }
 
 export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compactLandscape = false }) => {
-  const { theme } = useBitmae();
+  const { theme, priceAlerts } = useBitmae();
   const containerRef = useRef(null);
   const chartRef = useRef(null);
   const mainSeriesRef = useRef(null);
   const volSeriesRef = useRef(null);
   const indicatorSeriesRef = useRef([]);
+  const alertLinesRef = useRef([]);
   const candlesRef = useRef([]);
   const selectedPriceRef = useRef(100);
   const indicatorsMenuRef = useRef(null);
@@ -413,6 +414,34 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
       }
     } catch {}
   }, [livePx, chartType, seriesVersion]);
+
+  // Draw Active Spot Price Alert Thresholds as dashed neutral chart lines
+  useEffect(() => {
+    const main = mainSeriesRef.current;
+    if (!main) return;
+    for (const al of alertLinesRef.current) {
+      try { main.removePriceLine(al); } catch {}
+    }
+    alertLinesRef.current = [];
+    if (!selectedToken?.mint) return;
+
+    const matching = (priceAlerts || []).filter(
+      (a) => a.active && a.kind === 'spot' && a.assetId === selectedToken.mint
+    );
+    for (const a of matching) {
+      try {
+        const line = main.createPriceLine({
+          price: Number(a.targetPrice),
+          color: isLight ? '#52525b' : '#e4e4e7',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: `Alert ${a.direction === 'below' ? '≤' : '≥'}`
+        });
+        alertLinesRef.current.push(line);
+      } catch {}
+    }
+  }, [priceAlerts, selectedToken?.mint, isLight, seriesVersion]);
 
   const lastBar = hoverCandle || candlesRef.current[candlesRef.current.length - 1];
 

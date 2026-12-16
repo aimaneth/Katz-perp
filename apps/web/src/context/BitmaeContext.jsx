@@ -66,6 +66,7 @@ import {
   syncLeaderboardProfile,
   verifyInviteCodeApi
 } from '../lib/platformApi';
+import { playAlertChime, playFillChime, sendBrowserNotification } from '../lib/soundAlerts';
 
 const TERMINAL_VIEWS = new Set(['trade', 'spot', 'markets', 'leaderboard', 'feed', 'admin', 'slab', 'portfolio']);
 
@@ -430,6 +431,205 @@ export function BitmaeProvider({ children }) {
   const [executionLane, setExecutionLane] = useState('L1'); // 'L1' | 'ER'
   const [isDelegatedEr, setIsDelegatedEr] = useState(false);
   const [priorityTier, setPriorityTier] = useState('Medium');
+
+  // Favorites / Watchlist (Perps & Spot), Sound Chimes & Price Alerts
+  const [favorites, setFavorites] = useState(() => {
+    const def = {
+      perps: ['SOL-PERP', 'BTC-PERP', 'ETH-PERP', 'NVDA-PERP'],
+      spot: [
+        'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh',
+        'So11111111111111111111111111111111111111112'
+      ]
+    };
+    if (typeof localStorage === 'undefined') return def;
+    try {
+      const parsed = JSON.parse(localStorage.getItem('bitmae_favorites_v1') || 'null');
+      if (parsed && (Array.isArray(parsed.perps) || Array.isArray(parsed.spot))) {
+        return {
+          perps: Array.isArray(parsed.perps) ? parsed.perps : def.perps,
+          spot: Array.isArray(parsed.spot) ? parsed.spot : def.spot
+        };
+      }
+    } catch {}
+    return def;
+  });
+
+  useEffect(() => {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem('bitmae_favorites_v1', JSON.stringify(favorites));
+    } catch {}
+  }, [favorites]);
+
+  const toggleFavoritePerp = useCallback((marketId) => {
+    const clean = String(marketId || '').trim().toUpperCase();
+    if (!clean) return;
+    setFavorites((prev) => {
+      const exists = prev.perps.includes(clean);
+      return {
+        ...prev,
+        perps: exists ? prev.perps.filter((id) => id !== clean) : [clean, ...prev.perps]
+      };
+    });
+  }, []);
+
+  const toggleFavoriteSpot = useCallback((mint) => {
+    const clean = String(mint || '').trim();
+    if (!clean) return;
+    setFavorites((prev) => {
+      const exists = prev.spot.includes(clean);
+      return {
+        ...prev,
+        spot: exists ? prev.spot.filter((m) => m !== clean) : [clean, ...prev.spot]
+      };
+    });
+  }, []);
+
+  const isFavoritePerp = useCallback(
+    (marketId) => favorites.perps.includes(String(marketId || '').trim().toUpperCase()),
+    [favorites.perps]
+  );
+
+  const isFavoriteSpot = useCallback(
+    (mint) => favorites.spot.includes(String(mint || '').trim()),
+    [favorites.spot]
+  );
+
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    if (typeof localStorage === 'undefined') return true;
+    try {
+      const raw = localStorage.getItem('bitmae_sound_enabled_v1');
+      return raw === null ? true : raw !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const soundEnabledRef = useRef(soundEnabled);
+  soundEnabledRef.current = soundEnabled;
+
+  useEffect(() => {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem('bitmae_sound_enabled_v1', soundEnabled ? 'true' : 'false');
+    } catch {}
+  }, [soundEnabled]);
+
+  const toggleSound = useCallback(() => {
+    setSoundEnabled((v) => !v);
+  }, []);
+
+  const notifyFillChime = useCallback(() => {
+    if (soundEnabledRef.current) {
+      playFillChime();
+    }
+  }, []);
+
+  const [priceAlerts, setPriceAlerts] = useState(() => {
+    if (typeof localStorage === 'undefined') return [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem('bitmae_price_alerts_v1') || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const priceAlertsRef = useRef(priceAlerts);
+  priceAlertsRef.current = priceAlerts;
+
+  useEffect(() => {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem('bitmae_price_alerts_v1', JSON.stringify(priceAlerts));
+    } catch {}
+  }, [priceAlerts]);
+
+  const [isAlertsModalOpen, setIsAlertsModalOpen] = useState(false);
+  const [alertsModalContext, setAlertsModalContext] = useState(null);
+
+  const openAlertsModal = useCallback((ctx = null) => {
+    setAlertsModalContext(ctx || null);
+    setIsAlertsModalOpen(true);
+  }, []);
+
+  const addPriceAlert = useCallback(
+    ({ kind = 'perp', assetId, symbol = '', pair = '', targetPrice, currentPrice = 0, direction = '' } = {}) => {
+      const cleanId = String(assetId || '').trim();
+      const target = Number(targetPrice);
+      const cur = Number(currentPrice || 0);
+      if (!cleanId || !Number.isFinite(target) || target <= 0) {
+        pushToast('Invalid Alert Price', 'Enter a target price greater than zero.', 'error');
+        return null;
+      }
+      const dir =
+        direction === 'above' || direction === 'below'
+          ? direction
+          : cur > 0 && target < cur
+            ? 'below'
+            : 'above';
+      const item = {
+        id: `al-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: kind === 'spot' ? 'spot' : 'perp',
+        assetId: cleanId,
+        symbol: String(symbol || cleanId).trim(),
+        pair: String(pair || symbol || cleanId).trim(),
+        targetPrice: target,
+        direction: dir,
+        active: true,
+        createdAt: Date.now(),
+        triggeredAt: null
+      };
+      setPriceAlerts((prev) => [item, ...prev].slice(0, 50));
+      pushToast(
+        'Price Alert Set',
+        `${item.pair} ${dir === 'above' ? '≥' : '≤'} $${target}`,
+        'success'
+      );
+      return item;
+    },
+    [pushToast]
+  );
+
+  const removePriceAlert = useCallback((id) => {
+    setPriceAlerts((prev) => prev.filter((a) => a.id !== id));
+  }, []);
+
+  const clearTriggeredAlerts = useCallback(() => {
+    setPriceAlerts((prev) => prev.filter((a) => a.active));
+  }, []);
+
+  const evaluateSpotAlerts = useCallback(
+    (tokens = []) => {
+      const list = Array.isArray(tokens) ? tokens : [];
+      if (list.length === 0) return;
+      const activeSpotAlerts = (priceAlertsRef.current || []).filter((a) => a.active && a.kind === 'spot');
+      if (activeSpotAlerts.length === 0) return;
+      const byMint = new Map(list.map((t) => [t.mint, t]));
+      const triggeredIds = [];
+      const firedDetails = [];
+      for (const a of activeSpotAlerts) {
+        const tok = byMint.get(a.assetId);
+        const px = Number(tok?.usdPrice || 0);
+        if (!Number.isFinite(px) || px <= 0) continue;
+        const hit = a.direction === 'below' ? px <= a.targetPrice : px >= a.targetPrice;
+        if (hit) {
+          triggeredIds.push(a.id);
+          firedDetails.push({ alert: a, px });
+        }
+      }
+      if (triggeredIds.length === 0) return;
+      const now = Date.now();
+      setPriceAlerts((prev) =>
+        prev.map((a) => (triggeredIds.includes(a.id) ? { ...a, active: false, triggeredAt: now } : a))
+      );
+      if (soundEnabledRef.current) playAlertChime();
+      for (const { alert, px } of firedDetails) {
+        const msg = `${alert.pair} crossed ${alert.direction === 'below' ? 'below' : 'above'} $${alert.targetPrice} (Now $${px.toFixed(px < 1 ? 5 : 2)})`;
+        pushToast('Price Alert Triggered', msg, 'info');
+        sendBrowserNotification(`Bitmae Alert: ${alert.pair}`, msg);
+      }
+    },
+    [pushToast]
+  );
 
   // Margin Account State (Devnet Demo vs Real Mainnet Wallet)
   const [collateral, setCollateral] = useState({ usdc: 5_000, sol: 12, jitosol: 8 });
@@ -1575,6 +1775,37 @@ export function BitmaeProvider({ children }) {
     };
   }, [surfaceRoute, accessState.granted, isMainnetDrift, refreshMainnetState]);
 
+  // Evaluate active Perp Price Alerts against real-time prices
+  useEffect(() => {
+    if (surfaceRoute !== 'app' || !accessState.granted) return;
+    const activePerpAlerts = (priceAlertsRef.current || []).filter((a) => a.active && a.kind !== 'spot');
+    if (activePerpAlerts.length === 0) return;
+
+    const triggeredIds = [];
+    const firedDetails = [];
+    for (const a of activePerpAlerts) {
+      const px = Number(prices[a.assetId]?.price || 0);
+      if (!Number.isFinite(px) || px <= 0) continue;
+      const hit = a.direction === 'below' ? px <= a.targetPrice : px >= a.targetPrice;
+      if (hit) {
+        triggeredIds.push(a.id);
+        firedDetails.push({ alert: a, px });
+      }
+    }
+    if (triggeredIds.length === 0) return;
+
+    const now = Date.now();
+    setPriceAlerts((prev) =>
+      prev.map((a) => (triggeredIds.includes(a.id) ? { ...a, active: false, triggeredAt: now } : a))
+    );
+    if (soundEnabledRef.current) playAlertChime();
+    for (const { alert, px } of firedDetails) {
+      const msg = `${alert.pair} crossed ${alert.direction === 'below' ? 'below' : 'above'} $${alert.targetPrice} (Now $${px.toFixed(px < 1 ? 5 : 2)})`;
+      pushToast('Price Alert Triggered', msg, 'info');
+      sendBrowserNotification(`Bitmae Alert: ${alert.pair}`, msg);
+    }
+  }, [surfaceRoute, accessState.granted, prices, pushToast]);
+
   // Dynamic Perpetual Market Auto-Discovery (/api/mainnet/pacifica/info -> live 80+ markets)
   useEffect(() => {
     if (surfaceRoute !== 'app' || !accessState.granted || !shouldTryApi('mainnet')) return undefined;
@@ -1912,6 +2143,7 @@ export function BitmaeProvider({ children }) {
             }));
           },
           onAccountOrderUpdate: () => {
+            notifyFillChime();
             if (orderRefreshTimer) clearTimeout(orderRefreshTimer);
             orderRefreshTimer = setTimeout(() => {
               refreshMainnetStateRef.current?.();
@@ -3202,6 +3434,7 @@ export function BitmaeProvider({ children }) {
         ]);
         if (sent.confirmed) {
           pushToast('Collateral Swap Confirmed', `${inTok.symbol} → ${outTok.symbol} finalized on Solana`, 'success');
+          notifyFillChime();
           refreshMainnetState();
         } else {
           pushToast('Collateral Swap Submitted', `${inTok.symbol} → ${outTok.symbol} confirming on Solana...`, 'info');
@@ -3213,7 +3446,7 @@ export function BitmaeProvider({ children }) {
         return false;
       }
     },
-    [wallet, priorityTier, fetchSwapQuote, shouldTryApi, markApiDown, networkStats.slot, pushToast, refreshMainnetState, trackMainnetConfirmation]
+    [wallet, priorityTier, fetchSwapQuote, shouldTryApi, markApiDown, networkStats.slot, pushToast, notifyFillChime, refreshMainnetState, trackMainnetConfirmation]
   );
 
   // Place Order (Mainnet -> Jupiter Perps Live; Devnet -> Pinocchio Slab / MagicBlock ER)
@@ -3411,6 +3644,7 @@ export function BitmaeProvider({ children }) {
             toastDesc,
             'success'
           );
+          notifyFillChime();
           mainnetHistoryFetchedRef.current = 0;
           await refreshMainnetState();
           setTimeout(() => {
@@ -3553,6 +3787,7 @@ export function BitmaeProvider({ children }) {
               `${cleanSize} ${market.symbol} (${lev}x) finalized on Solana Mainnet`,
               'success'
             );
+            notifyFillChime();
             refreshMainnetState();
           } else {
             pushToast(
@@ -3778,6 +4013,7 @@ export function BitmaeProvider({ children }) {
           `${cleanSize} ${market.symbol} @ $${execPx.toFixed(4)} (${cuUsed.toLocaleString()} CU)`,
           'success'
         );
+        notifyFillChime();
       }
 
       if (sessionKey.active) {
@@ -3837,6 +4073,7 @@ export function BitmaeProvider({ children }) {
       networkStats.priorityMicroLamports,
       mainnetDelegate.active,
       effectiveReferrer,
+      notifyFillChime,
       pushToast
     ]
   );
@@ -4115,6 +4352,7 @@ export function BitmaeProvider({ children }) {
             ...prev.slice(0, 49)
           ]);
           pushToast(`${pctLabel}Position Closed`, `${pos.pair || pos.marketId}`, 'success');
+          notifyFillChime();
           mainnetHistoryFetchedRef.current = 0;
           await refreshMainnetState();
           setTimeout(refreshMainnetState, 1800);
@@ -4205,7 +4443,7 @@ export function BitmaeProvider({ children }) {
         reduceOnly: true
       });
     },
-    [isMainnetDrift, markets, activeMarket, prices, getBrowserMainnetRpcUrl, isMainnetJupiter, wallet, networkStats.slot, networkStats.priorityMicroLamports, mainnetDelegate.active, effectiveReferrer, pushToast, refreshMainnetState, trackMainnetConfirmation, shouldTryApi, markApiDown, placeOrder]
+    [isMainnetDrift, markets, activeMarket, prices, getBrowserMainnetRpcUrl, isMainnetJupiter, wallet, networkStats.slot, networkStats.priorityMicroLamports, mainnetDelegate.active, effectiveReferrer, notifyFillChime, pushToast, refreshMainnetState, trackMainnetConfirmation, shouldTryApi, markApiDown, placeOrder]
   );
 
   const reversePosition = useCallback(
@@ -4593,6 +4831,23 @@ export function BitmaeProvider({ children }) {
       onChainSync,
       refreshOnChainState,
       copyPositionBlink,
+      favorites,
+      toggleFavoritePerp,
+      toggleFavoriteSpot,
+      isFavoritePerp,
+      isFavoriteSpot,
+      soundEnabled,
+      toggleSound,
+      notifyFillChime,
+      priceAlerts,
+      isAlertsModalOpen,
+      setIsAlertsModalOpen,
+      alertsModalContext,
+      openAlertsModal,
+      addPriceAlert,
+      removePriceAlert,
+      clearTriggeredAlerts,
+      evaluateSpotAlerts,
       transport: transportRef.current
     }),
     [
@@ -4707,7 +4962,23 @@ export function BitmaeProvider({ children }) {
       venueSnapshots,
       onChainSync,
       refreshOnChainState,
-      copyPositionBlink
+      copyPositionBlink,
+      favorites,
+      toggleFavoritePerp,
+      toggleFavoriteSpot,
+      isFavoritePerp,
+      isFavoriteSpot,
+      soundEnabled,
+      toggleSound,
+      notifyFillChime,
+      priceAlerts,
+      isAlertsModalOpen,
+      alertsModalContext,
+      openAlertsModal,
+      addPriceAlert,
+      removePriceAlert,
+      clearTriggeredAlerts,
+      evaluateSpotAlerts
     ]
   );
 

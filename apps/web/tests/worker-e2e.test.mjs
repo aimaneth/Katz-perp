@@ -3120,3 +3120,61 @@ test('Worker /api/rpc fast routing (sender, swqos_only, jito fallback) and /api/
     globalThis.fetch = origFetch;
   }
 });
+
+test('22. Trade analytics computation and shared Bitmae brand SVG paths', async () => {
+  const { computeTradeAnalytics } = await import('../src/lib/tradeAnalytics.js');
+  const { BITMAE_LOGO_PATHS } = await import('../src/lib/brandPaths.js');
+
+  const empty = computeTradeAnalytics([], []);
+  assert.equal(empty.totalTrades, 0);
+  assert.equal(empty.closedTrades, 0);
+  assert.equal(empty.netRealizedPnlUsd, 0);
+  assert.equal(empty.equityCurve.length, 0);
+
+  const stats = computeTradeAnalytics(
+    [
+      { pair: 'BTC/USDC', pnlUsd: 120, feeUsd: 4, notionalUsd: 5000, ts: 1_700_000_100_000 },
+      { pair: 'SOL/USDC', pnlUsd: -40, feeUsd: 2, notionalUsd: 2000, ts: 1_700_000_200_000 },
+      { pair: 'ETH/USDC', pnlUsd: 60, feeUsd: 3, sizeBase: 1, price: 3000, ts: 1_700_000_300_000 },
+      { pair: 'DOGE/USDC', pnlUsd: 0, feeUsd: 1, notionalUsd: 1000, ts: 1_700_000_050_000 }
+    ],
+    [
+      { pair: 'BTC/USDC', fundingPaymentUsd: 5, ts: 1_700_000_250_000 },
+      { pair: 'SOL/USDC', fundingPaymentUsd: -2, ts: 1_700_000_150_000 }
+    ]
+  );
+
+  assert.equal(stats.totalTrades, 4);
+  assert.equal(stats.closedTrades, 3);
+  assert.equal(stats.wins, 2);
+  assert.equal(stats.losses, 1);
+  assert.ok(Math.abs(stats.winRatePct - (200 / 3)) < 0.01);
+  assert.equal(stats.profitFactor, 4.5);
+  assert.equal(stats.totalFeesUsd, 10);
+  assert.equal(stats.netFundingUsd, 3);
+  assert.equal(stats.totalVolumeUsd, 11000);
+  assert.equal(stats.rawTradePnlUsd, 140);
+  assert.equal(stats.netRealizedPnlUsd, stats.rawTradePnlUsd - stats.totalFeesUsd + stats.netFundingUsd);
+  assert.equal(stats.bestTrade?.pair, 'BTC/USDC');
+  assert.equal(stats.bestTrade?.pnlUsd, 120);
+  assert.equal(stats.worstTrade?.pair, 'SOL/USDC');
+  assert.equal(stats.worstTrade?.pnlUsd, -40);
+
+  assert.equal(stats.equityCurve.length, 7);
+  assert.equal(stats.equityCurve[0].kind, 'baseline');
+  assert.equal(stats.equityCurve[0].cumulativePnlUsd, 0);
+  for (let i = 1; i < stats.equityCurve.length; i++) {
+    assert.ok(stats.equityCurve[i].ts >= stats.equityCurve[i - 1].ts);
+  }
+  assert.equal(
+    stats.equityCurve[stats.equityCurve.length - 1].cumulativePnlUsd,
+    Number(stats.netRealizedPnlUsd.toFixed(4))
+  );
+
+  assert.ok(Array.isArray(BITMAE_LOGO_PATHS));
+  assert.equal(BITMAE_LOGO_PATHS.length, 3);
+  for (const p of BITMAE_LOGO_PATHS) {
+    assert.equal(typeof p, 'string');
+    assert.ok(p.startsWith('M '));
+  }
+});

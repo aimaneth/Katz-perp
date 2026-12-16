@@ -84,6 +84,8 @@ export const SpotOrderEntry = ({
     refreshSpotBalances,
     signAndSendRawBase64Tx,
     priorityTier,
+    setPriorityTier,
+    notifyFillChime,
     pushToast
   } = useBitmae();
 
@@ -296,6 +298,7 @@ export const SpotOrderEntry = ({
           `${side === 'BUY' ? outputToken.symbol : inputToken.symbol} · Tx ${sent.signature?.slice(0, 8)}...`,
           'success'
         );
+        notifyFillChime?.();
         await refreshSpotBalances();
         onOrderSuccess?.();
         if (isSheet && onClose) onClose();
@@ -328,6 +331,7 @@ export const SpotOrderEntry = ({
           `${side} ${selectedToken.symbol} @ $${formatPrice(tgtPx)} · Tx ${sent.signature?.slice(0, 8)}...`,
           'success'
         );
+        notifyFillChime?.();
         await refreshSpotBalances();
         onOrderSuccess?.();
         onSwitchBottomTab?.('limit');
@@ -355,6 +359,7 @@ export const SpotOrderEntry = ({
           `${ordersNum} orders into ${outputToken.symbol} · Tx ${sent.signature?.slice(0, 8)}...`,
           'success'
         );
+        notifyFillChime?.();
         await refreshSpotBalances();
         onOrderSuccess?.();
         onSwitchBottomTab?.('dca');
@@ -688,6 +693,28 @@ export const SpotOrderEntry = ({
                       }`}
                     >
                       {(bps / 100).toFixed(1)}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                <span title="Priority fee + fast landing for volatile launches">Execution Speed</span>
+                <div className="flex items-center gap-1">
+                  {[
+                    { id: 'Medium', label: 'Std' },
+                    { id: 'High', label: 'Fast' },
+                    { id: 'VeryHigh', label: 'Turbo' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPriorityTier?.(opt.id)}
+                      title={opt.id === 'VeryHigh' ? 'Priority tip landing for volatile launches' : `Priority tier: ${opt.id}`}
+                      className={`px-1.5 py-0.5 rounded font-semibold cursor-pointer ${
+                        priorityTier === opt.id ? 'bg-white/[0.1] text-white' : 'text-zinc-500 hover:text-zinc-300'
+                      }`}
+                    >
+                      {opt.label}
                     </button>
                   ))}
                 </div>

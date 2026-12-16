@@ -249,12 +249,12 @@ export const HoloEmblemCanvas = ({ theme = 'dark', size = 148, className = '' })
 /**
  * Monochrome dot-matrix breakdown of Bitmae's real Perps & Spot market coverage.
  */
-export const HoloMarketsMatrix = ({ perpCount = 63, spotCount = 32 }) => {
+export const HoloMarketsMatrix = ({ perpCount = 80, spotCount = 100 }) => {
   const perpGroups = [
-    { label: 'Crypto, Majors & Memes', count: 29, dots: 9 },
-    { label: 'Tokenized Stocks & Indices', count: 20, dots: 7 },
-    { label: 'Commodities & FX', count: 12, dots: 5 },
-    { label: 'Outcome & Macro Pairs', count: 2, dots: 3 }
+    { label: 'Crypto, Majors & Memes', count: '46+', dots: 9 },
+    { label: 'Tokenized Stocks & Indices', count: '20+', dots: 7 },
+    { label: 'Commodities & FX', count: '12', dots: 5 },
+    { label: 'Outcome & Macro Pairs', count: '2', dots: 3 }
   ];
 
   const spotModules = [
@@ -269,7 +269,7 @@ export const HoloMarketsMatrix = ({ perpCount = 63, spotCount = 32 }) => {
       <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.16em] text-zinc-400 font-semibold">
         <span>Real Terminal Market Coverage</span>
         <span className="tabular-nums text-zinc-300">
-          {perpCount} Perps · {spotCount}+ Spot
+          {perpCount}+ Perps · {spotCount}+ Spot
         </span>
       </div>
 
@@ -453,7 +453,7 @@ export const HoloPortfolioDiagram = ({ activeStep = 0 }) => {
     {
       step: '02',
       title: 'Trade Perps & Spot',
-      subtitle: '63 USDC Perp Markets + Wallet Spot Swaps / Limit / DCA',
+      subtitle: '80+ USDC Perp Markets + 100+ Wallet Spot Swaps / Limit / DCA',
       icon: Zap,
       metric: 'One Unified Terminal'
     },

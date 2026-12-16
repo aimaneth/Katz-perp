@@ -14,6 +14,7 @@ import {
   getCachedSpotCatalog
 } from '../lib/platformApi';
 import { SpotStatsBar } from '../components/spot/SpotStatsBar';
+import { WatchlistBar } from '../components/market/WatchlistBar';
 import { SpotChart } from '../components/spot/SpotChart';
 import { SpotFeedPanel } from '../components/spot/SpotFeedPanel';
 import { SpotBottomTabs } from '../components/spot/SpotBottomTabs';
@@ -34,6 +35,7 @@ export const SpotView = () => {
     setActiveMarketId,
     setActiveView,
     signAndSendRawBase64Tx,
+    evaluateSpotAlerts,
     pushToast
   } = useBitmae();
   const { isCompactLandscape, isTabletPortrait, isDesktopWorkstation, isWideWorkstation } = useViewportLayout();
@@ -81,6 +83,10 @@ export const SpotView = () => {
     }, 15_000);
     return () => clearInterval(timer);
   }, [loadCatalog]);
+
+  useEffect(() => {
+    evaluateSpotAlerts(catalog);
+  }, [catalog, evaluateSpotAlerts]);
 
   useEffect(() => {
     const clean = String(activeSpotMint || '').trim();
@@ -332,6 +338,12 @@ export const SpotView = () => {
         /* WIDE DESKTOP 3-COLUMN WORKSTATION (>= 1280px) — Exact mirror of TradeView */
         <div className="flex flex-1 min-h-0 w-full overflow-hidden p-1.5 gap-1.5">
           <div className="flex-1 flex flex-col min-h-0 min-w-0 gap-1.5">
+            <WatchlistBar
+              mode="spot"
+              spotCatalog={catalog}
+              activeSpotMint={selectedToken.mint}
+              onSelectSpotToken={handleSelectToken}
+            />
             <SpotStatsBar {...statsProps} />
             <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden gap-1.5">
               <SpotChart selectedToken={selectedToken} quoteToken={quoteToken} />
@@ -345,6 +357,12 @@ export const SpotView = () => {
         /* DESKTOP / IPAD LANDSCAPE WORKSTATION (1024px–1279px) */
         <div className="flex flex-1 min-h-0 w-full overflow-hidden p-1.5 gap-1.5">
           <div className="flex-1 flex flex-col min-h-0 min-w-0 gap-1.5">
+            <WatchlistBar
+              mode="spot"
+              spotCatalog={catalog}
+              activeSpotMint={selectedToken.mint}
+              onSelectSpotToken={handleSelectToken}
+            />
             <SpotStatsBar {...statsProps} />
             <div className="flex-1 flex min-h-0 w-full overflow-hidden gap-1.5">
               <div className="flex-1 flex flex-col min-h-0 min-w-0 gap-1.5">
@@ -447,6 +465,13 @@ export const SpotView = () => {
       ) : (
         /* PORTRAIT PHONE & TABLET WORKSTATION */
         <div className="flex flex-1 flex-col min-h-0 w-full overflow-hidden bg-[#07090d]">
+          <WatchlistBar
+            mode="spot"
+            spotCatalog={catalog}
+            activeSpotMint={selectedToken.mint}
+            onSelectSpotToken={handleSelectToken}
+            edgeToEdge
+          />
           <SpotStatsBar {...statsProps} edgeToEdge />
           <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar flex flex-col">
             {isTabletPortrait ? (

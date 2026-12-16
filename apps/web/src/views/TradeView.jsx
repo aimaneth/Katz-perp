@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { MarketStatsBar } from '../components/market/MarketStatsBar';
+import { WatchlistBar } from '../components/market/WatchlistBar';
 import { PerpChart } from '../components/chart/PerpChart';
 import { DepthLadder } from '../components/book/DepthLadder';
 import { OrderEntry } from '../components/order/OrderEntry';
@@ -44,6 +45,7 @@ export const TradeView = () => {
         /* WIDE DESKTOP 3-COLUMN WORKSTATION (>= 1280px) */
         <div className="flex flex-1 min-h-0 w-full overflow-hidden p-1.5 gap-1.5">
           <div className="flex-1 flex flex-col min-h-0 min-w-0 gap-1.5">
+            <WatchlistBar mode="perp" />
             <MarketStatsBar />
             <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden gap-1.5">
               <PerpChart />
@@ -57,6 +59,7 @@ export const TradeView = () => {
         /* DESKTOP / IPAD LANDSCAPE WORKSTATION (1024px–1279px) */
         <div className="flex flex-1 min-h-0 w-full overflow-hidden p-1.5 gap-1.5">
           <div className="flex-1 flex flex-col min-h-0 min-w-0 gap-1.5">
+            <WatchlistBar mode="perp" />
             <MarketStatsBar />
             <div className="flex-1 flex min-h-0 w-full overflow-hidden gap-1.5">
               <div className="flex-1 flex flex-col min-h-0 min-w-0 gap-1.5">
@@ -160,6 +163,7 @@ export const TradeView = () => {
       ) : (
         /* PORTRAIT PHONE & TABLET WORKSTATION */
         <div className="flex flex-1 flex-col min-h-0 w-full overflow-hidden bg-[#07090d]">
+          <WatchlistBar mode="perp" edgeToEdge />
           <MarketStatsBar edgeToEdge />
           <div className="flex-1 min-h-0 overflow-y-auto no-scrollbar flex flex-col">
             {isTabletPortrait ? (

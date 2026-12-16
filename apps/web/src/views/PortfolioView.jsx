@@ -15,6 +15,7 @@ import {
   subscribeSolanaWallets
 } from '../lib/walletStandard';
 import { CoinIcon } from '../components/ui/BitmaeMark';
+import { PortfolioAnalyticsCard } from '../components/portfolio/PortfolioAnalyticsCard';
 import { handleHoloPointerMove } from '../components/landing/HoloVisuals';
 import { Award, CheckCircle2, ChevronDown, Copy, KeyRound, Link2, Shield, ShieldCheck, UserCheck, Wallet, Zap, Layers } from 'lucide-react';
 
@@ -60,7 +61,11 @@ export const PortfolioView = () => {
     isMainnetJupiter,
     clusterConfig,
     refreshMainnetState,
-    pushToast
+    pushToast,
+    theme,
+    tradeHistory,
+    fundingHistory,
+    mainnetFundingHistory
   } = useBitmae();
 
   const pendingRef = !referralStats?.referrerWallet
@@ -378,6 +383,13 @@ export const PortfolioView = () => {
             </div>
           </div>
         </div>
+
+        <PortfolioAnalyticsCard
+          tradeHistory={tradeHistory}
+          fundingHistory={isMainnetDrift || isMainnetJupiter ? mainnetFundingHistory : fundingHistory}
+          theme={theme}
+          onTradeClick={() => setActiveView('trade')}
+        />
 
         {/* Multi-Collateral Breakdown + On-Chain SessionKey + MagicBlock ER */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

@@ -4,9 +4,9 @@ import { useBitmae } from '../../context/BitmaeContext';
 import { formatPrice, formatPercent, formatCompactUsd, formatPairText } from '../../lib/format';
 import { CoinIcon } from '../ui/BitmaeMark';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
-import { Search } from 'lucide-react';
+import { Search, Star } from 'lucide-react';
 
-const MAINNET_CATS = ['ALL', 'STOCKS', 'INDICES', 'COMMODITIES', 'FOREX', 'SOLANA', 'MAJORS', 'MEMES', 'ALTS'];
+const MAINNET_CATS = ['FAVORITES', 'ALL', 'STOCKS', 'INDICES', 'COMMODITIES', 'FOREX', 'SOLANA', 'MAJORS', 'MEMES', 'ALTS'];
 const DEVNET_CATS = [...MAINNET_CATS, 'OUTCOME'];
 
 export const MarketDropdown = ({ isOpen, onClose, triggerRef = null }) => {
@@ -18,7 +18,10 @@ export const MarketDropdown = ({ isOpen, onClose, triggerRef = null }) => {
     setActiveView,
     isMainnetLive,
     isMainnetDrift,
-    isMainnetJupiter
+    isMainnetJupiter,
+    favorites,
+    isFavoritePerp,
+    toggleFavoritePerp
   } = useBitmae();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState('ALL');
@@ -59,7 +62,11 @@ export const MarketDropdown = ({ isOpen, onClose, triggerRef = null }) => {
     const q = search.trim().toLowerCase();
     return markets.filter((m) => {
       if (isMainnetLive && m.marketKind === 1) return false;
-      if (tab !== 'ALL' && m.category !== tab) return false;
+      if (tab === 'FAVORITES') {
+        if (!favorites?.perps?.includes(m.id)) return false;
+      } else if (tab !== 'ALL' && m.category !== tab) {
+        return false;
+      }
       if (!q) return true;
       return (
         m.pair.toLowerCase().includes(q) ||
@@ -67,7 +74,7 @@ export const MarketDropdown = ({ isOpen, onClose, triggerRef = null }) => {
         m.name.toLowerCase().includes(q)
       );
     });
-  }, [markets, search, tab, isMainnetLive]);
+  }, [markets, search, tab, isMainnetLive, favorites?.perps]);
 
   if (!isOpen) return null;
 
@@ -98,7 +105,13 @@ export const MarketDropdown = ({ isOpen, onClose, triggerRef = null }) => {
               tab === k ? 'bg-white/[0.1] text-white' : 'text-zinc-500 hover:text-zinc-200'
             }`}
           >
-            {k === 'ALL' ? 'All' : k === 'OUTCOME' ? '[0-1]' : k.charAt(0) + k.slice(1).toLowerCase()}
+            {k === 'FAVORITES'
+              ? '★ Watch'
+              : k === 'ALL'
+                ? 'All'
+                : k === 'OUTCOME'
+                  ? '[0-1]'
+                  : k.charAt(0) + k.slice(1).toLowerCase()}
           </button>
         ))}
       </div>
@@ -110,41 +123,57 @@ export const MarketDropdown = ({ isOpen, onClose, triggerRef = null }) => {
           const hasChg = p.change24h !== null && p.change24h !== undefined;
           const chg = hasChg ? Number(p.change24h) : null;
           const active = m.id === activeMarketId;
+          const starred = isFavoritePerp(m.id);
           const maxLev = isMainnetDrift && isDriftSupportedMarket(m)
             ? (m.driftMaxLeverage || m.maxLeverage)
             : isMainnetJupiter && m.jupiterSupported
               ? (m.jupiterMaxLeverage || 100)
               : m.maxLeverage;
           return (
-            <button
+            <div
               key={m.id}
-              type="button"
-              onClick={() => {
-                setActiveMarketId(m.id);
-                setActiveView('trade');
-                onClose();
-              }}
-              className={`w-full px-2 py-2 flex items-center justify-between text-left hover:bg-white/[0.04] rounded-lg cursor-pointer transition-colors ${
+              className={`w-full px-1.5 py-1 flex items-center gap-1 hover:bg-white/[0.04] rounded-lg transition-colors ${
                 active ? 'bg-white/[0.06]' : ''
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
-                <CoinIcon symbol={m.symbol} size="w-5 h-5" />
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <MarketPairLabel market={m} />
-                    <span className="text-[10px] font-medium text-zinc-500">{maxLev}x</span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleFavoritePerp(m.id);
+                }}
+                title={starred ? 'Remove from Watchlist' : 'Add to Watchlist'}
+                className="p-1 text-zinc-500 hover:text-amber-300 cursor-pointer shrink-0"
+              >
+                <Star className={`w-3 h-3 ${starred ? 'text-amber-400 fill-amber-400' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveMarketId(m.id);
+                  setActiveView('trade');
+                  onClose();
+                }}
+                className="flex-1 px-1 py-1 flex items-center justify-between text-left cursor-pointer min-w-0"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <CoinIcon symbol={m.symbol} size="w-5 h-5" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <MarketPairLabel market={m} />
+                      <span className="text-[10px] font-medium text-zinc-500">{maxLev}x</span>
+                    </div>
+                    <div className="text-[10px] text-zinc-500 truncate">{m.name}</div>
                   </div>
-                  <div className="text-[10px] text-zinc-500 truncate">{m.name}</div>
                 </div>
-              </div>
-              <div className="text-right tabular-nums shrink-0">
-                <div className="text-xs font-semibold text-zinc-100">{px ? `$${formatPrice(px)}` : '—'}</div>
-                <div className={`text-[10px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
-                  {hasChg ? formatPercent(chg) : '—'} · {formatCompactUsd(p.volume24h)}
+                <div className="text-right tabular-nums shrink-0">
+                  <div className="text-xs font-semibold text-zinc-100">{px ? `$${formatPrice(px)}` : '—'}</div>
+                  <div className={`text-[10px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
+                    {hasChg ? formatPercent(chg) : '—'} · {formatCompactUsd(p.volume24h)}
+                  </div>
                 </div>
-              </div>
-            </button>
+              </button>
+            </div>
           );
         })}
         {filtered.length === 0 && (

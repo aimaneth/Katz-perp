@@ -1,4 +1,5 @@
 import { formatPairText, formatPrice, formatSignedUsd, formatUsd, truncatePubkey } from './format.js';
+import { BITMAE_LOGO_PATHS } from './brandPaths.js';
 
 function drawRoundRect(ctx, x, y, w, h, r) {
   const radius = Math.min(r, w / 2, h / 2);
@@ -72,11 +73,32 @@ export function renderPnlShareCard({
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // Header brand badge
+  // Header brand badge + monochrome Bitmae mark
+  if (typeof Path2D !== 'undefined') {
+    ctx.save();
+    ctx.translate(88, 78);
+    ctx.scale(0.42, 0.42);
+    ctx.fillStyle = '#ffffff';
+    for (const d of BITMAE_LOGO_PATHS) {
+      ctx.fill(new Path2D(d));
+    }
+    ctx.restore();
+
+    // Subtle monochrome architectural watermark in bottom-right corner
+    ctx.save();
+    ctx.translate(width - 335, height - 315);
+    ctx.scale(2.7, 2.7);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+    for (const d of BITMAE_LOGO_PATHS) {
+      ctx.fill(new Path2D(d));
+    }
+    ctx.restore();
+  }
+
   ctx.fillStyle = '#ffffff';
   ctx.font = '800 30px Inter, system-ui, -apple-system, sans-serif';
-  ctx.fillText('BITMAE', 92, 112);
-  const subX = 92 + Math.round(ctx.measureText('BITMAE').width) + 18;
+  ctx.fillText('BITMAE', 142, 112);
+  const subX = 142 + Math.round(ctx.measureText('BITMAE').width) + 18;
   ctx.fillStyle = '#71717a';
   ctx.font = '600 18px Inter, system-ui, -apple-system, sans-serif';
   ctx.fillText('PERPS & SPOT · SOLANA', subX, 111);

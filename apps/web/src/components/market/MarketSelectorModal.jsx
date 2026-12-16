@@ -6,9 +6,10 @@ import { fetchSpotCatalogData, getCachedSpotCatalog } from '../../lib/platformAp
 import { formatPrice, formatPercent, formatCompactUsd, formatPairText } from '../../lib/format';
 import { CoinIcon } from '../ui/BitmaeMark';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
-import { CheckCircle2, Flame, Search, X } from 'lucide-react';
+import { CheckCircle2, Flame, Search, Star, X } from 'lucide-react';
 
 const PERP_CATS = [
+  { id: 'FAVORITES', label: '★ Watch' },
   { id: 'ALL', label: 'All' },
   { id: 'STOCKS', label: 'Stocks' },
   { id: 'INDICES', label: 'Indices' },
@@ -22,6 +23,7 @@ const PERP_CATS = [
 ];
 
 const SPOT_CATS = [
+  { id: 'FAVORITES', label: '★ Watch' },
   { id: 'ALL', label: 'All' },
   { id: 'TRENDING', label: 'Trending' },
   { id: 'STOCKS', label: 'Stocks' },
@@ -40,7 +42,12 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
     openSpotMarket,
     isMainnetLive,
     isMainnetDrift,
-    isMainnetJupiter
+    isMainnetJupiter,
+    favorites,
+    isFavoritePerp,
+    toggleFavoritePerp,
+    isFavoriteSpot,
+    toggleFavoriteSpot
   } = useBitmae();
   const [marketTab, setMarketTab] = useState('perps'); // 'perps' | 'spot'
   const [query, setQuery] = useState('');
@@ -96,7 +103,11 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
     const q = query.trim().toLowerCase();
     return markets.filter((m) => {
       if (isMainnetLive && m.marketKind === 1) return false;
-      if (category !== 'ALL' && m.category !== category) return false;
+      if (category === 'FAVORITES') {
+        if (!favorites?.perps?.includes(m.id)) return false;
+      } else if (category !== 'ALL' && m.category !== category) {
+        return false;
+      }
       return (
         !q ||
         m.pair.toLowerCase().includes(q) ||
@@ -105,13 +116,15 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
         m.category.toLowerCase().includes(q)
       );
     });
-  }, [markets, query, category, isMainnetLive]);
+  }, [markets, query, category, isMainnetLive, favorites?.perps]);
 
   const spotList = useMemo(() => {
     const q = query.trim().toLowerCase();
     const base = spotSearchResults !== null ? spotSearchResults : spotCatalog;
     return base.filter((t) => {
-      if (category === 'TRENDING') {
+      if (category === 'FAVORITES') {
+        if (!favorites?.spot?.includes(t.mint)) return false;
+      } else if (category === 'TRENDING') {
         if (!t.isTrending) return false;
       } else if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) {
         return false;
@@ -123,7 +136,7 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
         t.mint.toLowerCase().includes(q)
       );
     });
-  }, [spotSearchResults, spotCatalog, category, query]);
+  }, [spotSearchResults, spotCatalog, category, query, favorites?.spot]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -196,98 +209,132 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
                 const p = prices[m.id] || {};
                 const hasChg = p.change24h !== null && p.change24h !== undefined;
                 const chg = hasChg ? Number(p.change24h) : null;
+                const starred = isFavoritePerp(m.id);
                 const maxLev = isMainnetDrift && isDriftSupportedMarket(m)
                   ? (m.driftMaxLeverage || m.maxLeverage)
                   : isMainnetJupiter && m.jupiterSupported
                     ? (m.jupiterMaxLeverage || 100)
                     : m.maxLeverage;
                 return (
-                  <button
+                  <div
                     key={m.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveMarketId(m.id);
-                      setActiveView('trade');
-                      onClose();
-                    }}
-                    className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between hover:bg-white/[0.05] cursor-pointer text-left transition-colors"
+                    className="w-full px-2 py-1.5 rounded-xl flex items-center gap-1.5 hover:bg-white/[0.05] transition-colors"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <CoinIcon symbol={m.symbol} size="w-6 h-6" />
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                          <MarketPairLabel market={m} />
-                          <span className="text-[11px] font-medium text-zinc-500">{maxLev}x</span>
-                          {!isMainnetLive && m.marketKind === 1 && (
-                            <span className="text-[10px] text-zinc-400">Bounded [0-1]</span>
-                          )}
+                    <button
+                      type="button"
+                      onClick={() => toggleFavoritePerp(m.id)}
+                      aria-label={starred ? `Remove ${m.symbol} from watchlist` : `Add ${m.symbol} to watchlist`}
+                      className={`p-1 rounded-lg transition-colors cursor-pointer shrink-0 ${
+                        starred
+                          ? 'text-amber-300 hover:bg-amber-400/10'
+                          : 'text-zinc-600 hover:text-zinc-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <Star className={`w-3.5 h-3.5 ${starred ? 'fill-amber-300' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveMarketId(m.id);
+                        setActiveView('trade');
+                        onClose();
+                      }}
+                      className="flex-1 min-w-0 py-0.5 pr-0.5 flex items-center justify-between cursor-pointer text-left"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <CoinIcon symbol={m.symbol} size="w-6 h-6" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                            <MarketPairLabel market={m} />
+                            <span className="text-[11px] font-medium text-zinc-500">{maxLev}x</span>
+                            {!isMainnetLive && m.marketKind === 1 && (
+                              <span className="text-[10px] text-zinc-400">Bounded [0-1]</span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-zinc-500 truncate">{m.name}</div>
                         </div>
-                        <div className="text-[10px] text-zinc-500 truncate">{m.name}</div>
                       </div>
-                    </div>
-                    <div className="text-right tabular-nums shrink-0">
-                      <div className="text-xs font-bold text-zinc-100">{p.price ? `$${formatPrice(p.price)}` : '—'}</div>
-                      <div className={`text-[10px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
-                        {hasChg ? formatPercent(chg) : '—'} · {formatCompactUsd(p.openInterestUsd)} OI
+                      <div className="text-right tabular-nums shrink-0">
+                        <div className="text-xs font-bold text-zinc-100">{p.price ? `$${formatPrice(p.price)}` : '—'}</div>
+                        <div className={`text-[10px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
+                          {hasChg ? formatPercent(chg) : '—'} · {formatCompactUsd(p.openInterestUsd)} OI
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
+                  </div>
                 );
               })
             : spotList.map((tok) => {
                 const hasChg = tok.priceChange24h !== null && tok.priceChange24h !== undefined;
                 const chg = hasChg ? Number(tok.priceChange24h) : null;
+                const starred = isFavoriteSpot(tok.mint);
                 return (
-                  <button
+                  <div
                     key={tok.mint}
-                    type="button"
-                    onClick={() => {
-                      openSpotMarket(tok);
-                      onClose();
-                    }}
-                    className="w-full px-2.5 py-2 rounded-xl flex items-center justify-between hover:bg-white/[0.05] cursor-pointer text-left transition-colors"
+                    className="w-full px-2 py-1.5 rounded-xl flex items-center gap-1.5 hover:bg-white/[0.05] transition-colors"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <CoinIcon symbol={tok.symbol} size="w-6 h-6" logoUrl={tok.logoUrl} />
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
-                          <span>{tok.symbol}/USDC</span>
-                          {tok.isVerified === true && (
-                            <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
-                          )}
-                          {tok.isVerified === false && (
-                            <span className="px-1 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300 leading-none">
-                              Unverified
+                    <button
+                      type="button"
+                      onClick={() => toggleFavoriteSpot(tok.mint)}
+                      aria-label={starred ? `Remove ${tok.symbol} from watchlist` : `Add ${tok.symbol} to watchlist`}
+                      className={`p-1 rounded-lg transition-colors cursor-pointer shrink-0 ${
+                        starred
+                          ? 'text-amber-300 hover:bg-amber-400/10'
+                          : 'text-zinc-600 hover:text-zinc-300 hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <Star className={`w-3.5 h-3.5 ${starred ? 'fill-amber-300' : ''}`} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openSpotMarket(tok);
+                        onClose();
+                      }}
+                      className="flex-1 min-w-0 py-0.5 pr-0.5 flex items-center justify-between cursor-pointer text-left"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <CoinIcon symbol={tok.symbol} size="w-6 h-6" logoUrl={tok.logoUrl} />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                            <span>{tok.symbol}/USDC</span>
+                            {tok.isVerified === true && (
+                              <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                            )}
+                            {tok.isVerified === false && (
+                              <span className="px-1 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300 leading-none">
+                                Unverified
+                              </span>
+                            )}
+                            {tok.isTrending && (
+                              <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-200 leading-none">
+                                <Flame className="w-2.5 h-2.5 text-amber-300" />
+                                <span>{tok.trendingRank ? `#${tok.trendingRank}` : 'Hot'}</span>
+                              </span>
+                            )}
+                            <span className="px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-300">
+                              SPOT
                             </span>
-                          )}
-                          {tok.isTrending && (
-                            <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-200 leading-none">
-                              <Flame className="w-2.5 h-2.5 text-amber-300" />
-                              <span>{tok.trendingRank ? `#${tok.trendingRank}` : 'Hot'}</span>
-                            </span>
-                          )}
-                          <span className="px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-300">
-                            SPOT
-                          </span>
-                          {tok.assetClass === 'stock' && (
-                            <span className="text-[10px] text-sky-400 font-semibold">Stock</span>
-                          )}
-                        </div>
-                        <div className="text-[10px] text-zinc-500 truncate">
-                          {tok.name}
-                          {tok.volume24h ? ` · Vol ${formatCompactUsd(tok.volume24h)}` : ''}
+                            {tok.assetClass === 'stock' && (
+                              <span className="text-[10px] text-sky-400 font-semibold">Stock</span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-zinc-500 truncate">
+                            {tok.name}
+                            {tok.volume24h ? ` · Vol ${formatCompactUsd(tok.volume24h)}` : ''}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <div className="text-right tabular-nums shrink-0">
-                      <div className="text-xs font-bold text-zinc-100">
-                        {tok.usdPrice ? `$${formatPrice(tok.usdPrice)}` : '—'}
+                      <div className="text-right tabular-nums shrink-0">
+                        <div className="text-xs font-bold text-zinc-100">
+                          {tok.usdPrice ? `$${formatPrice(tok.usdPrice)}` : '—'}
+                        </div>
+                        <div className={`text-[10px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
+                          {hasChg ? formatPercent(chg) : tok.liquidity ? `Liq ${formatCompactUsd(tok.liquidity)}` : 'Mainnet'}
+                        </div>
                       </div>
-                      <div className={`text-[10px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
-                        {hasChg ? formatPercent(chg) : tok.liquidity ? `Liq ${formatCompactUsd(tok.liquidity)}` : 'Mainnet'}
-                      </div>
-                    </div>
-                  </button>
+                    </button>
+                  </div>
                 );
               })}
         </div>

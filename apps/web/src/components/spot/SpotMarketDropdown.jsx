@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useBitmae } from '../../context/BitmaeContext';
 import { fetchSpotCatalogData } from '../../lib/platformApi';
 import { formatCompactUsd, formatPercent, formatPrice } from '../../lib/format';
 import { CoinIcon } from '../ui/BitmaeMark';
-import { CheckCircle2, Flame, Search } from 'lucide-react';
+import { CheckCircle2, Flame, Search, Star } from 'lucide-react';
 
 const SPOT_CATS = [
+  { id: 'FAVORITES', label: '★ Watch' },
   { id: 'ALL', label: 'All' },
   { id: 'TRENDING', label: 'Trending' },
   { id: 'STOCKS', label: 'Stocks' },
@@ -25,6 +27,7 @@ export const SpotMarketDropdown = ({
   spotBalances,
   triggerRef = null
 }) => {
+  const { favorites, isFavoriteSpot, toggleFavoriteSpot } = useBitmae();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState('ALL');
   const [searchResults, setSearchResults] = useState(null);
@@ -100,11 +103,12 @@ export const SpotMarketDropdown = ({
   const filtered = useMemo(() => {
     const base = searchResults !== null ? searchResults : catalog;
     return base.filter((t) => {
+      if (tab === 'FAVORITES') return Boolean(favorites?.spot?.includes(t.mint));
       if (tab === 'TRENDING') return Boolean(t.isTrending);
       if (tab !== 'ALL' && String(t.category || '').toUpperCase() !== tab) return false;
       return true;
     });
-  }, [searchResults, catalog, tab]);
+  }, [searchResults, catalog, tab, favorites?.spot]);
 
   const getBal = (mint) => {
     if (mint === SOL_MINT) return Number(spotBalances?.sol || 0);
@@ -153,67 +157,83 @@ export const SpotMarketDropdown = ({
           const chg = hasChg ? Number(tok.priceChange24h) : null;
           const active = tok.mint === activeMint;
           const bal = getBal(tok.mint);
+          const starred = isFavoriteSpot(tok.mint);
           return (
-            <button
+            <div
               key={tok.mint}
-              type="button"
-              onClick={() => {
-                onSelectToken(tok);
-                onClose();
-              }}
-              className={`w-full px-2 py-2 flex items-center justify-between text-left hover:bg-white/[0.04] rounded-lg cursor-pointer transition-colors ${
+              className={`w-full px-1.5 py-1 flex items-center gap-1 hover:bg-white/[0.04] rounded-lg transition-colors ${
                 active ? 'bg-white/[0.06]' : ''
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
-                <CoinIcon symbol={tok.symbol} size="w-5 h-5" logoUrl={tok.logoUrl} />
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
-                    <span>{tok.symbol}/USDC</span>
-                    {tok.isVerified === true && (
-                      <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" title="Verified Solana token" />
-                    )}
-                    {tok.isVerified === false && (
-                      <span className="px-1 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300 leading-none">
-                        Unverified
-                      </span>
-                    )}
-                    {tok.isTrending && (
-                      <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-200 leading-none">
-                        <Flame className="w-2.5 h-2.5 text-amber-300" />
-                        <span>{tok.trendingRank ? `#${tok.trendingRank}` : 'Hot'}</span>
-                      </span>
-                    )}
-                    {tok.assetClass === 'stock' && (
-                      <span className="px-1 py-0.5 rounded bg-sky-500/15 text-[9px] font-bold text-sky-300 leading-none">
-                        Stock
-                      </span>
-                    )}
-                    {bal > 0 && (
-                      <span className="text-[10px] font-semibold text-emerald-400">
-                        · {bal.toFixed(tok.decimals >= 8 ? 3 : 2)}
-                      </span>
-                    )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleFavoriteSpot(tok.mint);
+                }}
+                title={starred ? 'Remove from Watchlist' : 'Add to Watchlist'}
+                className="p-1 text-zinc-500 hover:text-amber-300 cursor-pointer shrink-0"
+              >
+                <Star className={`w-3 h-3 ${starred ? 'text-amber-400 fill-amber-400' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectToken(tok);
+                  onClose();
+                }}
+                className="flex-1 px-1 py-1 flex items-center justify-between text-left cursor-pointer min-w-0"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <CoinIcon symbol={tok.symbol} size="w-5 h-5" logoUrl={tok.logoUrl} />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
+                      <span>{tok.symbol}/USDC</span>
+                      {tok.isVerified === true && (
+                        <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" title="Verified Solana token" />
+                      )}
+                      {tok.isVerified === false && (
+                        <span className="px-1 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300 leading-none">
+                          Unverified
+                        </span>
+                      )}
+                      {tok.isTrending && (
+                        <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-200 leading-none">
+                          <Flame className="w-2.5 h-2.5 text-amber-300" />
+                          <span>{tok.trendingRank ? `#${tok.trendingRank}` : 'Hot'}</span>
+                        </span>
+                      )}
+                      {tok.assetClass === 'stock' && (
+                        <span className="px-1 py-0.5 rounded bg-sky-500/15 text-[9px] font-bold text-sky-300 leading-none">
+                          Stock
+                        </span>
+                      )}
+                      {bal > 0 && (
+                        <span className="text-[10px] font-semibold text-emerald-400">
+                          · {bal.toFixed(tok.decimals >= 8 ? 3 : 2)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-zinc-500 truncate">
+                      {tok.name}
+                      {tok.volume24h ? ` · Vol ${formatCompactUsd(tok.volume24h)}` : tok.liquidity ? ` · Liq ${formatCompactUsd(tok.liquidity)}` : ''}
+                    </div>
                   </div>
-                  <div className="text-[10px] text-zinc-500 truncate">
-                    {tok.name}
-                    {tok.volume24h ? ` · Vol ${formatCompactUsd(tok.volume24h)}` : tok.liquidity ? ` · Liq ${formatCompactUsd(tok.liquidity)}` : ''}
+                </div>
+                <div className="text-right tabular-nums shrink-0">
+                  <div className="text-xs font-semibold text-zinc-100">
+                    {tok.usdPrice ? `$${formatPrice(tok.usdPrice)}` : '—'}
+                  </div>
+                  <div
+                    className={`text-[10px] font-semibold ${
+                      hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'
+                    }`}
+                  >
+                    {hasChg ? formatPercent(chg) : tok.liquidity ? formatCompactUsd(tok.liquidity) : 'Spot'}
                   </div>
                 </div>
-              </div>
-              <div className="text-right tabular-nums shrink-0">
-                <div className="text-xs font-semibold text-zinc-100">
-                  {tok.usdPrice ? `$${formatPrice(tok.usdPrice)}` : '—'}
-                </div>
-                <div
-                  className={`text-[10px] font-semibold ${
-                    hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'
-                  }`}
-                >
-                  {hasChg ? formatPercent(chg) : tok.liquidity ? formatCompactUsd(tok.liquidity) : 'Spot'}
-                </div>
-              </div>
-            </button>
+              </button>
+            </div>
           );
         })}
         {filtered.length === 0 && (

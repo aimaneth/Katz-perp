@@ -18,7 +18,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'What can I trade once inside Bitmae?',
-    a: 'Trade 63 USDC cross-margin perpetual markets (crypto, stocks, indices, commodities, FX) plus wallet-native spot swaps, limit orders, and recurring DCA.'
+    a: 'Trade 80+ USDC cross-margin perpetual markets (crypto, stocks, indices, commodities, FX) plus 100+ curated Spot & Tokenized Stocks, wallet-native swaps, limit orders, and recurring DCA.'
   },
   {
     q: 'How do Admins unlock without a code?',
@@ -400,13 +400,13 @@ export const WaitlistGateView = () => {
                     </h3>
                   </div>
                   <p className="text-xs sm:text-sm text-zinc-400">
-                    Bitmae brings 63 USDC cross-margin perpetual markets and direct wallet spot swaps,
-                    limit orders, and recurring DCA into one self-custodial terminal—backed by live
-                    5-tier volume fee discounts, verified trade threads, and 7-day SIWS sessions.
+                    Bitmae brings 80+ USDC cross-margin perpetual markets and 100+ curated Spot &amp;
+                    Tokenized Stocks into one self-custodial terminal—backed by live 5-tier volume fee
+                    discounts, verified trade threads, price alerts, and 7-day SIWS sessions.
                   </p>
                   <div className="space-y-2.5">
                     {[
-                      { label: 'Markets', value: '63 Perps + 32 Curated Spot & xStocks + Any SPL' },
+                      { label: 'Markets', value: '80+ Perps + 100+ Curated Spot & xStocks + Any SPL' },
                       { label: 'Execution', value: 'USDC Cross-Margin Perps · Wallet Spot / Limit / DCA' },
                       { label: 'Fee & Point Tiers', value: 'Bronze (5 bps) -> Diamond (0 bps, 3.0x pts)' },
                       { label: 'Custody & Auth', value: 'Self-Custodial Wallets · 7-Day SIWS · CeDeFi Ready' }

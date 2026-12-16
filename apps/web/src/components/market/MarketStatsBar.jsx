@@ -5,7 +5,7 @@ import { formatPrice, formatPercent, formatCompactUsd } from '../../lib/format';
 import { MarketDropdown } from './MarketDropdown';
 import { CoinIcon } from '../ui/BitmaeMark';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
-import { ChevronDown } from 'lucide-react';
+import { Bell, ChevronDown, Star } from 'lucide-react';
 
 function getHourlyFundingCountdown() {
   const now = new Date();
@@ -15,7 +15,18 @@ function getHourlyFundingCountdown() {
 }
 
 export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = false }) => {
-  const { activeMarket, prices, isMainnetLive, isMainnetDrift, isMainnetJupiter, jupiterPoolInfo } = useBitmae();
+  const {
+    activeMarket,
+    prices,
+    isMainnetLive,
+    isMainnetDrift,
+    isMainnetJupiter,
+    jupiterPoolInfo,
+    isFavoritePerp,
+    toggleFavoritePerp,
+    priceAlerts,
+    openAlertsModal
+  } = useBitmae();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [countdown, setCountdown] = useState(getHourlyFundingCountdown);
   const triggerRef = useRef(null);
@@ -77,7 +88,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
       } flex items-center justify-between gap-4 shrink-0 select-none text-sm w-full z-30`}
     >
       <div className="flex items-center justify-between lg:justify-start lg:gap-5 xl:gap-7 min-w-0 w-full">
-        <div className="relative shrink-0">
+        <div className="relative shrink-0 flex items-center gap-1">
           <button
             ref={triggerRef}
             type="button"
@@ -96,6 +107,44 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
               }`}
             />
           </button>
+          <button
+            type="button"
+            onClick={() => toggleFavoritePerp(activeMarket.id)}
+            title={isFavoritePerp(activeMarket.id) ? 'Remove from Watchlist' : 'Pin to Watchlist'}
+            className="p-1.5 rounded-lg text-zinc-500 hover:text-amber-300 hover:bg-white/[0.04] cursor-pointer transition-colors"
+          >
+            <Star
+              className={`w-3.5 h-3.5 ${
+                isFavoritePerp(activeMarket.id) ? 'text-amber-400 fill-amber-400' : ''
+              }`}
+            />
+          </button>
+          {(() => {
+            const marketAlertCount = (priceAlerts || []).filter(
+              (a) => a.active && a.kind !== 'spot' && a.assetId === activeMarket.id
+            ).length;
+            return (
+              <button
+                type="button"
+                onClick={() =>
+                  openAlertsModal({
+                    kind: 'perp',
+                    assetId: activeMarket.id,
+                    symbol: activeMarket.symbol,
+                    pair: activeMarket.pair,
+                    currentPrice: mark || 0
+                  })
+                }
+                title="Set Price Alert"
+                className="relative p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.04] cursor-pointer transition-colors"
+              >
+                <Bell className={`w-3.5 h-3.5 ${marketAlertCount > 0 ? 'text-zinc-200' : ''}`} />
+                {marketAlertCount > 0 && (
+                  <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                )}
+              </button>
+            );
+          })()}
           <MarketDropdown isOpen={dropdownOpen} onClose={() => setDropdownOpen(false)} triggerRef={triggerRef} />
         </div>
 

@@ -4,7 +4,7 @@ import { useViewportLayout } from '../../hooks/useMediaQuery';
 import { formatUsd, truncatePubkey } from '../../lib/format';
 import { prefetchView } from '../../lib/viewLoaders';
 import { BitmaeMark } from '../ui/BitmaeMark';
-import { Search, Settings, Sun, Moon, Menu, X, Bot, Wallet } from 'lucide-react';
+import { Bell, Search, Settings, Sun, Moon, Menu, X, Bot, Wallet } from 'lucide-react';
 
 export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
   const {
@@ -23,8 +23,11 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
     clusterConfig,
     platformConfig,
     canInstallPwa,
-    triggerPwaInstall
+    triggerPwaInstall,
+    priceAlerts,
+    openAlertsModal
   } = useBitmae();
+  const activeAlertsCount = (priceAlerts || []).filter((a) => a.active).length;
   const { isCompactLandscape, isTabletOrUp } = useViewportLayout();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
@@ -138,6 +141,19 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
             >
               <Bot className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">MCP</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openAlertsModal?.()}
+              className="relative h-8 w-8 rounded-lg bitmae-surface text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+              title="Price Alerts & Fill Chimes"
+              aria-label="Alerts"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              {activeAlertsCount > 0 && (
+                <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              )}
             </button>
 
             <button

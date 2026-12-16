@@ -1,8 +1,9 @@
 import React, { memo, useRef, useState } from 'react';
+import { useBitmae } from '../../context/BitmaeContext';
 import { formatCompactUsd, formatPercent, formatPrice } from '../../lib/format';
 import { CoinIcon } from '../ui/BitmaeMark';
 import { SpotMarketDropdown } from './SpotMarketDropdown';
-import { ArrowRight, ChevronDown, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Bell, ChevronDown, ShieldAlert, ShieldCheck, Star } from 'lucide-react';
 
 export const SpotStatsBar = memo(({
   selectedToken,
@@ -15,6 +16,7 @@ export const SpotStatsBar = memo(({
   edgeToEdge = false,
   compactLandscape = false
 }) => {
+  const { isFavoriteSpot, toggleFavoriteSpot, priceAlerts, openAlertsModal } = useBitmae();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const triggerRef = useRef(null);
 
@@ -69,7 +71,7 @@ export const SpotStatsBar = memo(({
       } flex items-center justify-between gap-4 shrink-0 select-none text-sm w-full z-30`}
     >
       <div className="flex items-center justify-between lg:justify-start lg:gap-5 xl:gap-7 min-w-0 w-full">
-        <div className="relative shrink-0">
+        <div className="relative shrink-0 flex items-center gap-1">
           <button
             ref={triggerRef}
             type="button"
@@ -103,6 +105,44 @@ export const SpotStatsBar = memo(({
               }`}
             />
           </button>
+          <button
+            type="button"
+            onClick={() => toggleFavoriteSpot(selectedToken.mint)}
+            title={isFavoriteSpot(selectedToken.mint) ? 'Remove from Watchlist' : 'Pin to Watchlist'}
+            className="p-1.5 rounded-lg text-zinc-500 hover:text-amber-300 hover:bg-white/[0.04] cursor-pointer transition-colors"
+          >
+            <Star
+              className={`w-3.5 h-3.5 ${
+                isFavoriteSpot(selectedToken.mint) ? 'text-amber-400 fill-amber-400' : ''
+              }`}
+            />
+          </button>
+          {(() => {
+            const spotAlertCount = (priceAlerts || []).filter(
+              (a) => a.active && a.kind === 'spot' && a.assetId === selectedToken.mint
+            ).length;
+            return (
+              <button
+                type="button"
+                onClick={() =>
+                  openAlertsModal({
+                    kind: 'spot',
+                    assetId: selectedToken.mint,
+                    symbol: selectedToken.symbol,
+                    pair: `${selectedToken.symbol}/${quoteToken.symbol}`,
+                    currentPrice: usdPrice
+                  })
+                }
+                title="Set Spot Price Alert"
+                className="relative p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.04] cursor-pointer transition-colors"
+              >
+                <Bell className={`w-3.5 h-3.5 ${spotAlertCount > 0 ? 'text-zinc-200' : ''}`} />
+                {spotAlertCount > 0 && (
+                  <span className="absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                )}
+              </button>
+            );
+          })()}
           <SpotMarketDropdown
             isOpen={dropdownOpen}
             onClose={() => setDropdownOpen(false)}

@@ -39,7 +39,7 @@ const PASS_CARDS = [
     badge: 'BRONZE // $0+ VOL',
     title: 'Obsidian · Bronze',
     subtitle: '5 bps Perp · 20 bps Swap · 1.0x Points',
-    perk: 'Immediate genesis queue onboarding across 63 perps and wallet spot.',
+    perk: 'Immediate genesis queue onboarding across 80+ perps and 100+ spot tokens.',
     presetRole: 'Trader',
     presetVol: '$100K',
     cardClass: 'bitmae-holo-pass-obsidian',
@@ -101,7 +101,7 @@ const TERMINAL_PREVIEWS = {
     label: 'Perps',
     src: '/previews/terminal-perps.png',
     alt: 'Bitmae Solana Mainnet Perpetuals Terminal — SOL/USDC chart, live orderbook, and cross-margin controls',
-    caption: 'SOL/USDC · 63 Cross-Margin Perpetuals'
+    caption: 'SOL/USDC · 80+ Cross-Margin Perpetuals'
   },
   spot: {
     id: 'spot',
@@ -380,8 +380,8 @@ export const LandingView = () => {
             </h1>
 
             <p className="text-sm sm:text-base lg:text-lg text-zinc-400 max-w-2xl mx-auto leading-relaxed">
-              63 USDC cross-margin perpetual markets, wallet-native spot swaps, limit orders, and
-              recurring DCA across crypto, commodities, FX, and tokenized equities on Solana.
+              80+ USDC cross-margin perpetual markets, 100+ curated spot &amp; tokenized stocks,
+              limit orders, and recurring DCA across Solana.
             </p>
 
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -550,28 +550,28 @@ export const LandingView = () => {
                 01 // Multi-Asset Execution
               </span>
               <h3 className="text-2xl sm:text-4xl xl:text-5xl font-extrabold tracking-tight text-white">
-                {markets.length || 63} perpetuals. Any Solana spot token.
+                {markets.length >= 80 ? `${markets.length}+` : '80+'} perpetuals. 100+ spot tokens.
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
                 Trade crypto, tokenized stocks, indices, commodities, and FX under one USDC
-                cross-margin engine—or swap any SPL token, place trigger limits, and automate
-                recurring DCA directly from your connected wallet.
+                cross-margin engine—or swap 100+ curated spot &amp; SPL tokens, place trigger limits,
+                and automate recurring DCA directly from your connected wallet.
               </p>
               <div className="grid grid-cols-2 gap-3 pt-2">
                 <div className="bitmae-recessed rounded-xl p-3.5">
                   <div className="text-lg font-bold font-mono tabular-nums text-white">
-                    {markets.length || 63} Markets
+                    {markets.length >= 80 ? `${markets.length}+` : '80+'} Markets
                   </div>
                   <div className="text-[11px] text-zinc-500">Cross-Margin Perps</div>
                 </div>
                 <div className="bitmae-recessed rounded-xl p-3.5">
-                  <div className="text-lg font-bold font-mono tabular-nums text-white">32+ Spot</div>
+                  <div className="text-lg font-bold font-mono tabular-nums text-white">100+ Spot</div>
                   <div className="text-[11px] text-zinc-500">Stocks, Stables &amp; SPL</div>
                 </div>
               </div>
             </div>
             <div className="lg:col-span-7">
-              <HoloMarketsMatrix perpCount={markets.length || 63} spotCount={32} />
+              <HoloMarketsMatrix perpCount={markets.length >= 80 ? markets.length : 80} spotCount={100} />
             </div>
           </div>
 
@@ -1110,11 +1110,11 @@ export const LandingView = () => {
             {[
               {
                 q: 'What is Bitmae (bitmae.xyz)?',
-                a: 'Bitmae is a self-custodial Solana trading terminal combining 63 USDC cross-margin perpetual markets with wallet-native spot swaps, trigger limit orders, recurring DCA, tokenized U.S. stocks, verified trade threads, live leaderboards, and AI MCP tools.'
+                a: 'Bitmae is a self-custodial Solana trading terminal combining 80+ USDC cross-margin perpetual markets with 100+ curated Spot & Tokenized Stocks, wallet-native swaps, trigger limit orders, recurring DCA, verified trade threads, live leaderboards, price alerts, and AI MCP tools.'
               },
               {
                 q: 'Does Bitmae support both perpetual futures and spot?',
-                a: 'Yes. Trade 63 USDC cross-margin perpetual contracts up to 50x leverage across crypto, stocks, indices, commodities, and FX alongside direct wallet-native spot swaps, limit orders, and DCA across any SPL mint.'
+                a: 'Yes. Trade 80+ USDC cross-margin perpetual contracts up to 50x leverage across crypto, stocks, indices, commodities, and FX alongside 100+ curated spot & tokenized stocks, limit orders, and DCA across any SPL mint.'
               },
               {
                 q: 'How do volume fee tiers and referrals work?',
@@ -1153,7 +1153,7 @@ export const LandingView = () => {
                 <span>Bitmae Protocol</span>
               </div>
               <p className="text-zinc-500 leading-relaxed">
-                Solana trading terminal for 63 USDC perpetuals, wallet spot swaps, limit/DCA, and
+                Solana trading terminal for 80+ USDC perpetuals, 100+ spot markets, limit/DCA, and
                 tokenized stocks.
               </p>
             </div>
@@ -1174,7 +1174,7 @@ export const LandingView = () => {
                 onClick={() => scrollToEl('depth-section')}
                 className="block text-zinc-500 hover:text-white cursor-pointer"
               >
-                63 Perps + Spot
+                80+ Perps · 100+ Spot
               </button>
               <button
                 type="button"
