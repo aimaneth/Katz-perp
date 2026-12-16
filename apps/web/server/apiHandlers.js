@@ -30,6 +30,7 @@ import {
   fetchSpotLimitOrders,
   fetchSpotTokenCandles,
   fetchSpotTokenPrices,
+  fetchTreasuryFeeAtaStatus,
   fetchWalletSpotBalances,
   findMarket,
   findSpotToken,
@@ -1525,6 +1526,54 @@ export async function handleAdminOverviewGet(reqUrl, origin, env = {}) {
       status: err?.status || 500,
       headers: { 'content-type': 'application/json', ...CORS_HEADERS },
       body: { ok: false, error: err?.message || 'Failed to load admin overview' }
+    };
+  }
+}
+
+export async function handleAdminFeeAtasGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const wallet = String(url.searchParams.get('wallet') || '').trim();
+    if (!isAdminWallet(wallet, env)) {
+      return {
+        status: 403,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Wallet is not authorized for platform admin access.' }
+      };
+    }
+
+    const rawTreasury = String(url.searchParams.get('treasury') || '').trim();
+    const rawPreset = String(url.searchParams.get('preset') || 'core').trim().toLowerCase();
+    const preset = rawPreset === 'all' || rawPreset === 'stocks' ? rawPreset : 'core';
+
+    const cfg = await getPlatformConfig(env);
+    const resolvedTreasury = String(
+      rawTreasury || cfg?.swapFeeWallet || env?.BITMAE_SWAP_FEE_WALLET || env?.BITMAE_BUILDER_WALLET || wallet
+    ).trim();
+
+    if (!isValidSolanaPubkey(resolvedTreasury)) {
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Valid Solana treasury public key is required.' }
+      };
+    }
+
+    const { rpcPool } = resolveClusterRpcUrl('mainnet-beta', env);
+    const out = await fetchTreasuryFeeAtaStatus(rpcPool, resolvedTreasury, { preset });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
+      body: {
+        ...out,
+        configuredSwapFeeWallet: cfg?.swapFeeWallet || ''
+      }
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 500,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to inspect treasury fee ATAs' }
     };
   }
 }

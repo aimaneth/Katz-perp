@@ -194,6 +194,18 @@ export async function fetchAdminOverviewData(walletAddress) {
   return parseJsonResponse(res, 'Failed to load admin overview');
 }
 
+export async function fetchAdminFeeAtasData({ wallet, treasury = '', preset = 'core' }) {
+  const qs = new URLSearchParams({
+    wallet: String(wallet || '').trim(),
+    preset: String(preset || 'core')
+  });
+  if (String(treasury || '').trim()) {
+    qs.set('treasury', String(treasury).trim());
+  }
+  const res = await fetch(`/api/admin/fee-atas?${qs.toString()}`);
+  return parseJsonResponse(res, 'Failed to inspect treasury fee ATAs');
+}
+
 export async function saveAdminConfigSigned({ wallet, payload }) {
   const signedBody = await buildSignedPlatformRequest({
     wallet,

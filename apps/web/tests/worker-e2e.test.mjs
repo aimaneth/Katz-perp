@@ -2321,3 +2321,115 @@ test('Mainnet & Spot wallet balances resolve USDC via getMultipleAccounts ATA fa
     globalThis.fetch = origFetch;
   }
 });
+
+test('GET /api/admin/fee-atas enforces admin auth, chunks getMultipleAccounts to <= 10 accounts, and reports SPL/Token-2022 readiness', async () => {
+  const adminWallet = 'E371iq7MxaV4k6byr731JgWK1nQu6Cu7Dfv5ZMUD5GjE';
+  const nonAdminWallet = '11111111111111111111111111111111';
+  const usdcAta = 'BWGD65yfJ8h853kE8FbTLMkuTPZys86irFatoJsJ61XS';
+  const observedBatchSizes = [];
+  const origFetch = globalThis.fetch;
+
+  globalThis.fetch = async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (body.method === 'getMultipleAccounts') {
+      const addrs = Array.isArray(body.params?.[0]) ? body.params[0] : [];
+      observedBatchSizes.push(addrs.length);
+      if (addrs.length > 10) {
+        return Response.json(
+          { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'A maximum of 10 accounts is allowed.' } },
+          { status: 403 }
+        );
+      }
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: {
+          context: { slot: 100 },
+          value: addrs.map((addr) =>
+            addr === usdcAta
+              ? { lamports: 2039280, owner: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', data: ['', 'base64'] }
+              : null
+          )
+        }
+      });
+    }
+    if (body.method === 'getMinimumBalanceForRentExemption') {
+      const size = Number(body.params?.[0] || 165);
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: size > 165 ? 2157600 : 2039280
+      });
+    }
+    return new Response('unexpected upstream ' + String(url), { status: 500 });
+  };
+
+  try {
+    const env = {
+      ASSETS: mockAssets(),
+      BITMAE_CLUSTER: 'mainnet-beta',
+      BITMAE_ADMIN_WALLETS: adminWallet,
+      BITMAE_SWAP_FEE_WALLET: adminWallet
+    };
+
+    const unauthRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/admin/fee-atas?wallet=${nonAdminWallet}&preset=core`),
+      env
+    );
+    assert.equal(unauthRes.status, 403);
+
+    const badTreasuryRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/admin/fee-atas?wallet=${adminWallet}&treasury=not-a-pubkey&preset=core`),
+      env
+    );
+    assert.equal(badTreasuryRes.status, 400);
+
+    const defaultRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/admin/fee-atas?wallet=${adminWallet}&preset=core`),
+      env
+    );
+    assert.equal(defaultRes.status, 200);
+    const defaultJson = await defaultRes.json();
+    assert.equal(defaultJson.ok, true);
+    assert.equal(defaultJson.treasuryWallet, defaultJson.configuredSwapFeeWallet || adminWallet);
+
+    const coreRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/admin/fee-atas?wallet=${adminWallet}&treasury=${adminWallet}&preset=core`),
+      env
+    );
+    assert.equal(coreRes.status, 200);
+    const coreJson = await coreRes.json();
+    assert.equal(coreJson.ok, true);
+    assert.equal(coreJson.treasuryWallet, adminWallet);
+    assert.equal(coreJson.readyCount, 1);
+    assert.equal(coreJson.missingCount, 11);
+    assert.equal(coreJson.totalCount, 12);
+    assert.ok(coreJson.estRentSol > 0);
+    assert.equal(coreJson.estBatches, 2);
+
+    const usdcItem = coreJson.items.find((i) => i.symbol === 'USDC');
+    assert.ok(usdcItem);
+    assert.equal(usdcItem.exists, true);
+    assert.equal(usdcItem.standard, 'SPL');
+
+    const nvdaxItem = coreJson.items.find((i) => i.symbol === 'NVDAx');
+    assert.ok(nvdaxItem);
+    assert.equal(nvdaxItem.exists, false);
+    assert.equal(nvdaxItem.standard, 'Token-2022');
+
+    const stocksRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/admin/fee-atas?wallet=${adminWallet}&treasury=${adminWallet}&preset=stocks`),
+      env
+    );
+    assert.equal(stocksRes.status, 200);
+    const stocksJson = await stocksRes.json();
+    assert.equal(stocksJson.ok, true);
+    assert.equal(stocksJson.totalCount, 17);
+    assert.equal(stocksJson.readyCount, 1);
+    assert.equal(stocksJson.missingCount, 16);
+    assert.ok(observedBatchSizes.length >= 4);
+    assert.ok(observedBatchSizes.every((len) => len > 0 && len <= 10));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

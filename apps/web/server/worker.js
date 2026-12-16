@@ -15,6 +15,7 @@ import {
   handleAdminAccountKycPost,
   handleAdminCompliancePolicyPost,
   handleAdminConfigPost,
+  handleAdminFeeAtasGet,
   handleAdminInviteCodePost,
   handleAdminOverviewGet,
   handleAdminWaitlistGet,
@@ -346,6 +347,10 @@ async function handleApiRequest(request, env) {
   }
   if (pathname === '/api/admin/overview') {
     const out = await handleAdminOverviewGet(request.url, origin, env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/admin/fee-atas') {
+    const out = await handleAdminFeeAtasGet(request.url, origin, env);
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/admin/config' && request.method === 'POST') {

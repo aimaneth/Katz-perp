@@ -1119,6 +1119,177 @@ export async function fetchWalletSpotBalances(rpcUrlOrPool, walletAddress, fetch
   };
 }
 
+export const CORE_FEE_ATA_SYMBOLS = [
+  'USDC',
+  'SOL',
+  'USDT',
+  'jitoSOL',
+  'WBTC',
+  'WETH',
+  'JUP',
+  'NVDAx',
+  'TSLAx',
+  'AAPLx',
+  'SPYx',
+  'QQQx'
+];
+
+const CORE_FEE_ATA_ORDER = new Map(
+  CORE_FEE_ATA_SYMBOLS.map((sym, idx) => [sym.toUpperCase(), idx])
+);
+
+/**
+ * Selects deduplicated spot catalog tokens for a treasury fee-ATA preset (`core` | `stocks` | `all`).
+ */
+export function selectFeeAtaTokens(preset = 'core') {
+  const seenMints = new Set();
+  const unique = [];
+  for (const tok of SPOT_TOKEN_CATALOG) {
+    if (!tok?.mint || seenMints.has(tok.mint)) continue;
+    seenMints.add(tok.mint);
+    unique.push(tok);
+  }
+
+  const normalized = String(preset || 'core').trim().toLowerCase();
+  if (normalized === 'all') {
+    return unique.slice().sort((a, b) => {
+      const aRank = a.symbol === 'USDC' ? -2 : a.symbol === 'SOL' ? -1 : 0;
+      const bRank = b.symbol === 'USDC' ? -2 : b.symbol === 'SOL' ? -1 : 0;
+      return aRank - bRank;
+    });
+  }
+
+  if (normalized === 'stocks') {
+    return unique
+      .filter((t) => t.category === 'STOCKS' || t.symbol === 'USDC' || t.symbol === 'SOL')
+      .sort((a, b) => {
+        const aRank = a.symbol === 'USDC' ? -2 : a.symbol === 'SOL' ? -1 : 0;
+        const bRank = b.symbol === 'USDC' ? -2 : b.symbol === 'SOL' ? -1 : 0;
+        return aRank - bRank;
+      });
+  }
+
+  return unique
+    .filter((t) => CORE_FEE_ATA_ORDER.has(String(t.symbol || '').toUpperCase()))
+    .sort(
+      (a, b) =>
+        (CORE_FEE_ATA_ORDER.get(String(a.symbol || '').toUpperCase()) ?? 999) -
+        (CORE_FEE_ATA_ORDER.get(String(b.symbol || '').toUpperCase()) ?? 999)
+    );
+}
+
+/**
+ * Derives SPL & Token-2022 Associated Token Accounts for a treasury wallet and checks on-chain status
+ * using chunked non-indexed `getMultipleAccounts` batches (<= 10 accounts per RPC request).
+ */
+export async function fetchTreasuryFeeAtaStatus(
+  rpcUrlOrPool,
+  treasuryWallet,
+  { preset = 'core', fetchImpl = fetch } = {}
+) {
+  const cleanTreasury = String(treasuryWallet || '').trim();
+  if (!isValidPubkey(cleanTreasury)) {
+    throw new Error('Valid Solana Mainnet treasury wallet pubkey is required.');
+  }
+
+  const pool = normalizeRpcPool(rpcUrlOrPool);
+  if (pool.length === 0) {
+    throw new Error('Solana Mainnet RPC endpoint is required.');
+  }
+
+  const rawPreset = String(preset || 'core').trim().toLowerCase();
+  const normalizedPreset = rawPreset === 'all' || rawPreset === 'stocks' ? rawPreset : 'core';
+  const selected = selectFeeAtaTokens(normalizedPreset);
+
+  const derived = await Promise.all(
+    selected.map(async (tok) => {
+      const tokenProgram = tok.tokenProgram || SPL_TOKEN_PROGRAM_ID;
+      const [ata] = await deriveAssociatedTokenAddress(cleanTreasury, tok.mint, tokenProgram);
+      return {
+        symbol: tok.symbol,
+        name: tok.name,
+        category: tok.category,
+        assetClass: tok.assetClass,
+        mint: tok.mint,
+        ata: String(ata),
+        tokenProgram,
+        standard: tokenProgram === TOKEN_2022_PROGRAM_ID ? 'Token-2022' : 'SPL'
+      };
+    })
+  );
+
+  const chunks = [];
+  for (let i = 0; i < derived.length; i += 10) {
+    chunks.push(derived.slice(i, i + 10));
+  }
+
+  const [chunkResults, splRentRes, t22RentRes] = await Promise.all([
+    Promise.allSettled(
+      chunks.map((chunk) =>
+        rpcCall(
+          pool,
+          'getMultipleAccounts',
+          [chunk.map((item) => item.ata), { encoding: 'base64', commitment: 'confirmed' }],
+          fetchImpl
+        )
+      )
+    ),
+    rpcCall(pool, 'getMinimumBalanceForRentExemption', [165, { commitment: 'confirmed' }], fetchImpl)
+      .then((v) => (Number(v) > 0 ? Number(v) : 2_039_280))
+      .catch(() => 2_039_280),
+    rpcCall(pool, 'getMinimumBalanceForRentExemption', [182, { commitment: 'confirmed' }], fetchImpl)
+      .then((v) => (Number(v) > 0 ? Number(v) : 2_157_600))
+      .catch(() => 2_157_600)
+  ]);
+
+  const items = [];
+  for (let c = 0; c < chunks.length; c++) {
+    const chunk = chunks[c];
+    const settled = chunkResults[c];
+    const accounts = settled?.status === 'fulfilled' ? settled.value?.value : null;
+    if (!Array.isArray(accounts) || accounts.length !== chunk.length) {
+      throw new Error('Unable to verify fee ATAs on Solana Mainnet RPC. Retry in a moment.');
+    }
+    for (let j = 0; j < chunk.length; j++) {
+      const row = chunk[j];
+      const rentLamports = row.standard === 'Token-2022' ? t22RentRes : splRentRes;
+      items.push({
+        ...row,
+        exists: Boolean(accounts[j]),
+        rentLamports
+      });
+    }
+  }
+
+  let readyCount = 0;
+  let missingCount = 0;
+  let estRentLamports = 0;
+  for (const item of items) {
+    if (item.exists) {
+      readyCount++;
+    } else {
+      missingCount++;
+      estRentLamports += Number(item.rentLamports || 2_039_280);
+    }
+  }
+
+  const batchSize = 6;
+  return {
+    ok: true,
+    treasuryWallet: cleanTreasury,
+    preset: normalizedPreset,
+    readyCount,
+    missingCount,
+    totalCount: items.length,
+    estRentLamports,
+    estRentSol: Number((estRentLamports / 1e9).toFixed(6)),
+    batchSize,
+    estBatches: Math.ceil(missingCount / batchSize),
+    checkedAt: Date.now(),
+    items
+  };
+}
+
 function resolveTriggerBase(apiKey) {
   return String(apiKey || '').trim() ? TRIGGER_PRO_API_BASE : TRIGGER_LITE_API_BASE;
 }

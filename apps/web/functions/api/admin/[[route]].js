@@ -3,6 +3,7 @@ import {
   handleAdminAccountKycPost,
   handleAdminCompliancePolicyPost,
   handleAdminConfigPost,
+  handleAdminFeeAtasGet,
   handleAdminInviteCodePost,
   handleAdminOverviewGet,
   handleAdminWaitlistGet
@@ -21,6 +22,10 @@ export async function onRequest(context) {
 
   if (action === 'overview' && request.method === 'GET') {
     const out = await handleAdminOverviewGet(request.url, url.origin, env);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+  }
+  if (action === 'fee-atas' && request.method === 'GET') {
+    const out = await handleAdminFeeAtasGet(request.url, url.origin, env);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
   if (action === 'config' && request.method === 'POST') {

@@ -15,6 +15,7 @@ import {
   handleAdminAccountKycPost,
   handleAdminCompliancePolicyPost,
   handleAdminConfigPost,
+  handleAdminFeeAtasGet,
   handleAdminInviteCodePost,
   handleAdminOverviewGet,
   handleAdminWaitlistGet,
@@ -496,6 +497,13 @@ export function bitmaeApiVitePlugin() {
 
         if (urlPath === '/api/admin/overview') {
           const out = await handleAdminOverviewGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/admin/fee-atas') {
+          const out = await handleAdminFeeAtasGet(req.url, origin, resolvedEnv);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
