@@ -12,6 +12,7 @@ import { fetchSpotCandlesData, getCachedSpotCandles, setCachedSpotCandles } from
 import { calcBollingerBands, calcEMA, calcVWAP } from '../../lib/chartIndicators';
 import { formatPrice } from '../../lib/format';
 import ChartDrawingOverlay from '../chart/ChartDrawingOverlay';
+import { ChartWatermark } from '../chart/ChartWatermark';
 import {
   Activity,
   CandlestickChart,
@@ -123,7 +124,8 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
         background: { color: 'transparent' },
         textColor: isLight ? '#52525b' : '#71717a',
         fontFamily: 'Plus Jakarta Sans, sans-serif',
-        fontSize: 11
+        fontSize: 11,
+        attributionLogo: false
       },
       grid: {
         vertLines: { color: isLight ? 'rgba(0,0,0,0.04)' : 'rgba(255,255,255,0.03)' },
@@ -568,9 +570,10 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
         onCloseMobile={() => setMobileDrawOpen(false)}
       >
         <div className="w-full h-full relative">
-          <div ref={containerRef} className="w-full h-full relative" />
+          <ChartWatermark isLight={isLight} />
+          <div ref={containerRef} className="w-full h-full relative z-[1]" />
           {!candlesLoading && (hasEmptyCandles || candlesError) && (
-            <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-auto">
+            <div className="absolute inset-0 z-[2] flex items-center justify-center p-4 pointer-events-auto">
               <div className="bitmae-panel rounded-2xl px-5 py-4 text-center space-y-2.5 max-w-xs">
                 <div className="text-xs font-extrabold text-white">
                   {selectedToken?.symbol}/{quoteToken?.symbol || 'USDC'} Chart Unavailable
