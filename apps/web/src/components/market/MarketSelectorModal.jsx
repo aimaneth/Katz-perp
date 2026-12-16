@@ -6,7 +6,7 @@ import { fetchSpotCatalogData, getCachedSpotCatalog } from '../../lib/platformAp
 import { formatPrice, formatPercent, formatCompactUsd, formatPairText } from '../../lib/format';
 import { CoinIcon } from '../ui/BitmaeMark';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
-import { Search, X } from 'lucide-react';
+import { CheckCircle2, Flame, Search, X } from 'lucide-react';
 
 const PERP_CATS = [
   { id: 'ALL', label: 'All' },
@@ -17,11 +17,13 @@ const PERP_CATS = [
   { id: 'SOLANA', label: 'Solana' },
   { id: 'MAJORS', label: 'Majors' },
   { id: 'MEMES', label: 'Memes' },
+  { id: 'ALTS', label: 'Alts' },
   { id: 'OUTCOME', label: 'Events' }
 ];
 
 const SPOT_CATS = [
   { id: 'ALL', label: 'All' },
+  { id: 'TRENDING', label: 'Trending' },
   { id: 'STOCKS', label: 'Stocks' },
   { id: 'SOLANA', label: 'Solana' },
   { id: 'CRYPTO', label: 'Crypto' },
@@ -109,7 +111,11 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
     const q = query.trim().toLowerCase();
     const base = spotSearchResults !== null ? spotSearchResults : spotCatalog;
     return base.filter((t) => {
-      if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) return false;
+      if (category === 'TRENDING') {
+        if (!t.isTrending) return false;
+      } else if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) {
+        return false;
+      }
       if (!q || spotSearchResults !== null) return true;
       return (
         t.symbol.toLowerCase().includes(q) ||
@@ -244,8 +250,22 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
                     <div className="flex items-center gap-2.5 min-w-0">
                       <CoinIcon symbol={tok.symbol} size="w-6 h-6" logoUrl={tok.logoUrl} />
                       <div className="min-w-0">
-                        <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <div className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
                           <span>{tok.symbol}/USDC</span>
+                          {tok.isVerified === true && (
+                            <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                          )}
+                          {tok.isVerified === false && (
+                            <span className="px-1 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300 leading-none">
+                              Unverified
+                            </span>
+                          )}
+                          {tok.isTrending && (
+                            <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-200 leading-none">
+                              <Flame className="w-2.5 h-2.5 text-amber-300" />
+                              <span>{tok.trendingRank ? `#${tok.trendingRank}` : 'Hot'}</span>
+                            </span>
+                          )}
                           <span className="px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-300">
                             SPOT
                           </span>
@@ -253,7 +273,10 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
                             <span className="text-[10px] text-sky-400 font-semibold">Stock</span>
                           )}
                         </div>
-                        <div className="text-[10px] text-zinc-500 truncate">{tok.name}</div>
+                        <div className="text-[10px] text-zinc-500 truncate">
+                          {tok.name}
+                          {tok.volume24h ? ` · Vol ${formatCompactUsd(tok.volume24h)}` : ''}
+                        </div>
                       </div>
                     </div>
                     <div className="text-right tabular-nums shrink-0">

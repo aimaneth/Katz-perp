@@ -676,8 +676,11 @@ async function makeSignedWallet() {
   return { kp, pubB58: bytesToBase58(rawPub) };
 }
 
+let lastTestAuthTs = 0;
+
 async function signAuth(walletObj, action, payload = {}) {
-  const ts = Date.now();
+  lastTestAuthTs = Math.max(Date.now(), lastTestAuthTs + 1);
+  const ts = lastTestAuthTs;
   const msg = `BITMAE_AUTH_V1|${action}|${walletObj.pubB58}|${ts}|${JSON.stringify(sortJsonKeysRecursive(payload))}`;
   const sigBuf = await crypto.subtle.sign('Ed25519', walletObj.kp.privateKey, new TextEncoder().encode(msg));
   return {
@@ -1913,7 +1916,7 @@ test('Canonical bitmae.xyz redirect, edge HTML SEO injection & GEO/discovery sta
   assert.match(homeHtml, /"@type": "FAQPage"/);
 
   const marketsHtml = await (await workerMod.default.fetch(new Request('https://bitmae.xyz/markets'), htmlEnv)).text();
-  assert.match(marketsHtml, /All Markets — 63 Perps &amp; 32\+ Spot \/ xStocks \| Bitmae/);
+  assert.match(marketsHtml, /All Markets — 80\+ Perps &amp; 100\+ Spot \/ xStocks \| Bitmae/);
   assert.match(marketsHtml, /<link rel="canonical" href="https:\/\/bitmae\.xyz\/markets" \/>/);
 
   const waitlistHtml = await (await workerMod.default.fetch(new Request('https://bitmae.xyz/waitlist'), htmlEnv)).text();
@@ -1935,7 +1938,7 @@ test('Canonical bitmae.xyz redirect, edge HTML SEO injection & GEO/discovery sta
 
   const llms = fs.readFileSync(path.join(webDir, 'public', 'llms.txt'), 'utf8');
   assert.match(llms, /https:\/\/bitmae\.xyz/);
-  assert.match(llms, /63/);
+  assert.match(llms, /80\+/);
 
   const llmsFull = fs.readFileSync(path.join(webDir, 'public', 'llms-full.txt'), 'utf8');
   assert.match(llmsFull, /Diamond/);
@@ -2854,6 +2857,126 @@ test('Dynamic Spot 100+ catalog merge, ?mints= batch enrichment, safety audit me
     assert.equal(heldPop.usdPrice, 0.45);
     assert.equal(heldPop.logoUrl, 'https://cdn.example/popcat.png');
     assert.equal(heldPop.isVerified, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('Candle ?before= history pagination, Ed25519 replay blocking, mutation origin guard & dynamic deep-link SEO', async () => {
+  const trader = await makeSignedWallet();
+  const fs = require('node:fs');
+  const indexHtml = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
+  const beforeSec = 1_750_000_000;
+  const popcatMint = '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr';
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('api.pacifica.fi/api/v1/kline') && u.includes('end_time=')) {
+      return Response.json({
+        data: [
+          { t: (beforeSec - 3600) * 1000, o: '140', h: '142', l: '139', c: '141', v: '100' },
+          { t: (beforeSec + 3600) * 1000, o: '150', h: '152', l: '149', c: '151', v: '50' }
+        ]
+      });
+    }
+    if (u.includes('geckoterminal.com/api/v2/networks/solana/tokens/')) {
+      return Response.json({ data: [{ id: 'solana_PoolPag11111111111111111111111111111111', attributes: { reserve_in_usd: '100000' } }] });
+    }
+    if (u.includes('geckoterminal.com/api/v2/networks/solana/pools/') && u.includes(`before_timestamp=${beforeSec}`)) {
+      return Response.json({
+        data: {
+          attributes: {
+            ohlcv_list: [[beforeSec - 3600, 0.4, 0.42, 0.39, 0.41, 9000]]
+          }
+        }
+      });
+    }
+    if (u.includes('/trades/history')) return Response.json({ data: [] });
+    if (u.includes('/funding/history')) return Response.json({ data: [] });
+    if (u.includes('/account?account=')) return Response.json({ data: { balance: '100', account_equity: '100' } });
+    if (u.includes('/positions?account=')) return Response.json({ data: [] });
+    return new Response('unexpected ' + u, { status: 404 });
+  };
+
+  try {
+    const env = {
+      ASSETS: {
+        fetch: async () =>
+          new Response(indexHtml, {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8' }
+          })
+      },
+      BITMAE_CLUSTER: 'mainnet-beta'
+    };
+
+    // 1. Perp & Spot candle pagination with ?before=
+    const perpCandlesRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/candles?market=SOL-PERP&interval=1h&limit=200&before=${beforeSec}`),
+      env
+    );
+    assert.equal(perpCandlesRes.status, 200);
+    const perpCandlesJson = await perpCandlesRes.json();
+    assert.equal(perpCandlesJson.candles.length, 1);
+    assert.ok(perpCandlesJson.candles[0].time < beforeSec);
+
+    const spotCandlesRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/spot/candles?mint=${popcatMint}&interval=1h&limit=200&before=${beforeSec}`),
+      env
+    );
+    assert.equal(spotCandlesRes.status, 200);
+    const spotCandlesJson = await spotCandlesRes.json();
+    assert.equal(spotCandlesJson.candles.length, 1);
+    assert.ok(spotCandlesJson.candles[0].time < beforeSec);
+
+    // 2. Signature replay protection: exact same signed payload succeeds once, then 401 on replay
+    const signedSessionBody = await signAuth(trader, 'siws_login', {});
+    const firstLogin = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/account/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://bitmae.example' },
+        body: JSON.stringify(signedSessionBody)
+      }),
+      env
+    );
+    assert.equal(firstLogin.status, 200);
+
+    const replayLogin = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/account/session', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://bitmae.example' },
+        body: JSON.stringify(signedSessionBody)
+      }),
+      env
+    );
+    assert.equal(replayLogin.status, 401);
+
+    // 3. Unauthorized cross-origin mutation request blocked with 403
+    const evilOriginRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/leaderboard/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
+        body: JSON.stringify({ wallet: trader.pubB58 })
+      }),
+      env
+    );
+    assert.equal(evilOriginRes.status, 403);
+
+    // 4. Dynamic /trade/:market & /spot/:asset edge SEO HTML injection
+    const tradeDeepHtml = await (await workerMod.default.fetch(
+      new Request('https://bitmae.xyz/trade/NVDA-PERP'),
+      env
+    )).text();
+    assert.match(tradeDeepHtml, /<title>NVDA-PERP Perpetual Futures \| Bitmae<\/title>/);
+    assert.match(tradeDeepHtml, /<link rel="canonical" href="https:\/\/bitmae\.xyz\/trade\/NVDA-PERP" \/>/);
+
+    const spotDeepHtml = await (await workerMod.default.fetch(
+      new Request('https://bitmae.xyz/spot/POPCAT'),
+      env
+    )).text();
+    assert.match(spotDeepHtml, /<title>POPCAT\/USDC Spot Trading \| Bitmae<\/title>/);
+    assert.match(spotDeepHtml, /<link rel="canonical" href="https:\/\/bitmae\.xyz\/spot\/POPCAT" \/>/);
   } finally {
     globalThis.fetch = origFetch;
   }

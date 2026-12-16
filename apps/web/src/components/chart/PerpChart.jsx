@@ -42,11 +42,30 @@ function setCachedPerpCandles(marketId, interval, candles) {
 function getPriceFormat(price) {
   const abs = Math.abs(Number(price || 0));
   if (abs === 0) return { type: 'price', precision: 2, minMove: 0.01 };
+  if (abs < 0.00001) return { type: 'price', precision: 8, minMove: 0.00000001 };
+  if (abs < 0.0001) return { type: 'price', precision: 7, minMove: 0.0000001 };
   if (abs < 0.001) return { type: 'price', precision: 6, minMove: 0.000001 };
   if (abs < 0.01) return { type: 'price', precision: 5, minMove: 0.00001 };
   if (abs < 2) return { type: 'price', precision: 4, minMove: 0.0001 };
   if (abs < 100) return { type: 'price', precision: 3, minMove: 0.001 };
   return { type: 'price', precision: 2, minMove: 0.01 };
+}
+
+function mergeOlderCandles(olderRows, existingRows) {
+  const byTime = new Map();
+  for (const row of existingRows || []) {
+    if (row && Number.isFinite(row.time)) byTime.set(row.time, row);
+  }
+  const earliest = existingRows?.[0]?.time ?? Infinity;
+  let addedCount = 0;
+  for (const row of olderRows || []) {
+    if (row && Number.isFinite(row.time) && row.time < earliest && !byTime.has(row.time)) {
+      byTime.set(row.time, row);
+      addedCount++;
+    }
+  }
+  const merged = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+  return { merged, addedCount };
 }
 
 export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
@@ -60,12 +79,17 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
   const candlesRef = useRef([]);
   const indicatorsMenuRef = useRef(null);
   const lastReloadNonceRef = useRef(0);
+  const historyLoadingRef = useRef(false);
+  const hasMoreHistoryRef = useRef(true);
+  const loadOlderHistoryRef = useRef(null);
+  const loadVersionRef = useRef(0);
 
   const [interval, setIntervalState] = useState('1h');
   const [chartType, setChartType] = useState('candles'); // 'candles' | 'area'
   const [showIndicatorsMenu, setShowIndicatorsMenu] = useState(false);
   const [showPosLines, setShowPosLines] = useState(true);
   const [candlesLoading, setCandlesLoading] = useState(false);
+  const [loadingMoreHistory, setLoadingMoreHistory] = useState(false);
   const [hasEmptyCandles, setHasEmptyCandles] = useState(false);
   const [candlesError, setCandlesError] = useState('');
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -170,7 +194,15 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
       if (d) setHoverCandle(d);
     });
 
+    const onVisibleRange = (range) => {
+      if (range && range.from < 20) {
+        loadOlderHistoryRef.current?.();
+      }
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleRange);
+
     return () => {
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onVisibleRange);
       ro.disconnect();
       chart.remove();
       chartRef.current = null;
@@ -187,6 +219,10 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
     if (!chart || !activeMarket) return undefined;
 
     let cancelled = false;
+    const version = ++loadVersionRef.current;
+    historyLoadingRef.current = false;
+    hasMoreHistoryRef.current = activeMarket?.marketKind !== 1;
+    setLoadingMoreHistory(false);
     setHoverCandle(null);
 
     const forceFetch = reloadNonce !== lastReloadNonceRef.current;
@@ -201,8 +237,8 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
         try { chart.removeSeries(volSeriesRef.current); } catch {}
         volSeriesRef.current = null;
       }
-      for (const s of indicatorSeriesRef.current) {
-        try { chart.removeSeries(s); } catch {}
+      for (const entry of indicatorSeriesRef.current) {
+        try { chart.removeSeries(entry?.series || entry); } catch {}
       }
       indicatorSeriesRef.current = [];
       priceLinesRef.current = [];
@@ -259,19 +295,18 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
       volSeriesRef.current = volSeries;
 
       if (candles.length > 0) {
-        const addLine = (data, color, lineWidth = 1) => {
+        const addLine = (computeFn, color, lineWidth = 1) => {
           const ls = chart.addSeries(LineSeries, { color, lineWidth, priceLineVisible: false, lastValueVisible: false });
-          ls.setData(data);
-          indicatorSeriesRef.current.push(ls);
+          ls.setData(computeFn(candles));
+          indicatorSeriesRef.current.push({ series: ls, compute: computeFn });
         };
-        if (indicators.ema9) addLine(calcEMA(candles, 9), isLight ? '#18181b' : '#f4f4f5', 1);
-        if (indicators.ema21) addLine(calcEMA(candles, 21), isLight ? '#52525b' : '#a1a1aa', 1);
-        if (indicators.ema50) addLine(calcEMA(candles, 50), isLight ? '#71717a' : '#71717a', 1);
-        if (indicators.vwap) addLine(calcVWAP(candles), isLight ? '#0369a1' : '#d4d4d8', 1);
+        if (indicators.ema9) addLine((rows) => calcEMA(rows, 9), isLight ? '#18181b' : '#f4f4f5', 1);
+        if (indicators.ema21) addLine((rows) => calcEMA(rows, 21), isLight ? '#52525b' : '#a1a1aa', 1);
+        if (indicators.ema50) addLine((rows) => calcEMA(rows, 50), isLight ? '#71717a' : '#71717a', 1);
+        if (indicators.vwap) addLine((rows) => calcVWAP(rows), isLight ? '#0369a1' : '#d4d4d8', 1);
         if (indicators.bb) {
-          const bb = calcBollingerBands(candles, 20, 2);
-          addLine(bb.upper, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
-          addLine(bb.lower, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
+          addLine((rows) => calcBollingerBands(rows, 20, 2).upper, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
+          addLine((rows) => calcBollingerBands(rows, 20, 2).lower, isLight ? 'rgba(24,24,27,0.35)' : 'rgba(244,244,245,0.4)', 1);
         }
 
         const total = candles.length;
@@ -287,12 +322,74 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
       }
     };
 
+    loadOlderHistoryRef.current = async () => {
+      if (cancelled || historyLoadingRef.current || !hasMoreHistoryRef.current) return;
+      const current = candlesRef.current;
+      if (!Array.isArray(current) || current.length === 0 || current.length >= 3000) {
+        hasMoreHistoryRef.current = false;
+        return;
+      }
+      const earliest = current[0]?.time;
+      if (!earliest) return;
+
+      historyLoadingRef.current = true;
+      setLoadingMoreHistory(true);
+      try {
+        const older = await fetchMarketCandles(activeMarket, interval, 400, {
+          ...(apiAvailable ? { apiBase: '' } : {}),
+          before: earliest
+        });
+        if (cancelled || loadVersionRef.current !== version || !mainSeriesRef.current || !chartRef.current) return;
+        const { merged, addedCount } = mergeOlderCandles(older, candlesRef.current);
+        if (addedCount === 0) {
+          hasMoreHistoryRef.current = false;
+          return;
+        }
+        const prevRange = chartRef.current.timeScale().getVisibleLogicalRange();
+        candlesRef.current = merged;
+        setCachedPerpCandles(activeMarket.id, interval, merged);
+
+        mainSeriesRef.current.setData(
+          chartType === 'area' ? merged.map((c) => ({ time: c.time, value: c.close })) : merged
+        );
+        if (volSeriesRef.current) {
+          volSeriesRef.current.setData(
+            merged.map((c) => ({
+              time: c.time,
+              value: c.volume,
+              color: c.close >= c.open ? 'rgba(16,185,129,0.22)' : 'rgba(244,63,94,0.22)'
+            }))
+          );
+        }
+        for (const item of indicatorSeriesRef.current) {
+          try {
+            if (item?.series && item?.compute) item.series.setData(item.compute(merged));
+          } catch {}
+        }
+        if (prevRange) {
+          chartRef.current.timeScale().setVisibleLogicalRange({
+            from: prevRange.from + addedCount,
+            to: prevRange.to + addedCount
+          });
+        }
+      } catch {
+        // retain current range cleanly on transient error
+      } finally {
+        if (!cancelled && loadVersionRef.current === version) {
+          historyLoadingRef.current = false;
+          setLoadingMoreHistory(false);
+        }
+      }
+    };
+
     const cached = !forceFetch ? getCachedPerpCandles(activeMarket.id, interval) : null;
     if (cached && cached.length > 0) {
       setCandlesLoading(false);
       setCandlesError('');
       renderPerpSeries(cached);
-      return undefined;
+      return () => {
+        cancelled = true;
+      };
     }
 
     setCandlesLoading(true);
@@ -300,7 +397,7 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
     setCandlesError('');
     (async () => {
       try {
-        const candles = await fetchMarketCandles(activeMarket, interval, 300, {
+        const candles = await fetchMarketCandles(activeMarket, interval, 500, {
           ...(apiAvailable ? { apiBase: '' } : {}),
           ...(livePx > 0 ? { livePrice: livePx } : {})
         });
@@ -383,13 +480,21 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
 
     const marketOrders = (openOrders || []).filter((o) => o.marketId === activeMarket.id);
     for (const o of marketOrders) {
-      const ordType = String(o.type || '').toUpperCase();
-      const px = Number(o.triggerPrice || o.price || 0);
+      const ordType = String(o.orderType || o.type || '').toUpperCase();
+      if (ordType === 'TWAP') continue;
+      const px = Number(o.triggerPrice || o.stopPrice || o.price || 0);
       if (px <= 0) continue;
       if (ordType === 'TP') {
         addOverlayLine(px, '#34d399', 'TP', LineStyle.Dashed);
       } else if (ordType === 'SL') {
         addOverlayLine(px, '#fb7185', 'SL', LineStyle.Dashed);
+      } else if (ordType === 'STOP' || ordType === 'STOP_LIMIT') {
+        addOverlayLine(
+          px,
+          '#f59e0b',
+          `${ordType === 'STOP_LIMIT' ? 'Stop-Limit' : 'Stop'} ${o.isLong ? 'L' : 'S'}`,
+          LineStyle.Dashed
+        );
       } else {
         addOverlayLine(
           px,
@@ -489,7 +594,11 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
             <span>Draw</span>
           </button>
 
-          {candlesLoading && <span className="text-[10px] text-zinc-500 ml-1">Loading...</span>}
+          {(candlesLoading || loadingMoreHistory) && (
+            <span className="text-[10px] text-zinc-500 ml-1">
+              {loadingMoreHistory ? 'History...' : 'Loading...'}
+            </span>
+          )}
         </div>
 
         <button

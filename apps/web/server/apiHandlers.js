@@ -200,6 +200,7 @@ const spotBalancesCache = new Map();
 const swapQuoteCache = new Map();
 const spotSearchCache = new Map();
 const waitlistRateBuckets = new Map();
+const apiWriteRateBuckets = new Map();
 
 export function buildTransportFromEnv(env = {}) {
   const cluster = env.BITMAE_CLUSTER || env.KATZ_CLUSTER || env.VITE_SOLANA_CLUSTER || 'devnet';
@@ -310,11 +311,14 @@ export async function handleCandlesGet(reqUrl, origin, env = {}) {
   const rawInt = url.searchParams.get('interval') || '1h';
   const interval = VALID_CANDLE_INTERVALS.has(rawInt) ? rawInt : '1h';
   const limit = Math.min(500, Math.max(20, Math.round(Number(url.searchParams.get('limit') || 300))));
-  const key = `${market.id}:${interval}:${limit}`;
+  const before = Math.floor(Number(url.searchParams.get('before') || 0));
+  const beforeSec = Number.isFinite(before) && before > 0 ? before : 0;
+  const key = `${market.id}:${interval}:${limit}:${beforeSec}`;
   const now = Date.now();
+  const cacheTtlMs = beforeSec > 0 ? 300_000 : 15_000;
 
   const hit = candlesCache.get(key);
-  if (hit && now - hit.ts <= 15_000) {
+  if (hit && now - hit.ts <= cacheTtlMs) {
     return {
       status: 200,
       headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
@@ -323,10 +327,13 @@ export async function handleCandlesGet(reqUrl, origin, env = {}) {
   }
 
   const payload = await singleFlight(`candles:${key}`, async () => {
-    const { source, candles } = await fetchMarketCandlesWithSource(market, interval, limit);
+    const { source, candles } = await fetchMarketCandlesWithSource(market, interval, limit, {
+      ...(beforeSec > 0 ? { before: beforeSec } : {})
+    });
     return {
       marketId: market.id,
       interval,
+      before: beforeSec || undefined,
       source,
       candles
     };
@@ -450,6 +457,7 @@ const RPC_READ_CACHE_TTL_MS = {
 export function resetRpcRateLimitForTests() {
   rpcRateBuckets.clear();
   waitlistRateBuckets.clear();
+  apiWriteRateBuckets.clear();
   rpcEndpointCooldown.clear();
   rpcReadCache.clear();
   balancesCache.clear();
@@ -526,6 +534,47 @@ function checkRateBucket(bucketMap, clientKey, maxReq = 90, windowMs = 10_000) {
 
 function checkRpcRateLimit(clientKey, maxReq = 90, windowMs = 10_000) {
   return checkRateBucket(rpcRateBuckets, clientKey, maxReq, windowMs);
+}
+
+function isAllowedMutationOrigin(reqOrigin, env = {}, originHint = '') {
+  if (!reqOrigin) return true;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(reqOrigin)) return true;
+  const allowed = new Set(['https://bitmae.xyz', 'https://www.bitmae.xyz']);
+  if (originHint) {
+    try {
+      allowed.add(new URL(originHint).origin);
+    } catch {}
+  }
+  if (env?.BITMAE_SITE_URL) {
+    try {
+      allowed.add(new URL(String(env.BITMAE_SITE_URL)).origin);
+    } catch {}
+  }
+  for (const extra of String(env?.BITMAE_ALLOWED_ORIGINS || '').split(',')) {
+    const clean = extra.trim();
+    if (clean) allowed.add(clean);
+  }
+  return allowed.has(reqOrigin);
+}
+
+function enforceMutationGuard(reqHeaders = {}, env = {}, bucketPrefix = 'write', maxReq = 60, windowMs = 60_000, originHint = '') {
+  const reqOrigin = getHeader(reqHeaders, 'origin');
+  if (reqOrigin && !isAllowedMutationOrigin(reqOrigin, env, originHint)) {
+    return {
+      status: 403,
+      headers: { 'content-type': 'application/json', Vary: 'Origin', ...CORS_HEADERS },
+      body: { ok: false, error: 'Origin not allowed for mutation request.' }
+    };
+  }
+  const ip = resolveClientIp(reqHeaders);
+  if (!checkRateBucket(apiWriteRateBuckets, `${bucketPrefix}:${ip}`, maxReq, windowMs)) {
+    return {
+      status: 429,
+      headers: { 'content-type': 'application/json', 'Retry-After': '60', ...CORS_HEADERS },
+      body: { ok: false, error: 'Too many requests. Please slow down.' }
+    };
+  }
+  return null;
 }
 
 export function handleRpcProxyOptions(reqUrl, origin, env = {}, reqHeaders = {}) {
@@ -1144,7 +1193,9 @@ export async function handleMainnetPacificaSnapshotGet(reqUrl, origin, env = {})
   }
 }
 
-export async function handleMainnetPacificaActionPost(bodyJson = {}, env = {}, reqHeaders = {}) {
+export async function handleMainnetPacificaActionPost(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'pacifica-action', 120, 60_000, origin);
+  if (guard) return guard;
   try {
     const actionPath = bodyJson?.path || bodyJson?.actionPath || '';
     const payload = bodyJson?.payload && typeof bodyJson.payload === 'object'
@@ -1393,7 +1444,9 @@ export async function handleLeaderboardGet(reqUrl, origin, env = {}) {
   }
 }
 
-export async function handleLeaderboardSyncPost(bodyJson = {}, env = {}) {
+export async function handleLeaderboardSyncPost(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'lb-sync', 30, 60_000, origin);
+  if (guard) return guard;
   try {
     const wallet = String(bodyJson?.wallet || '').trim();
     const handle = String(bodyJson?.handle || '').trim();
@@ -1482,7 +1535,9 @@ export async function handleFeedGet(reqUrl, origin, env = {}) {
   }
 }
 
-export async function handleFeedPost(bodyJson = {}, env = {}, reqHeaders = {}) {
+export async function handleFeedPost(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'feed-post', 60, 60_000, origin);
+  if (guard) return guard;
   try {
     const { wallet } = await verifyAuthOrSignedAction(env, {
       reqHeaders,
@@ -1507,7 +1562,9 @@ export async function handleFeedPost(bodyJson = {}, env = {}, reqHeaders = {}) {
   }
 }
 
-export async function handleFeedLikePost(bodyJson = {}, env = {}, reqHeaders = {}) {
+export async function handleFeedLikePost(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'feed-like', 60, 60_000, origin);
+  if (guard) return guard;
   try {
     const { wallet } = await verifyAuthOrSignedAction(env, {
       reqHeaders,
@@ -1533,7 +1590,9 @@ export async function handleFeedLikePost(bodyJson = {}, env = {}, reqHeaders = {
   }
 }
 
-export async function handleFeedDelete(bodyJson = {}, env = {}, reqHeaders = {}) {
+export async function handleFeedDelete(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'feed-del', 60, 60_000, origin);
+  if (guard) return guard;
   try {
     const { wallet } = await verifyAuthOrSignedAction(env, {
       reqHeaders,
@@ -1643,7 +1702,9 @@ export async function handleAdminFeeAtasGet(reqUrl, origin, env = {}) {
   }
 }
 
-export async function handleAdminConfigPost(bodyJson = {}, env = {}) {
+export async function handleAdminConfigPost(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'admin', 60, 60_000, origin);
+  if (guard) return guard;
   try {
     const wallet = await verifySignedWalletAction({
       wallet: bodyJson?.wallet,
@@ -1651,7 +1712,7 @@ export async function handleAdminConfigPost(bodyJson = {}, env = {}) {
       timestamp: bodyJson?.timestamp,
       signature: bodyJson?.signature,
       payload: bodyJson?.payload || {}
-    });
+    }, env);
     const config = await savePlatformConfig(env, bodyJson?.payload || {}, wallet);
     return {
       status: 200,
@@ -1667,7 +1728,9 @@ export async function handleAdminConfigPost(bodyJson = {}, env = {}) {
   }
 }
 
-export async function handleAdminCompliancePolicyPost(bodyJson = {}, env = {}) {
+export async function handleAdminCompliancePolicyPost(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'admin', 60, 60_000, origin);
+  if (guard) return guard;
   try {
     const wallet = await verifySignedWalletAction({
       wallet: bodyJson?.wallet,
@@ -1675,7 +1738,7 @@ export async function handleAdminCompliancePolicyPost(bodyJson = {}, env = {}) {
       timestamp: bodyJson?.timestamp,
       signature: bodyJson?.signature,
       payload: bodyJson?.payload || {}
-    });
+    }, env);
     const compliancePolicy = await saveCompliancePolicy(env, bodyJson?.payload || {}, wallet);
     return {
       status: 200,
@@ -1691,7 +1754,9 @@ export async function handleAdminCompliancePolicyPost(bodyJson = {}, env = {}) {
   }
 }
 
-export async function handleAdminAccountKycPost(bodyJson = {}, env = {}) {
+export async function handleAdminAccountKycPost(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'admin', 60, 60_000, origin);
+  if (guard) return guard;
   try {
     const wallet = await verifySignedWalletAction({
       wallet: bodyJson?.wallet,
@@ -1699,7 +1764,7 @@ export async function handleAdminAccountKycPost(bodyJson = {}, env = {}) {
       timestamp: bodyJson?.timestamp,
       signature: bodyJson?.signature,
       payload: bodyJson?.payload || {}
-    });
+    }, env);
     const payload = bodyJson?.payload || {};
     const profile = await adminUpdateAccountCompliance(env, {
       adminWallet: wallet,
@@ -1877,12 +1942,15 @@ export async function handleSpotCandlesGet(reqUrl, origin) {
     const mint = known?.mint || mintOrSym;
     const rawInt = url.searchParams.get('interval') || '1h';
     const interval = VALID_CANDLE_INTERVALS.has(rawInt) ? rawInt : '1h';
-    const limit = Math.min(300, Math.max(20, Math.round(Number(url.searchParams.get('limit') || 120))));
-    const key = `${mint}:${interval}:${limit}`;
+    const limit = Math.min(500, Math.max(20, Math.round(Number(url.searchParams.get('limit') || 120))));
+    const rawBefore = Math.floor(Number(url.searchParams.get('before') || 0));
+    const beforeSec = Number.isFinite(rawBefore) && rawBefore > 0 ? rawBefore : 0;
+    const key = `${mint}:${interval}:${limit}:${beforeSec}`;
     const now = Date.now();
+    const cacheTtlMs = beforeSec > 0 ? 300_000 : 30_000;
 
     const hit = spotCandlesCache.get(key);
-    if (hit && now - hit.ts <= 30_000) {
+    if (hit && now - hit.ts <= cacheTtlMs) {
       return {
         status: 200,
         headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_SLOW, ...CORS_HEADERS },
@@ -1891,8 +1959,10 @@ export async function handleSpotCandlesGet(reqUrl, origin) {
     }
 
     const payload = await singleFlight(`spot-candles:${key}`, async () => {
-      const res = await fetchSpotTokenCandles(mint, interval, limit);
-      return { ok: true, mint, interval, ...res };
+      const res = await fetchSpotTokenCandles(mint, interval, limit, {
+        ...(beforeSec > 0 ? { before: beforeSec } : {})
+      });
+      return { ok: true, mint, interval, before: beforeSec || undefined, ...res };
     });
     const hasCandles = Array.isArray(payload?.candles) && payload.candles.length > 0;
     if (hasCandles) {
@@ -2158,7 +2228,9 @@ async function fetchConfirmedTransaction(txSignature, rpcPool = []) {
   return null;
 }
 
-export async function handleSpotRecordFillPost(bodyJson = {}, env = {}) {
+export async function handleSpotRecordFillPost(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'spot-fill', 60, 60_000, origin);
+  if (guard) return guard;
   try {
     const wallet = String(bodyJson?.wallet || bodyJson?.userPublicKey || '').trim();
     const txSignature = String(bodyJson?.txSignature || bodyJson?.signature || '').trim();
@@ -2271,7 +2343,9 @@ export async function handleAccountMeGet(reqUrl, origin, env = {}) {
   }
 }
 
-export async function handleAccountSessionPost(bodyJson = {}, env = {}) {
+export async function handleAccountSessionPost(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'session-login', 30, 60_000, origin);
+  if (guard) return guard;
   try {
     const out = await createSiwsSession(env, {
       wallet: bodyJson?.wallet,
@@ -2584,7 +2658,9 @@ export async function handleAdminWaitlistGet(reqUrl, origin, env = {}) {
   }
 }
 
-export async function handleAdminInviteCodePost(bodyJson = {}, env = {}) {
+export async function handleAdminInviteCodePost(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'admin', 60, 60_000, origin);
+  if (guard) return guard;
   try {
     const wallet = await verifySignedWalletAction({
       wallet: bodyJson?.wallet,
@@ -2592,7 +2668,7 @@ export async function handleAdminInviteCodePost(bodyJson = {}, env = {}) {
       timestamp: bodyJson?.timestamp,
       signature: bodyJson?.signature,
       payload: bodyJson?.payload || {}
-    });
+    }, env);
     if (!isAdminWallet(wallet, env)) {
       return {
         status: 403,

@@ -227,15 +227,22 @@ export async function fetchPacificaKlines(symbol, interval = '1h', limit = 300, 
   const iv = INTERVAL_MAP[interval] || '1h';
   const sec = INTERVAL_SEC[iv] || 3600;
   const count = Math.min(500, Math.max(20, Number(limit || 300)));
-  const now = Date.now();
-  const startTime = Math.max(0, now - count * sec * 1000);
+  const beforeSec = Number(opts?.before || 0) > 0 ? Math.floor(Number(opts.before)) : 0;
+  const endTimeMs = Number(opts?.endTime || 0) > 0
+    ? Math.floor(Number(opts.endTime))
+    : beforeSec > 0
+      ? beforeSec * 1000 - 1
+      : Date.now();
+  const startTime = Math.max(0, endTimeMs - count * sec * 1000);
   const sym = encodeURIComponent(String(symbol || 'SOL').trim());
+  const endParam = beforeSec > 0 || Number(opts?.endTime || 0) > 0 ? `&end_time=${endTimeMs}` : '';
   const json = await fetchJsonWithTimeout(
-    `${baseUrl}/kline?symbol=${sym}&interval=${encodeURIComponent(iv)}&start_time=${startTime}`,
+    `${baseUrl}/kline?symbol=${sym}&interval=${encodeURIComponent(iv)}&start_time=${startTime}${endParam}`,
     {},
     opts.timeoutMs || 4500
   );
-  return Array.isArray(json?.data) ? json.data : [];
+  const rows = Array.isArray(json?.data) ? json.data : [];
+  return beforeSec > 0 ? rows.filter((r) => Math.floor(Number(r?.t) / 1000) < beforeSec) : rows;
 }
 
 function classifyPacificaOrderType(ord) {

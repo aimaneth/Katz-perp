@@ -229,7 +229,11 @@ const SCHEMA_STATEMENTS = [
     fee_usd REAL NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_spot_swaps_wallet ON spot_swaps (wallet, created_at DESC)`
+  `CREATE INDEX IF NOT EXISTS idx_spot_swaps_wallet ON spot_swaps (wallet, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS used_auth_nonces (
+    sig_hash TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
+  )`
 ];
 
 const initializedDbs = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
@@ -253,7 +257,8 @@ const memoryStore = {
   inviteCodes: new Map(),
   inviteRedemptions: new Map(),
   accessGateConfig: null,
-  spotSwaps: new Map()
+  spotSwaps: new Map(),
+  usedAuthNonces: new Map()
 };
 
 export function resetMemoryPlatformStore() {
@@ -276,6 +281,7 @@ export function resetMemoryPlatformStore() {
   memoryStore.inviteRedemptions.clear();
   memoryStore.accessGateConfig = null;
   memoryStore.spotSwaps.clear();
+  memoryStore.usedAuthNonces.clear();
 }
 
 function makeHttpError(message, status = 400) {
@@ -321,7 +327,7 @@ export function isAdminWallet(wallet, env = {}) {
  * Verifies a client wallet's off-chain Ed25519 signature over:
  * `BITMAE_AUTH_V1|<action>|<wallet>|<timestamp>|<sortedCanonicalJsonPayload>`
  */
-export async function verifySignedWalletAction({ wallet, action, timestamp, signature, payload = {} }) {
+export async function verifySignedWalletAction({ wallet, action, timestamp, signature, payload = {} }, env = null) {
   const cleanWallet = String(wallet || '').trim();
   const cleanAction = String(action || '').trim();
   const cleanSig = String(signature || '').trim();
@@ -374,6 +380,34 @@ export async function verifySignedWalletAction({ wallet, action, timestamp, sign
   if (!valid) {
     throw makeHttpError('Invalid wallet Ed25519 signature.', 401);
   }
+
+  // Single-use signature replay protection inside the 5-minute window
+  const now = Date.now();
+  const exp = now + 310_000;
+  const replayHash = await sha256Hex(`${cleanAction}|${cleanWallet}|${ts}|${cleanSig}`);
+  if (memoryStore.usedAuthNonces.size > 500) {
+    for (const [k, v] of memoryStore.usedAuthNonces) {
+      if (v <= now) memoryStore.usedAuthNonces.delete(k);
+    }
+  }
+  const existingExp = memoryStore.usedAuthNonces.get(replayHash);
+  if (existingExp && existingExp > now) {
+    throw makeHttpError('Signed request already used (replay blocked). Please sign again.', 401);
+  }
+  const db = env ? getDb(env) : null;
+  if (db) {
+    await ensureD1Schema(db);
+    await db.prepare('DELETE FROM used_auth_nonces WHERE expires_at <= ?').bind(now).run().catch(() => {});
+    const ins = await db
+      .prepare('INSERT OR IGNORE INTO used_auth_nonces (sig_hash, expires_at) VALUES (?, ?)')
+      .bind(replayHash, exp)
+      .run();
+    if (Number(ins?.meta?.changes ?? 1) === 0) {
+      throw makeHttpError('Signed request already used (replay blocked). Please sign again.', 401);
+    }
+  }
+  memoryStore.usedAuthNonces.set(replayHash, exp);
+
   return cleanWallet;
 }
 
@@ -2017,7 +2051,7 @@ export async function createSiwsSession(env = {}, { wallet, timestamp, signature
     timestamp,
     signature,
     payload: payload || {}
-  });
+  }, env);
   const account = await ensureAccountForWallet(env, verifiedWallet);
   const sessionToken = generateSessionSecretHex();
   const tokenHash = await sha256Hex(sessionToken);
@@ -2075,7 +2109,7 @@ export async function verifyAuthOrSignedAction(env = {}, { reqHeaders = {}, body
     timestamp: bodyJson?.timestamp,
     signature: bodyJson?.signature,
     payload: bodyJson?.payload || {}
-  });
+  }, env);
   const account = await ensureAccountForWallet(env, signedWallet);
   return { wallet: signedWallet, accountId: account.accountId, via: 'signature', tokenHash: null };
 }
@@ -2094,7 +2128,7 @@ export async function revokeSiwsSession(env = {}, { reqHeaders = {}, bodyJson = 
       timestamp: bodyJson?.timestamp,
       signature: bodyJson?.signature,
       payload: bodyJson?.payload || {}
-    });
+    }, env);
     const acct = await ensureAccountForWallet(env, verified);
     targetAccountId = acct.accountId;
     targetWallet = verified;
@@ -2284,7 +2318,7 @@ export async function linkSecondaryWallet(
     timestamp: secondaryTimestamp,
     signature: secondarySignature,
     payload: { primaryWallet: cleanPrimary }
-  });
+  }, env);
   if (verifiedSecondary === cleanPrimary) {
     throw makeHttpError('Secondary wallet must be different from your primary wallet.', 400);
   }

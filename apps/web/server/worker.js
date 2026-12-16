@@ -81,7 +81,7 @@ const EDGE_CACHEABLE_PATHS = new Set([
   '/api/leaderboard'
 ]);
 
-const PRIVATE_CACHE_QUERY_PARAMS = ['wallet', 'account', 'owner', 'user', 'taker'];
+const PRIVATE_CACHE_QUERY_PARAMS = ['wallet', 'account', 'owner', 'user', 'taker', 'refresh'];
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
@@ -174,7 +174,7 @@ async function handleApiRequest(request, env) {
         return jsonResponse(out.body, out.status, out.headers);
       }
       if (subAction === 'action' && request.method === 'POST') {
-        const out = await handleMainnetPacificaActionPost(await request.json().catch(() => ({})), env, headers);
+        const out = await handleMainnetPacificaActionPost(await request.json().catch(() => ({})), env, headers, origin);
         return jsonResponse(out.body, out.status, out.headers);
       }
     }
@@ -264,7 +264,7 @@ async function handleApiRequest(request, env) {
       }
     }
     if (action === 'record-fill' && request.method === 'POST') {
-      const out = await handleSpotRecordFillPost(await request.json().catch(() => ({})), env);
+      const out = await handleSpotRecordFillPost(await request.json().catch(() => ({})), env, headers, origin);
       return jsonResponse(out.body, out.status, out.headers);
     }
   }
@@ -275,7 +275,7 @@ async function handleApiRequest(request, env) {
       return jsonResponse(out.body, out.status, out.headers);
     }
     if (sub === 'session' && request.method === 'POST') {
-      const out = await handleAccountSessionPost(await request.json().catch(() => ({})), env);
+      const out = await handleAccountSessionPost(await request.json().catch(() => ({})), env, headers, origin);
       return jsonResponse(out.body, out.status, out.headers);
     }
     if (sub === 'session/revoke' && request.method === 'POST') {
@@ -313,7 +313,7 @@ async function handleApiRequest(request, env) {
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/leaderboard/sync' && request.method === 'POST') {
-    const out = await handleLeaderboardSyncPost(await request.json().catch(() => ({})), env);
+    const out = await handleLeaderboardSyncPost(await request.json().catch(() => ({})), env, headers, origin);
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/referrals/me') {
@@ -330,20 +330,20 @@ async function handleApiRequest(request, env) {
   }
   if (pathname === '/api/feed/post') {
     if (request.method === 'POST') {
-      const out = await handleFeedPost(await request.json().catch(() => ({})), env, headers);
+      const out = await handleFeedPost(await request.json().catch(() => ({})), env, headers, origin);
       return jsonResponse(out.body, out.status, out.headers);
     }
     if (request.method === 'DELETE') {
-      const out = await handleFeedDelete(await request.json().catch(() => ({})), env, headers);
+      const out = await handleFeedDelete(await request.json().catch(() => ({})), env, headers, origin);
       return jsonResponse(out.body, out.status, out.headers);
     }
   }
   if (pathname === '/api/feed/delete' && request.method === 'POST') {
-    const out = await handleFeedDelete(await request.json().catch(() => ({})), env, headers);
+    const out = await handleFeedDelete(await request.json().catch(() => ({})), env, headers, origin);
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/feed/like' && request.method === 'POST') {
-    const out = await handleFeedLikePost(await request.json().catch(() => ({})), env, headers);
+    const out = await handleFeedLikePost(await request.json().catch(() => ({})), env, headers, origin);
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/admin/overview') {
@@ -355,15 +355,15 @@ async function handleApiRequest(request, env) {
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/admin/config' && request.method === 'POST') {
-    const out = await handleAdminConfigPost(await request.json().catch(() => ({})), env);
+    const out = await handleAdminConfigPost(await request.json().catch(() => ({})), env, headers, origin);
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/admin/compliance-policy' && request.method === 'POST') {
-    const out = await handleAdminCompliancePolicyPost(await request.json().catch(() => ({})), env);
+    const out = await handleAdminCompliancePolicyPost(await request.json().catch(() => ({})), env, headers, origin);
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/admin/account-kyc' && request.method === 'POST') {
-    const out = await handleAdminAccountKycPost(await request.json().catch(() => ({})), env);
+    const out = await handleAdminAccountKycPost(await request.json().catch(() => ({})), env, headers, origin);
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/admin/waitlist') {
@@ -371,7 +371,7 @@ async function handleApiRequest(request, env) {
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/admin/invite-code' && request.method === 'POST') {
-    const out = await handleAdminInviteCodePost(await request.json().catch(() => ({})), env);
+    const out = await handleAdminInviteCodePost(await request.json().catch(() => ({})), env, headers, origin);
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/waitlist/stats') {

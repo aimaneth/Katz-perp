@@ -919,7 +919,16 @@ const YAHOO_RANGE_MAP = {
   '15m': { yInt: '15m', range: '1mo', aggSec: 0 },
   '1h': { yInt: '1h', range: '3mo', aggSec: 0 },
   '4h': { yInt: '1h', range: '6mo', aggSec: 14_400 },
-  '1D': { yInt: '1d', range: '2y', aggSec: 0 }
+  '1D': { yInt: '1d', range: '5y', aggSec: 0 }
+};
+
+const SPOT_INTERVAL_SEC = {
+  '1m': 60,
+  '5m': 300,
+  '15m': 900,
+  '1h': 3600,
+  '4h': 14400,
+  '1D': 86400
 };
 
 const CB_GRAN_MAP = {
@@ -1012,17 +1021,24 @@ export function aggregateSpotCandles(candles, bucketSec) {
   return Array.from(buckets.values()).sort((a, b) => a.time - b.time);
 }
 
-async function fetchYahooStockCandles(ticker, interval = '1h', limit = 120, fetchImpl = fetch) {
+async function fetchYahooStockCandles(ticker, interval = '1h', limit = 120, optsOrFetch = fetch) {
   const cleanTicker = String(ticker || '').trim();
   if (!cleanTicker) return [];
+  const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
+  const beforeSec = typeof optsOrFetch === 'object' && Number(optsOrFetch?.before) > 0 ? Math.floor(Number(optsOrFetch.before)) : 0;
+  const stepSec = SPOT_INTERVAL_SEC[interval] || 3600;
   const spec = YAHOO_RANGE_MAP[interval] || YAHOO_RANGE_MAP['1h'];
   const hosts = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 
   for (const host of hosts) {
     try {
+      const winQs =
+        beforeSec > 0
+          ? `period1=${Math.max(0, beforeSec - stepSec * Math.min(500, Math.max(60, limit + 10)))}&period2=${beforeSec - 1}`
+          : `range=${encodeURIComponent(spec.range)}`;
       const url = `${host}/v8/finance/chart/${encodeURIComponent(cleanTicker)}?interval=${encodeURIComponent(
         spec.yInt
-      )}&range=${encodeURIComponent(spec.range)}&includePrePost=true`;
+      )}&${winQs}&includePrePost=true`;
       const json = await fetchJsonWithTimeout(
         url,
         { headers: { 'user-agent': 'Mozilla/5.0' } },
@@ -1052,6 +1068,9 @@ async function fetchYahooStockCandles(ticker, interval = '1h', limit = 120, fetc
       if (spec.aggSec > 0 && candles.length > 0) {
         candles = aggregateSpotCandles(candles, spec.aggSec);
       }
+      if (beforeSec > 0) {
+        candles = candles.filter((c) => c.time < beforeSec);
+      }
       if (candles.length > 0) {
         return candles.slice(-limit);
       }
@@ -1062,53 +1081,84 @@ async function fetchYahooStockCandles(ticker, interval = '1h', limit = 120, fetc
   return [];
 }
 
-async function fetchOkxSpotCandles(instId, interval = '1h', limit = 120, { invert = false } = {}, fetchImpl = fetch) {
+async function fetchOkxSpotCandles(instId, interval = '1h', limit = 120, opts = {}, fetchImpl = fetch) {
   if (!instId) return [];
+  const invert = Boolean(opts?.invert);
+  const beforeSec = Number(opts?.before || 0) > 0 ? Math.floor(Number(opts.before)) : 0;
   const bar = OKX_SPOT_BAR_MAP[interval] || '1H';
+  const parseOkx = (rows) => {
+    const mapped = [];
+    for (const r of rows) {
+      if (!Array.isArray(r) || r.length < 5) continue;
+      const time = Math.floor(Number(r[0]) / 1000);
+      const o = Number(r[1]);
+      const h = Number(r[2]);
+      const l = Number(r[3]);
+      const c = Number(r[4]);
+      const volQuote = Number(r[7] || 0);
+      const baseVol = Number(r[6] || r[5] || 0);
+      if (!Number.isFinite(time) || o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+      if (invert) {
+        mapped.push({
+          time,
+          open: 1 / o,
+          high: 1 / l,
+          low: 1 / h,
+          close: 1 / c,
+          volume: volQuote || baseVol
+        });
+      } else {
+        mapped.push({
+          time,
+          open: o,
+          high: h,
+          low: l,
+          close: c,
+          volume: volQuote || baseVol * c
+        });
+      }
+    }
+    let out = normalizeSpotCandles(mapped);
+    if (beforeSec > 0) out = out.filter((row) => row.time < beforeSec);
+    return out;
+  };
+
+  if (beforeSec > 0) {
+    try {
+      const histUrl = `https://www.okx.com/api/v5/market/history-candles?instId=${encodeURIComponent(
+        instId
+      )}&bar=${encodeURIComponent(bar)}&after=${beforeSec * 1000}&limit=${Math.min(300, Math.max(20, limit))}`;
+      const histJson = await fetchJsonWithTimeout(histUrl, {}, fetchImpl, 3500);
+      const histRows = Array.isArray(histJson?.data) ? histJson.data : [];
+      const histOut = parseOkx(histRows);
+      if (histOut.length > 0) return histOut.slice(-limit);
+    } catch {
+      // fall through to standard endpoint
+    }
+  }
+
+  const afterParam = beforeSec > 0 ? `&after=${beforeSec * 1000}` : '';
   const url = `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=${encodeURIComponent(
     bar
-  )}&limit=${Math.min(300, Math.max(20, limit))}`;
+  )}&limit=${Math.min(300, Math.max(20, limit))}${afterParam}`;
   const json = await fetchJsonWithTimeout(url, {}, fetchImpl, 3500);
   const rows = Array.isArray(json?.data) ? json.data : [];
   if (rows.length === 0) return [];
-  const mapped = [];
-  for (const r of rows) {
-    if (!Array.isArray(r) || r.length < 5) continue;
-    const time = Math.floor(Number(r[0]) / 1000);
-    const o = Number(r[1]);
-    const h = Number(r[2]);
-    const l = Number(r[3]);
-    const c = Number(r[4]);
-    const volQuote = Number(r[7] || 0);
-    const baseVol = Number(r[6] || r[5] || 0);
-    if (!Number.isFinite(time) || o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
-    if (invert) {
-      mapped.push({
-        time,
-        open: 1 / o,
-        high: 1 / l,
-        low: 1 / h,
-        close: 1 / c,
-        volume: volQuote || baseVol
-      });
-    } else {
-      mapped.push({
-        time,
-        open: o,
-        high: h,
-        low: l,
-        close: c,
-        volume: volQuote || baseVol * c
-      });
-    }
-  }
-  return normalizeSpotCandles(mapped).slice(-limit);
+  return parseOkx(rows).slice(-limit);
 }
 
-async function fetchCoinbaseSpotCandles(productId, interval = '1h', limit = 120, fetchImpl = fetch) {
+async function fetchCoinbaseSpotCandles(productId, interval = '1h', limit = 120, optsOrFetch = fetch) {
   if (!productId) return [];
+  const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
+  const beforeSec = typeof optsOrFetch === 'object' && Number(optsOrFetch?.before) > 0 ? Math.floor(Number(optsOrFetch.before)) : 0;
   const spec = CB_GRAN_MAP[interval] || CB_GRAN_MAP['1h'];
-  const url = `https://api.exchange.coinbase.com/products/${encodeURIComponent(productId)}/candles?granularity=${spec.gran}`;
+  const endSec = beforeSec > 0 ? beforeSec - 1 : Math.floor(Date.now() / 1000);
+  const startSec = Math.max(0, endSec - spec.gran * Math.min(300, Math.max(20, limit)));
+  const rangeQs =
+    beforeSec > 0
+      ? `&start=${encodeURIComponent(new Date(startSec * 1000).toISOString())}&end=${encodeURIComponent(new Date(endSec * 1000).toISOString())}`
+      : '';
+  const url = `https://api.exchange.coinbase.com/products/${encodeURIComponent(productId)}/candles?granularity=${spec.gran}${rangeQs}`;
   const rows = await fetchJsonWithTimeout(url, {}, fetchImpl, 3500);
   if (!Array.isArray(rows) || rows.length === 0) return [];
   let candles = normalizeSpotCandles(
@@ -1124,18 +1174,22 @@ async function fetchCoinbaseSpotCandles(productId, interval = '1h', limit = 120,
   if (spec.aggSec > 0 && candles.length > 0) {
     candles = aggregateSpotCandles(candles, spec.aggSec);
   }
+  if (beforeSec > 0) candles = candles.filter((c) => c.time < beforeSec);
   return candles.slice(-limit);
 }
 
-async function fetchGateSpotCandles(pair, interval = '1h', limit = 120, fetchImpl = fetch) {
+async function fetchGateSpotCandles(pair, interval = '1h', limit = 120, optsOrFetch = fetch) {
   if (!pair) return [];
+  const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
+  const beforeSec = typeof optsOrFetch === 'object' && Number(optsOrFetch?.before) > 0 ? Math.floor(Number(optsOrFetch.before)) : 0;
   const gInt = GATE_INT_MAP[interval] || '1h';
+  const toParam = beforeSec > 0 ? `&to=${beforeSec - 1}` : '';
   const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${encodeURIComponent(
     pair
-  )}&interval=${encodeURIComponent(gInt)}&limit=${Math.min(300, Math.max(20, limit))}`;
+  )}&interval=${encodeURIComponent(gInt)}&limit=${Math.min(300, Math.max(20, limit))}${toParam}`;
   const rows = await fetchJsonWithTimeout(url, {}, fetchImpl, 3500);
   if (!Array.isArray(rows) || rows.length === 0) return [];
-  return normalizeSpotCandles(
+  let candles = normalizeSpotCandles(
     rows.map((r) => ({
       time: Number(r?.[0]),
       open: Number(r?.[5]),
@@ -1144,11 +1198,15 @@ async function fetchGateSpotCandles(pair, interval = '1h', limit = 120, fetchImp
       close: Number(r?.[2]),
       volume: Number(r?.[1] || 0)
     }))
-  ).slice(-limit);
+  );
+  if (beforeSec > 0) candles = candles.filter((c) => c.time < beforeSec);
+  return candles.slice(-limit);
 }
 
-async function fetchGeckoTerminalSpotCandles(targetMint, interval = '1h', limit = 120, fetchImpl = fetch) {
+async function fetchGeckoTerminalSpotCandles(targetMint, interval = '1h', limit = 120, optsOrFetch = fetch) {
   if (Date.now() < geckoRateLimitedUntil) return null;
+  const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
+  const beforeSec = typeof optsOrFetch === 'object' && Number(optsOrFetch?.before) > 0 ? Math.floor(Number(optsOrFetch.before)) : 0;
   const spec = GECKO_INTERVAL_MAP[interval] || GECKO_INTERVAL_MAP['1h'];
   const now = Date.now();
   const useCache = fetchImpl === fetch;
@@ -1184,17 +1242,19 @@ async function fetchGeckoTerminalSpotCandles(targetMint, interval = '1h', limit 
       }
     }
 
+    const beforeParam = beforeSec > 0 ? `&before_timestamp=${beforeSec}` : '';
+    const geckoLimit = Math.min(500, Math.max(20, limit));
     for (const poolAddr of pools) {
       try {
         const ohlcvJson = await fetchJsonWithTimeout(
-          `${GECKOTERMINAL_API_BASE}/pools/${poolAddr}/ohlcv/${spec.tf}?aggregate=${spec.agg}&limit=${limit}`,
+          `${GECKOTERMINAL_API_BASE}/pools/${poolAddr}/ohlcv/${spec.tf}?aggregate=${spec.agg}&limit=${geckoLimit}${beforeParam}`,
           {},
           fetchImpl,
           5500
         );
         const rawList = ohlcvJson?.data?.attributes?.ohlcv_list;
         if (Array.isArray(rawList) && rawList.length > 0) {
-          const candles = normalizeSpotCandles(
+          let candles = normalizeSpotCandles(
             rawList.map((row) => ({
               time: Math.floor(Number(row?.[0])),
               open: Number(row?.[1]),
@@ -1203,7 +1263,9 @@ async function fetchGeckoTerminalSpotCandles(targetMint, interval = '1h', limit 
               close: Number(row?.[4]),
               volume: Number(row?.[5] || 0)
             }))
-          ).slice(-limit);
+          );
+          if (beforeSec > 0) candles = candles.filter((c) => c.time < beforeSec);
+          candles = candles.slice(-limit);
           if (candles.length > 0) {
             return { source: 'Solana DEX Pools', candles, poolAddress: poolAddr };
           }
@@ -1223,23 +1285,25 @@ async function fetchGeckoTerminalSpotCandles(targetMint, interval = '1h', limit 
   return null;
 }
 
-export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, fetchImpl = fetch) {
+export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, optsOrFetch = fetch) {
+  const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
+  const beforeSec = typeof optsOrFetch === 'object' && Number(optsOrFetch?.before) > 0 ? Math.floor(Number(optsOrFetch.before)) : 0;
   const cleanMint = String(mint || '').trim();
   const known = findSpotToken(cleanMint);
   const targetMint = known?.mint || cleanMint;
   if (!isValidPubkey(targetMint)) {
     throw new Error('Valid Solana token mint is required for spot candles.');
   }
-  const safeLimit = Math.min(300, Math.max(20, Math.round(Number(limit || 120))));
+  const safeLimit = Math.min(500, Math.max(20, Math.round(Number(limit || 120))));
 
   if (known?.assetClass === 'stock') {
     if (known.perpMarketId && !known.skipPerpCandleFallback) {
       const m = BITMAE_MARKETS.find((x) => x.id === known.perpMarketId);
       if (m?.pacificaSymbol) {
         try {
-          const raw = await fetchPacificaKlines(m.pacificaSymbol, interval, safeLimit, { timeoutMs: 2800 });
+          const raw = await fetchPacificaKlines(m.pacificaSymbol, interval, safeLimit, { timeoutMs: 2800, before: beforeSec });
           const div = Number(m.pacificaPriceDivisor || 1);
-          const candles = normalizeSpotCandles(
+          let candles = normalizeSpotCandles(
             (Array.isArray(raw) ? raw : []).map((r) => ({
               time: Math.floor(Number(r?.t) / 1000),
               open: Number(r?.o) / div,
@@ -1248,7 +1312,9 @@ export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, 
               close: Number(r?.c) / div,
               volume: Number(r?.v || 0) * div
             }))
-          ).slice(-safeLimit);
+          );
+          if (beforeSec > 0) candles = candles.filter((c) => c.time < beforeSec);
+          candles = candles.slice(-safeLimit);
           if (candles.length > 0) {
             return { source: 'Mainnet Perp Feed', candles, poolAddress: null };
           }
@@ -1258,24 +1324,24 @@ export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, 
       }
     }
 
-    const eqCandles = await fetchYahooStockCandles(known.underlyingTicker, interval, safeLimit, fetchImpl);
+    const eqCandles = await fetchYahooStockCandles(known.underlyingTicker, interval, safeLimit, { fetchImpl, before: beforeSec });
     if (eqCandles.length > 0) {
       return { source: 'Equity Extended Feed', candles: eqCandles, poolAddress: null };
     }
   } else if (known) {
     const directSpotTasks = [];
     if (known.okxSpotInstId) {
-      directSpotTasks.push(() => fetchOkxSpotCandles(known.okxSpotInstId, interval, safeLimit, {}, fetchImpl));
+      directSpotTasks.push(() => fetchOkxSpotCandles(known.okxSpotInstId, interval, safeLimit, { before: beforeSec }, fetchImpl));
     }
     if (known.coinbaseProductId) {
-      directSpotTasks.push(() => fetchCoinbaseSpotCandles(known.coinbaseProductId, interval, safeLimit, fetchImpl));
+      directSpotTasks.push(() => fetchCoinbaseSpotCandles(known.coinbaseProductId, interval, safeLimit, { fetchImpl, before: beforeSec }));
     }
     if (known.gatePair) {
-      directSpotTasks.push(() => fetchGateSpotCandles(known.gatePair, interval, safeLimit, fetchImpl));
+      directSpotTasks.push(() => fetchGateSpotCandles(known.gatePair, interval, safeLimit, { fetchImpl, before: beforeSec }));
     }
     if (known.okxInvertedInstId) {
       directSpotTasks.push(() =>
-        fetchOkxSpotCandles(known.okxInvertedInstId, interval, safeLimit, { invert: true }, fetchImpl)
+        fetchOkxSpotCandles(known.okxInvertedInstId, interval, safeLimit, { invert: true, before: beforeSec }, fetchImpl)
       );
     }
 
@@ -1293,7 +1359,7 @@ export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, 
     if (known.perpMarketId && !known.skipPerpCandleFallback) {
       const m = BITMAE_MARKETS.find((x) => x.id === known.perpMarketId);
       if (m) {
-        const res = await fetchMarketCandlesWithSource(m, interval, safeLimit);
+        const res = await fetchMarketCandlesWithSource(m, interval, safeLimit, { before: beforeSec });
         if (res.candles?.length > 0 && res.source !== 'Offline Fallback') {
           return { source: res.source || 'Mainnet Perp Feed', candles: res.candles, poolAddress: null };
         }
@@ -1301,7 +1367,7 @@ export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, 
     }
   }
 
-  const dexRes = await fetchGeckoTerminalSpotCandles(targetMint, interval, safeLimit, fetchImpl);
+  const dexRes = await fetchGeckoTerminalSpotCandles(targetMint, interval, safeLimit, { fetchImpl, before: beforeSec });
   if (dexRes && dexRes.candles?.length > 0) {
     return dexRes;
   }

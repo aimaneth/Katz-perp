@@ -285,7 +285,7 @@ export function bitmaeApiVitePlugin() {
         }
 
         if (urlPath === '/api/spot/record-fill' && req.method === 'POST') {
-          const out = await handleSpotRecordFillPost(await readNodeBody(req), resolvedEnv);
+          const out = await handleSpotRecordFillPost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
@@ -299,7 +299,7 @@ export function bitmaeApiVitePlugin() {
         }
 
         if (urlPath === '/api/account/session' && req.method === 'POST') {
-          const out = await handleAccountSessionPost(await readNodeBody(req), resolvedEnv);
+          const out = await handleAccountSessionPost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
@@ -439,7 +439,7 @@ export function bitmaeApiVitePlugin() {
         }
 
         if (urlPath === '/api/leaderboard/sync' && req.method === 'POST') {
-          const out = await handleLeaderboardSyncPost(await readNodeBody(req), resolvedEnv);
+          const out = await handleLeaderboardSyncPost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
@@ -510,21 +510,21 @@ export function bitmaeApiVitePlugin() {
         }
 
         if (urlPath === '/api/admin/config' && req.method === 'POST') {
-          const out = await handleAdminConfigPost(await readNodeBody(req), resolvedEnv);
+          const out = await handleAdminConfigPost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
         }
 
         if (urlPath === '/api/admin/compliance-policy' && req.method === 'POST') {
-          const out = await handleAdminCompliancePolicyPost(await readNodeBody(req), resolvedEnv);
+          const out = await handleAdminCompliancePolicyPost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
         }
 
         if (urlPath === '/api/admin/account-kyc' && req.method === 'POST') {
-          const out = await handleAdminAccountKycPost(await readNodeBody(req), resolvedEnv);
+          const out = await handleAdminAccountKycPost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
@@ -538,7 +538,7 @@ export function bitmaeApiVitePlugin() {
         }
 
         if (urlPath === '/api/admin/invite-code' && req.method === 'POST') {
-          const out = await handleAdminInviteCodePost(await readNodeBody(req), resolvedEnv);
+          const out = await handleAdminInviteCodePost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;

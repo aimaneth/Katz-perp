@@ -28,6 +28,7 @@ import {
   fetchMainnetSwapQuote,
   fetchMainnetVenueSnapshots,
   fetchSolanaWalletBalances,
+  findSpotToken,
   getPacificaMarketBySymbol,
   isDriftSupportedMarket,
   isJupiterSupportedMarket,
@@ -68,19 +69,65 @@ import {
 
 const TERMINAL_VIEWS = new Set(['trade', 'spot', 'markets', 'leaderboard', 'feed', 'admin', 'slab', 'portfolio']);
 
+function normalizeMarketParam(rawSeg) {
+  let clean = '';
+  try {
+    clean = decodeURIComponent(String(rawSeg || '')).trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  } catch {
+    clean = '';
+  }
+  if (!clean) return '';
+  const hit = resolveDynamicMarket(clean);
+  return hit?.id || (clean.endsWith('-PERP') ? clean : `${clean}-PERP`);
+}
+
+function normalizeSpotParam(rawSeg) {
+  let clean = '';
+  try {
+    clean = decodeURIComponent(String(rawSeg || '')).trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  } catch {
+    clean = '';
+  }
+  if (!clean) return '';
+  const known = findSpotToken(clean);
+  return known?.mint || clean;
+}
+
+function formatSpotRouteSegment(mintOrSym) {
+  const clean = String(mintOrSym || '').trim();
+  if (!clean) return 'NVDAx';
+  const known = findSpotToken(clean);
+  return known?.symbol || clean;
+}
+
 function resolveRouteFromLocation() {
-  if (typeof window === 'undefined') return { surface: 'landing', view: null };
-  const path = (window.location.pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
-  if (path === '/waitlist' || path === '/gate') return { surface: 'waitlist', view: null };
-  if (path === '/app' || path.startsWith('/app/')) {
-    const sub = path.slice(5).split('/')[0];
-    return { surface: 'app', view: TERMINAL_VIEWS.has(sub) ? sub : null };
+  if (typeof window === 'undefined') {
+    return { surface: 'landing', view: null, marketParam: '', spotParam: '' };
   }
-  const directView = path.slice(1);
-  if (TERMINAL_VIEWS.has(directView)) {
-    return { surface: 'app', view: directView };
+  const rawPath = (window.location.pathname || '/').replace(/\/+$/, '') || '/';
+  const rawSegs = rawPath.replace(/^\/+/, '').split('/').filter(Boolean);
+  const seg0 = (rawSegs[0] || '').toLowerCase();
+  if (!seg0) {
+    return { surface: 'landing', view: null, marketParam: '', spotParam: '' };
   }
-  return { surface: 'landing', view: null };
+  if (seg0 === 'waitlist' || seg0 === 'gate') {
+    return { surface: 'waitlist', view: null, marketParam: '', spotParam: '' };
+  }
+
+  let viewSeg = seg0 === 'app' ? (rawSegs[1] || '').toLowerCase() : seg0;
+  let paramSeg = seg0 === 'app' ? (rawSegs[2] || '') : (rawSegs[1] || '');
+  if (seg0 === 'app' && !viewSeg) {
+    return { surface: 'app', view: null, marketParam: '', spotParam: '' };
+  }
+  if (TERMINAL_VIEWS.has(viewSeg)) {
+    return {
+      surface: 'app',
+      view: viewSeg,
+      marketParam: viewSeg === 'trade' && paramSeg ? normalizeMarketParam(paramSeg) : '',
+      spotParam: viewSeg === 'spot' && paramSeg ? normalizeSpotParam(paramSeg) : ''
+    };
+  }
+  return { surface: 'landing', view: null, marketParam: '', spotParam: '' };
 }
 
 const BitmaeContext = createContext(null);
@@ -251,9 +298,12 @@ export function BitmaeProvider({ children }) {
   });
   const marketsRef = useRef(markets);
   marketsRef.current = markets;
-  const [activeMarketId, setActiveMarketId] = useState('SOL-PERP');
+  const [activeMarketId, setActiveMarketId] = useState(() => initialRoute.marketParam || 'SOL-PERP');
   const activeMarket = useMemo(
-    () => markets.find((m) => m.id === activeMarketId) || markets[0],
+    () =>
+      markets.find((m) => m.id === activeMarketId) ||
+      resolveDynamicMarket(activeMarketId, markets) ||
+      markets[0],
     [markets, activeMarketId]
   );
   const activeMarketRef = useRef(activeMarket);
@@ -423,20 +473,35 @@ export function BitmaeProvider({ children }) {
   const accessGrantedRef = useRef(accessState.granted);
   accessGrantedRef.current = accessState.granted;
 
-  const navigateRoute = useCallback((nextSurface, { view, replace = false } = {}) => {
-    const target = nextSurface === 'app' || nextSurface === 'waitlist' ? nextSurface : 'landing';
-    if (view && TERMINAL_VIEWS.has(view)) {
-      setActiveView(view);
-    }
-    setSurfaceRoute(target);
-    if (typeof window !== 'undefined') {
-      const targetPath = target === 'app' ? '/app' : target === 'waitlist' ? '/waitlist' : '/';
-      if (window.location.pathname !== targetPath) {
-        const fn = replace ? 'replaceState' : 'pushState';
-        window.history[fn]({ surface: target, view: view || null }, '', targetPath);
+  const navigateRoute = useCallback(
+    (nextSurface, { view, marketId, spotMint, replace = false } = {}) => {
+      const target = nextSurface === 'app' || nextSurface === 'waitlist' ? nextSurface : 'landing';
+      const targetView = view && TERMINAL_VIEWS.has(view) ? view : activeViewRef.current || 'trade';
+      if (view && TERMINAL_VIEWS.has(view)) {
+        setActiveView(view);
       }
-    }
-  }, []);
+      if (marketId) setActiveMarketId(normalizeMarketParam(marketId) || marketId);
+      if (spotMint) setActiveSpotMint(normalizeSpotParam(spotMint) || spotMint);
+      setSurfaceRoute(target);
+      if (typeof window !== 'undefined') {
+        let targetPath = target === 'waitlist' ? '/waitlist' : '/';
+        if (target === 'app') {
+          if (targetView === 'trade') {
+            targetPath = `/trade/${marketId || activeMarket?.id || 'SOL-PERP'}`;
+          } else if (targetView === 'spot') {
+            targetPath = `/spot/${formatSpotRouteSegment(spotMint || activeSpotMint)}`;
+          } else {
+            targetPath = `/${targetView}`;
+          }
+        }
+        if (window.location.pathname !== targetPath) {
+          const fn = replace ? 'replaceState' : 'pushState';
+          window.history[fn]({ surface: target, view: targetView }, '', targetPath);
+        }
+      }
+    },
+    [activeMarket?.id, activeSpotMint]
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -444,6 +509,8 @@ export function BitmaeProvider({ children }) {
       const resolved = resolveRouteFromLocation();
       setSurfaceRoute(resolved.surface);
       if (resolved.view) setActiveView(resolved.view);
+      if (resolved.marketParam) setActiveMarketId(resolved.marketParam);
+      if (resolved.spotParam) setActiveSpotMint(resolved.spotParam);
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -553,7 +620,24 @@ export function BitmaeProvider({ children }) {
   accountProfileRef.current = accountProfile;
   const [siwsSession, setSiwsSession] = useState({ active: false, expiresAt: 0 });
   const [spotBalances, setSpotBalances] = useState({ sol: 0, tokens: [], loading: false, fetchedAt: 0 });
-  const [activeSpotMint, setActiveSpotMint] = useState('Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh');
+  const [activeSpotMint, setActiveSpotMint] = useState(
+    () => initialRoute.spotParam || 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh'
+  );
+
+  // Sync URL cleanly for deep-link sharing inside authenticated terminal views
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (surfaceRoute !== 'app' || !accessState.granted) return;
+    let targetPath = `/${activeView || 'trade'}`;
+    if (activeView === 'trade' && activeMarket?.id) {
+      targetPath = `/trade/${activeMarket.id}`;
+    } else if (activeView === 'spot' && activeSpotMint) {
+      targetPath = `/spot/${formatSpotRouteSegment(activeSpotMint)}`;
+    }
+    if (window.location.pathname !== targetPath) {
+      window.history.replaceState({ surface: 'app', view: activeView }, '', targetPath);
+    }
+  }, [surfaceRoute, accessState.granted, activeView, activeMarket?.id, activeSpotMint]);
   const [customSpotTokens, setCustomSpotTokens] = useState({});
   const [referralStats, setReferralStats] = useState({
     referrerWallet: '',

@@ -71,6 +71,8 @@ import {
   fetchMainnetSwapQuote,
   fetchMarketCandlesWithSource,
   fetchPacificaAccountSnapshot,
+  fetchPacificaKlines,
+  fetchSpotTokenCandles,
   fetchWalletSpotBalances,
   findMarket,
   formatPacificaStep,
@@ -1180,4 +1182,117 @@ test('Dynamic Spot catalog discovery, V2 safety audit normalization, Gecko fallb
   assert.equal(enrichedBalances.tokens[0].usdPrice, 3.15);
   assert.equal(enrichedBalances.tokens[0].logoUrl, 'https://cdn.example/orca.png');
   assert.equal(enrichedBalances.tokens[0].isVerified, true);
+});
+
+test('Deep historical chart pagination with before cursor across Pacifica, OKX history-candles & GeckoTerminal before_timestamp', async () => {
+  const beforeSec = 1_750_000_000;
+  const origFetch = globalThis.fetch;
+  let sawPacificaEndTime = false;
+  let sawOkxHistoryAfter = false;
+  let sawGeckoBeforeTs = false;
+
+  globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('api.pacifica.fi/api/v1/kline')) {
+      if (u.includes('end_time=')) sawPacificaEndTime = true;
+      return Response.json({
+        data: [
+          { t: (beforeSec - 7200) * 1000, o: '140', h: '142', l: '139', c: '141', v: '100' },
+          { t: (beforeSec + 3600) * 1000, o: '145', h: '146', l: '144', c: '145.5', v: '50' }
+        ]
+      });
+    }
+    if (u.includes('okx.com/api/v5/market/history-candles') && u.includes(`after=${beforeSec * 1000}`)) {
+      sawOkxHistoryAfter = true;
+      return Response.json({
+        data: [
+          [String((beforeSec - 3600) * 1000), '138', '139.5', '137', '139', '10', '10', '1390'],
+          [String((beforeSec + 3600) * 1000), '150', '151', '149', '150', '5', '5', '750']
+        ]
+      });
+    }
+    if (u.includes('geckoterminal.com/api/v2/networks/solana/tokens/')) {
+      return Response.json({
+        data: [{ id: 'solana_PoolDeep1111111111111111111111111111111', attributes: { reserve_in_usd: '500000' } }]
+      });
+    }
+    if (
+      u.includes('geckoterminal.com/api/v2/networks/solana/pools/') &&
+      u.includes(`before_timestamp=${beforeSec}`)
+    ) {
+      sawGeckoBeforeTs = true;
+      return Response.json({
+        data: {
+          attributes: {
+            ohlcv_list: [
+              [beforeSec - 3600, 0.41, 0.43, 0.40, 0.42, 12000],
+              [beforeSec + 3600, 0.50, 0.52, 0.49, 0.51, 5000]
+            ]
+          }
+        }
+      });
+    }
+    return new Response('unexpected ' + u, { status: 404 });
+  };
+
+  try {
+    const pacRows = await fetchPacificaKlines('SOL', '1h', 100, { before: beforeSec });
+    assert.equal(sawPacificaEndTime, true);
+    assert.equal(pacRows.length, 1);
+    assert.equal(Math.floor(pacRows[0].t / 1000), beforeSec - 7200);
+
+    // Override Pacifica klines to return empty before listing date so OKX history-candles backfills cleanly
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('api.pacifica.fi/api/v1/kline')) {
+        return Response.json({ data: [] });
+      }
+      if (u.includes('okx.com/api/v5/market/history-candles') && u.includes(`after=${beforeSec * 1000}`)) {
+        sawOkxHistoryAfter = true;
+        return Response.json({
+          data: [
+            [String((beforeSec - 3600) * 1000), '138', '139.5', '137', '139', '10', '10', '1390'],
+            [String((beforeSec + 3600) * 1000), '150', '151', '149', '150', '5', '5', '750']
+          ]
+        });
+      }
+      if (u.includes('geckoterminal.com/api/v2/networks/solana/tokens/')) {
+        return Response.json({
+          data: [{ id: 'solana_PoolDeep1111111111111111111111111111111', attributes: { reserve_in_usd: '500000' } }]
+        });
+      }
+      if (
+        u.includes('geckoterminal.com/api/v2/networks/solana/pools/') &&
+        u.includes(`before_timestamp=${beforeSec}`)
+      ) {
+        sawGeckoBeforeTs = true;
+        return Response.json({
+          data: {
+            attributes: {
+              ohlcv_list: [
+                [beforeSec - 3600, 0.41, 0.43, 0.40, 0.42, 12000],
+                [beforeSec + 3600, 0.50, 0.52, 0.49, 0.51, 5000]
+              ]
+            }
+          }
+        });
+      }
+      return new Response('unexpected ' + u, { status: 404 });
+    };
+
+    const solPerp = findMarket('SOL-PERP');
+    const histPerp = await fetchMarketCandlesWithSource(solPerp, '1h', 100, { before: beforeSec });
+    assert.equal(sawOkxHistoryAfter, true);
+    assert.equal(histPerp.candles.length, 1);
+    assert.ok(histPerp.candles[0].time < beforeSec);
+
+    const histSpot = await fetchSpotTokenCandles('7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr', '1h', 100, {
+      before: beforeSec
+    });
+    assert.equal(sawGeckoBeforeTs, true);
+    assert.equal(histSpot.candles.length, 1);
+    assert.ok(histSpot.candles[0].time < beforeSec);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

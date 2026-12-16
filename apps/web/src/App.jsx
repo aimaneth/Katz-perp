@@ -187,7 +187,16 @@ function setHeadMeta(name, content, attr = 'name') {
 }
 
 function AppRouter() {
-  const { surfaceRoute, activeView, navigateRoute, accessState, isConnectModalOpen, setIsConnectModalOpen } = useBitmae();
+  const {
+    surfaceRoute,
+    activeView,
+    activeMarket,
+    activeSpotMint,
+    navigateRoute,
+    accessState,
+    isConnectModalOpen,
+    setIsConnectModalOpen
+  } = useBitmae();
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -196,7 +205,11 @@ function AppRouter() {
         ? '/'
         : surfaceRoute === 'waitlist'
           ? '/waitlist'
-          : `/${activeView || 'app'}`;
+          : activeView === 'trade' && activeMarket?.id
+            ? `/trade/${activeMarket.id}`
+            : activeView === 'spot' && activeSpotMint
+              ? `/spot/${activeSpotMint}`
+              : `/${activeView || 'app'}`;
     const meta = getRouteSeoMeta(routePath);
     const canonicalUrl = `${SITE_ORIGIN}${meta.canonicalPath}`;
     document.title = meta.title;
@@ -209,7 +222,7 @@ function AppRouter() {
     setHeadMeta('twitter:description', meta.description);
     const canon = document.head.querySelector('link[rel="canonical"]');
     if (canon) canon.setAttribute('href', canonicalUrl);
-  }, [surfaceRoute, activeView]);
+  }, [surfaceRoute, activeView, activeMarket?.id, activeSpotMint]);
 
   let content = null;
   if (surfaceRoute === 'landing') {

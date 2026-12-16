@@ -4,7 +4,7 @@ const ROUTE_META = {
   '/': {
     title: 'Bitmae | Solana Perps, Spot & Tokenized Stocks Terminal',
     description:
-      'Bitmae (bitmae.xyz) is a self-custodial Solana trading terminal combining 63 USDC cross-margin perpetual markets, wallet-native spot swaps, limit orders, recurring DCA, tokenized equities, verified trade feed, and 5 to 0 bps volume fee tiers.',
+      'Bitmae (bitmae.xyz) is a self-custodial Solana trading terminal combining 80+ USDC cross-margin perpetual markets, 100+ live Spot & Tokenized Stocks, Stop/TWAP orders, verified trade feed, and 5 to 0 bps volume fee tiers.',
     canonicalPath: '/',
     robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
   },
@@ -25,28 +25,28 @@ const ROUTE_META = {
   '/app': {
     title: 'Trading Terminal | Bitmae — Solana Perps & Spot',
     description:
-      'Execute 63 USDC cross-margin perpetuals and wallet-native Solana spot swaps, limit orders, and recurring DCA inside the Bitmae terminal.',
+      'Execute 80+ USDC cross-margin perpetuals and wallet-native Solana spot swaps, trigger limit orders, Stop/TWAP orders, and recurring DCA inside the Bitmae terminal.',
     canonicalPath: '/app',
     robots: 'index, follow, max-image-preview:large'
   },
   '/trade': {
-    title: 'Perpetual Futures Terminal (63 Pairs) | Bitmae',
+    title: 'Perpetual Futures Terminal (80+ Pairs) | Bitmae',
     description:
-      'Trade 63 USDC cross-margin perpetual markets across crypto, tokenized U.S. equities, indices, commodities, and FX up to 50x leverage on Bitmae.',
+      'Trade 80+ USDC cross-margin perpetual markets with live WebSocket books, Market/Limit/Stop/TWAP orders, and up to 50x leverage on Bitmae.',
     canonicalPath: '/trade',
     robots: 'index, follow, max-image-preview:large'
   },
   '/spot': {
     title: 'Wallet-Native Spot, Limit & DCA Terminal | Bitmae',
     description:
-      'Swap any Solana SPL token, tokenize U.S. stocks, place trigger limit orders, and automate recurring DCA directly from your wallet on Bitmae.',
+      'Swap 100+ trending and curated Solana tokens or any SPL/Token-2022 mint with safety audits, trigger limit orders, and recurring DCA on Bitmae.',
     canonicalPath: '/spot',
     robots: 'index, follow, max-image-preview:large'
   },
   '/markets': {
-    title: 'All Markets — 63 Perps & 32+ Spot / xStocks | Bitmae',
+    title: 'All Markets — 80+ Perps & 100+ Spot / xStocks | Bitmae',
     description:
-      'Explore all 63 cross-margin perpetual contracts and 32+ curated Solana spot & Token-2022 equity markets on Bitmae (bitmae.xyz).',
+      'Explore all 80+ cross-margin perpetual contracts and 100+ trending & curated Solana Spot and Token-2022 equity markets on Bitmae (bitmae.xyz).',
     canonicalPath: '/markets',
     robots: 'index, follow, max-image-preview:large'
   },
@@ -101,10 +101,35 @@ function escapeHtmlText(str) {
 }
 
 export function getRouteSeoMeta(pathname = '/') {
-  const clean = String(pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
-  if (ROUTE_META[clean]) return ROUTE_META[clean];
-  if (clean.startsWith('/app/')) {
-    const sub = '/' + clean.slice(5).split('/')[0];
+  const rawClean = String(pathname || '/').replace(/\/+$/, '') || '/';
+  const lower = rawClean.toLowerCase();
+  if (ROUTE_META[lower]) return ROUTE_META[lower];
+
+  const tradeMatch = rawClean.match(/^\/(?:app\/)?trade\/([^/]+)$/i);
+  if (tradeMatch) {
+    const marketSeg = decodeURIComponent(tradeMatch[1]).replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase() || 'SOL-PERP';
+    return {
+      title: `${marketSeg} Perpetual Futures | Bitmae`,
+      description: `Trade ${marketSeg} USDC cross-margin perpetual futures up to 50x leverage with Market, Limit, Stop, TWAP, and live orderbook streaming on Bitmae.`,
+      canonicalPath: `/trade/${marketSeg}`,
+      robots: 'index, follow, max-image-preview:large'
+    };
+  }
+
+  const spotMatch = rawClean.match(/^\/(?:app\/)?spot\/([^/]+)$/i);
+  if (spotMatch) {
+    const rawSeg = decodeURIComponent(spotMatch[1]).replace(/[^a-zA-Z0-9_-]/g, '') || 'NVDAx';
+    const label = rawSeg.length > 20 ? `${rawSeg.slice(0, 6)}...${rawSeg.slice(-4)}` : rawSeg;
+    return {
+      title: `${label}/USDC Spot Trading | Bitmae`,
+      description: `Swap, place on-chain Limit Orders, and schedule Recurring DCA for ${label} directly from your Solana wallet on Bitmae.`,
+      canonicalPath: `/spot/${rawSeg}`,
+      robots: 'index, follow, max-image-preview:large'
+    };
+  }
+
+  if (lower.startsWith('/app/')) {
+    const sub = '/' + lower.slice(5).split('/')[0];
     if (ROUTE_META[sub]) return ROUTE_META[sub];
   }
   return ROUTE_META['/'];

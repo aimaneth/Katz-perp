@@ -418,7 +418,7 @@ const YAHOO_INTERVAL_MAP = {
   '15m': { yInt: '15m', range: '1mo', aggSec: 0 },
   '1h': { yInt: '1h', range: '3mo', aggSec: 0 },
   '4h': { yInt: '1h', range: '6mo', aggSec: 14_400 },
-  '1D': { yInt: '1d', range: '2y', aggSec: 0 }
+  '1D': { yInt: '1d', range: '5y', aggSec: 0 }
 };
 
 function aggregateCandles(candles, bucketSec) {
@@ -449,17 +449,23 @@ function aggregateCandles(candles, bucketSec) {
   return Array.from(buckets.values()).sort((a, b) => a.time - b.time);
 }
 
-export async function fetchYahooFinanceCandles(market, interval = '1h', limit = 300) {
+export async function fetchYahooFinanceCandles(market, interval = '1h', limit = 300, opts = {}) {
   const ticker = String(market?.yahooSymbol || '').trim();
   if (!ticker) return [];
   const spec = YAHOO_INTERVAL_MAP[interval] || YAHOO_INTERVAL_MAP['1h'];
+  const beforeSec = Number(opts?.before || 0) > 0 ? Math.floor(Number(opts.before)) : 0;
+  const stepSec = INTERVAL_SECONDS[interval] || 3600;
   const hosts = ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
 
   for (const host of hosts) {
     try {
+      const windowQuery =
+        beforeSec > 0
+          ? `period1=${Math.max(0, beforeSec - stepSec * Math.min(500, Math.max(60, limit + 10)))}&period2=${beforeSec - 1}`
+          : `range=${encodeURIComponent(spec.range)}`;
       const url = `${host}/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${encodeURIComponent(
         spec.yInt
-      )}&range=${encodeURIComponent(spec.range)}&includePrePost=true`;
+      )}&${windowQuery}&includePrePost=true`;
       const json = await fetchJsonWithTimeout(url, { headers: { 'user-agent': 'Mozilla/5.0' } }, 4500);
       const q = json?.chart?.result?.[0];
       const ts = Array.isArray(q?.timestamp) ? q.timestamp : [];
@@ -483,6 +489,9 @@ export async function fetchYahooFinanceCandles(market, interval = '1h', limit = 
       let candles = normalizeCandles(rows);
       if (spec.aggSec > 0 && candles.length > 0) {
         candles = aggregateCandles(candles, spec.aggSec);
+      }
+      if (beforeSec > 0) {
+        candles = candles.filter((c) => c.time < beforeSec);
       }
       if (candles.length > 0) {
         return candles.slice(-limit);
@@ -528,12 +537,13 @@ function normalizeCandles(rows) {
   return Array.from(dedup.values()).sort((a, b) => a.time - b.time);
 }
 
-export async function fetchPythBenchmarkCandles(market, interval = '1h', limit = 300) {
+export async function fetchPythBenchmarkCandles(market, interval = '1h', limit = 300, opts = {}) {
   if (!market?.pythBenchmarkSymbol) return [];
   const step = INTERVAL_SECONDS[interval] || 3600;
   const resCode = PYTH_RES_MAP[interval] || '60';
-  const toSec = Math.floor(Date.now() / 1000);
-  const fromSec = toSec - step * Math.min(500, Math.max(60, limit + 10));
+  const beforeSec = Number(opts?.before || 0) > 0 ? Math.floor(Number(opts.before)) : 0;
+  const toSec = beforeSec > 0 ? beforeSec - 1 : Math.floor(Date.now() / 1000);
+  const fromSec = Math.max(0, toSec - step * Math.min(500, Math.max(60, limit + 10)));
   const url = `${DEFAULT_PYTH_BENCHMARKS_URL}?symbol=${encodeURIComponent(market.pythBenchmarkSymbol)}&resolution=${encodeURIComponent(resCode)}&from=${fromSec}&to=${toSec}`;
   const json = await fetchJsonWithTimeout(url, {}, 3000);
   if (json?.s !== 'ok' || !Array.isArray(json.t) || json.t.length === 0) return [];
@@ -549,37 +559,60 @@ export async function fetchPythBenchmarkCandles(market, interval = '1h', limit =
       volume: Number(json.v?.[i] || 0)
     });
   }
-  return normalizeCandles(rows).slice(-limit);
+  let out = normalizeCandles(rows);
+  if (beforeSec > 0) out = out.filter((c) => c.time < beforeSec);
+  return out.slice(-limit);
 }
 
-export async function fetchOkxCandles(market, interval = '1h', limit = 300) {
+export async function fetchOkxCandles(market, interval = '1h', limit = 300, opts = {}) {
   if (!market?.okxInstId) return [];
   const bar = OKX_BAR_MAP[interval] || '1H';
-  const url = `${DEFAULT_OKX_API_URL}/api/v5/market/candles?instId=${encodeURIComponent(market.okxInstId)}&bar=${encodeURIComponent(bar)}&limit=${Math.min(300, limit)}`;
+  const beforeSec = Number(opts?.before || 0) > 0 ? Math.floor(Number(opts.before)) : 0;
+  const mapRows = (rows) =>
+    normalizeCandles(
+      rows.map((r) => {
+        const close = Number(r[4]);
+        const baseVol = Number(r[6] || r[5] || 0);
+        return {
+          time: Math.floor(Number(r[0]) / 1000),
+          open: Number(r[1]),
+          high: Number(r[2]),
+          low: Number(r[3]),
+          close,
+          volume: Number(r[7]) || baseVol * close
+        };
+      })
+    );
+
+  if (beforeSec > 0) {
+    const afterMs = beforeSec * 1000;
+    try {
+      const histUrl = `${DEFAULT_OKX_API_URL}/api/v5/market/history-candles?instId=${encodeURIComponent(market.okxInstId)}&bar=${encodeURIComponent(bar)}&after=${afterMs}&limit=${Math.min(300, limit)}`;
+      const histJson = await fetchJsonWithTimeout(histUrl, {}, 3000);
+      const histRows = Array.isArray(histJson?.data) ? histJson.data : [];
+      const histOut = mapRows(histRows).filter((c) => c.time < beforeSec);
+      if (histOut.length > 0) return histOut.slice(-limit);
+    } catch {
+      // fall through to standard candles endpoint
+    }
+  }
+
+  const afterParam = beforeSec > 0 ? `&after=${beforeSec * 1000}` : '';
+  const url = `${DEFAULT_OKX_API_URL}/api/v5/market/candles?instId=${encodeURIComponent(market.okxInstId)}&bar=${encodeURIComponent(bar)}&limit=${Math.min(300, limit)}${afterParam}`;
   const json = await fetchJsonWithTimeout(url, {}, 3000);
   const rows = Array.isArray(json?.data) ? json.data : [];
   if (rows.length === 0) return [];
-  return normalizeCandles(
-    rows.map((r) => {
-      const close = Number(r[4]);
-      const baseVol = Number(r[6] || r[5] || 0);
-      return {
-        time: Math.floor(Number(r[0]) / 1000),
-        open: Number(r[1]),
-        high: Number(r[2]),
-        low: Number(r[3]),
-        close,
-        volume: Number(r[7]) || baseVol * close
-      };
-    })
-  ).slice(-limit);
+  let out = mapRows(rows);
+  if (beforeSec > 0) out = out.filter((c) => c.time < beforeSec);
+  return out.slice(-limit);
 }
 
-export async function fetchHyperliquidCandles(market, interval = '1h', limit = 300) {
+export async function fetchHyperliquidCandles(market, interval = '1h', limit = 300, opts = {}) {
   if (!market?.hlCoin) return [];
   const stepMs = (INTERVAL_SECONDS[interval] || 3600) * 1000;
-  const endTime = Date.now();
-  const startTime = endTime - stepMs * Math.min(500, limit + 10);
+  const beforeSec = Number(opts?.before || 0) > 0 ? Math.floor(Number(opts.before)) : 0;
+  const endTime = beforeSec > 0 ? beforeSec * 1000 - 1 : Date.now();
+  const startTime = Math.max(0, endTime - stepMs * Math.min(500, limit + 10));
   const hlInterval = HL_INTERVAL_MAP[interval] || '1h';
   const div = Number(market.hlDivisor || 1);
   const rows = await fetchJsonWithTimeout(
@@ -595,7 +628,7 @@ export async function fetchHyperliquidCandles(market, interval = '1h', limit = 3
     3000
   );
   if (!Array.isArray(rows) || rows.length === 0) return [];
-  return normalizeCandles(
+  let out = normalizeCandles(
     rows.map((r) => ({
       time: Math.floor(Number(r.t) / 1000),
       open: Number(r.o) / div,
@@ -604,7 +637,9 @@ export async function fetchHyperliquidCandles(market, interval = '1h', limit = 3
       close: Number(r.c) / div,
       volume: Number(r.v || 0) * div
     }))
-  ).slice(-limit);
+  );
+  if (beforeSec > 0) out = out.filter((c) => c.time < beforeSec);
+  return out.slice(-limit);
 }
 
 export function generateSyntheticCandles(market, interval = '1h', count = 200) {
@@ -641,19 +676,24 @@ export function generateSyntheticCandles(market, interval = '1h', count = 200) {
 }
 
 export async function fetchMarketCandlesWithSource(market, interval = '1h', limit = 300, opts = {}) {
+  const safeLimit = Math.min(500, Math.max(20, Math.round(Number(limit || 300))));
+  const beforeSec = Number(opts?.before || 0) > 0 ? Math.floor(Number(opts.before)) : 0;
   const liveSeedPx = Number(opts?.livePrice || market?.initialPrice || 100);
   if (market?.marketKind === 1) {
+    if (beforeSec > 0) return { source: 'Bounded Outcome Curve', candles: [] };
     return {
       source: 'Bounded Outcome Curve',
-      candles: generateSyntheticCandles({ ...market, initialPrice: liveSeedPx }, interval, limit)
+      candles: generateSyntheticCandles({ ...market, initialPrice: liveSeedPx }, interval, safeLimit)
     };
   }
 
   if (opts?.apiBase !== undefined) {
     try {
-      const apiUrl = `${String(opts.apiBase).replace(/\/$/, '')}/api/candles?market=${encodeURIComponent(market.id)}&interval=${encodeURIComponent(interval)}&limit=${limit}`;
+      const beforeQs = beforeSec > 0 ? `&before=${beforeSec}` : '';
+      const apiUrl = `${String(opts.apiBase).replace(/\/$/, '')}/api/candles?market=${encodeURIComponent(market.id)}&interval=${encodeURIComponent(interval)}&limit=${safeLimit}${beforeQs}`;
       const json = await fetchJsonWithTimeout(apiUrl, {}, 4500);
-      const cleaned = normalizeCandles(json?.candles);
+      let cleaned = normalizeCandles(json?.candles);
+      if (beforeSec > 0) cleaned = cleaned.filter((c) => c.time < beforeSec);
       if (cleaned.length > 0) {
         return { source: json.source || 'Bitmae Candle Feed', candles: cleaned };
       }
@@ -666,9 +706,9 @@ export async function fetchMarketCandlesWithSource(market, interval = '1h', limi
   const fastCandleTasks = [];
   if (market?.pacificaSymbol) {
     fastCandleTasks.push(async () => {
-      const raw = await fetchPacificaKlines(market.pacificaSymbol, interval, limit, { timeoutMs: 3000 });
+      const raw = await fetchPacificaKlines(market.pacificaSymbol, interval, safeLimit, { timeoutMs: 3000, before: beforeSec });
       const div = Number(market.pacificaPriceDivisor || 1);
-      const candles = normalizeCandles(
+      let candles = normalizeCandles(
         raw.map((r) => ({
           time: Math.floor(Number(r.t) / 1000),
           open: Number(r.o) / div,
@@ -677,21 +717,23 @@ export async function fetchMarketCandlesWithSource(market, interval = '1h', limi
           close: Number(r.c) / div,
           volume: Number(r.v || 0) * div
         }))
-      ).slice(-limit);
+      );
+      if (beforeSec > 0) candles = candles.filter((c) => c.time < beforeSec);
+      candles = candles.slice(-safeLimit);
       if (candles.length === 0) throw new Error('Mainnet empty candles');
       return { source: 'Mainnet Perp Feed', candles };
     });
   }
   if (market?.okxInstId) {
     fastCandleTasks.push(async () => {
-      const candles = await fetchOkxCandles(market, interval, limit);
+      const candles = await fetchOkxCandles(market, interval, safeLimit, { before: beforeSec });
       if (candles.length === 0) throw new Error('OKX empty candles');
       return { source: 'OKX SWAP', candles };
     });
   }
   if (market?.hlCoin) {
     fastCandleTasks.push(async () => {
-      const candles = await fetchHyperliquidCandles(market, interval, limit);
+      const candles = await fetchHyperliquidCandles(market, interval, safeLimit, { before: beforeSec });
       if (candles.length === 0) throw new Error('Hyperliquid empty candles');
       return { source: 'Hyperliquid L1', candles };
     });
@@ -706,18 +748,19 @@ export async function fetchMarketCandlesWithSource(market, interval = '1h', limi
 
   // Cascade secondary live OHLCV sources before giving up (never synthesize Mainnet perp charts)
   const attempts = [
-    ['Pyth Benchmarks', () => fetchPythBenchmarkCandles(market, interval, limit)],
-    ['Global Market Feed', () => fetchYahooFinanceCandles(market, interval, limit)],
+    ['Pyth Benchmarks', () => fetchPythBenchmarkCandles(market, interval, safeLimit, { before: beforeSec })],
+    ['Global Market Feed', () => fetchYahooFinanceCandles(market, interval, safeLimit, { before: beforeSec })],
     [
       'Binance Futures',
       async () => {
         if (!market?.binanceSymbol) return [];
         const bnInterval = BINANCE_INTERVAL_MAP[interval] || '1h';
         const div = Number(market.priceDivisor || 1);
-        const url = `https://fapi.binance.com/fapi/v1/klines?symbol=${market.binanceSymbol}&interval=${bnInterval}&limit=${limit}`;
+        const endParam = beforeSec > 0 ? `&endTime=${beforeSec * 1000 - 1}` : '';
+        const url = `https://fapi.binance.com/fapi/v1/klines?symbol=${market.binanceSymbol}&interval=${bnInterval}&limit=${Math.min(500, safeLimit)}${endParam}`;
         const rows = await fetchJsonWithTimeout(url, {}, 2000);
         if (!Array.isArray(rows) || rows.length === 0) return [];
-        return normalizeCandles(
+        let out = normalizeCandles(
           rows.map((r) => ({
             time: Math.floor(Number(r[0]) / 1000),
             open: Number(r[1]) / div,
@@ -727,6 +770,8 @@ export async function fetchMarketCandlesWithSource(market, interval = '1h', limi
             volume: Number(r[5]) * div
           }))
         );
+        if (beforeSec > 0) out = out.filter((c) => c.time < beforeSec);
+        return out.slice(-safeLimit);
       }
     ]
   ];

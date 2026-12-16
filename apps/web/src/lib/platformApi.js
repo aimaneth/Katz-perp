@@ -52,6 +52,13 @@ export function clearStoredSiwsSession(walletAddress = '') {
   } catch {}
 }
 
+let lastSignedTimestampMs = 0;
+
+function nextSignedTimestampMs() {
+  lastSignedTimestampMs = Math.max(Date.now(), lastSignedTimestampMs + 1);
+  return lastSignedTimestampMs;
+}
+
 /**
  * Signs a canonical BITMAE_AUTH_V1 payload with the connected Solana wallet (0 SOL gas).
  */
@@ -59,7 +66,7 @@ export async function buildSignedPlatformRequest({ wallet, action, payload = {} 
   if (!wallet?.address) {
     throw new Error('Connect a Solana wallet first.');
   }
-  const timestamp = Date.now();
+  const timestamp = nextSignedTimestampMs();
   const canonical = `BITMAE_AUTH_V1|${action}|${wallet.address}|${timestamp}|${JSON.stringify(
     sortJsonKeysRecursive(payload || {})
   )}`;
@@ -322,12 +329,12 @@ const spotCandlesClientCache = new Map();
 const spotCandlesInFlight = new Map();
 const SPOT_CANDLES_CLIENT_TTL_MS = 30_000;
 
-function makeSpotCandleCacheKey(mint, interval = '1h', limit = 120) {
-  return `${String(mint || '').trim()}:${interval}:${limit}`;
+function makeSpotCandleCacheKey(mint, interval = '1h', limit = 120, before = 0) {
+  return `${String(mint || '').trim()}:${interval}:${limit}:${Number(before || 0) || 0}`;
 }
 
-export function getCachedSpotCandles(mint, interval = '1h', limit = 120) {
-  const key = makeSpotCandleCacheKey(mint, interval, limit);
+export function getCachedSpotCandles(mint, interval = '1h', limit = 120, before = 0) {
+  const key = makeSpotCandleCacheKey(mint, interval, limit, before);
   const hit = spotCandlesClientCache.get(key);
   if (!hit) return null;
   if (Date.now() - hit.ts > SPOT_CANDLES_CLIENT_TTL_MS) {
@@ -337,16 +344,29 @@ export function getCachedSpotCandles(mint, interval = '1h', limit = 120) {
   return hit.data;
 }
 
-export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120, { force = false } = {}) {
+export function setCachedSpotCandles(mint, interval = '1h', limit = 120, data = null) {
   const cleanMint = String(mint || '').trim();
-  const key = makeSpotCandleCacheKey(cleanMint, interval, limit);
+  if (!cleanMint || !Array.isArray(data?.candles) || data.candles.length === 0) return;
+  const key = makeSpotCandleCacheKey(cleanMint, interval, limit, 0);
+  if (spotCandlesClientCache.size >= 60) {
+    const oldest = spotCandlesClientCache.keys().next().value;
+    if (oldest) spotCandlesClientCache.delete(oldest);
+  }
+  spotCandlesClientCache.set(key, { ts: Date.now(), data });
+}
+
+export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120, { force = false, before = 0 } = {}) {
+  const cleanMint = String(mint || '').trim();
+  const beforeSec = Number(before || 0) > 0 ? Math.floor(Number(before)) : 0;
+  const key = makeSpotCandleCacheKey(cleanMint, interval, limit, beforeSec);
   if (!force) {
-    const cached = getCachedSpotCandles(cleanMint, interval, limit);
+    const cached = getCachedSpotCandles(cleanMint, interval, limit, beforeSec);
     if (cached) return cached;
     const inflight = spotCandlesInFlight.get(key);
     if (inflight) return inflight;
   }
   const qs = new URLSearchParams({ mint: cleanMint, interval, limit: String(limit) });
+  if (beforeSec > 0) qs.set('before', String(beforeSec));
   const req = fetch(`/api/spot/candles?${qs.toString()}`)
     .then((res) => parseJsonResponse(res, 'Failed to load spot candles'))
     .then((json) => {
