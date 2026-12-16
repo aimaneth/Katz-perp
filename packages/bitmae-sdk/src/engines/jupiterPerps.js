@@ -1,5 +1,6 @@
 import { SPL_TOKEN_PROGRAM_ID } from '../clusters.js';
 import { BITMAE_MARKETS } from '../markets.js';
+import { deriveAssociatedTokenAddress } from '../transport.js';
 
 export const JUPITER_PERPS_API_URL = 'https://perps-api.jup.ag';
 export const JUPITER_PERPS_PROGRAM_ID = 'PERPHjGBqRHArX4DySjwM6UJHiR3sWAatqfdBS2qQJu';
@@ -293,25 +294,37 @@ async function rpcJsonCall(rpcUrlOrPool, method, params, timeoutMs = 5000) {
 
 /**
  * Fetches live native SOL + SPL token (USDC, jitoSOL) balances directly from Solana RPC.
+ * Uses non-indexed `getMultipleAccounts` on derived ATAs first so public RPC nodes that
+ * block `getTokenAccountsByOwner` still return accurate USDC/jitoSOL balances.
  */
 export async function fetchSolanaWalletBalances(rpcUrlOrPool, walletAddress, opts = {}) {
   const pool = Array.from(
     new Set((Array.isArray(rpcUrlOrPool) ? rpcUrlOrPool : [rpcUrlOrPool]).map((u) => String(u || '').trim()).filter(Boolean))
   );
   if (pool.length === 0 || !walletAddress) {
-    return { walletAddress: walletAddress || null, sol: 0, usdc: 0, jitosol: 0, lamports: 0, fetchedAt: Date.now() };
+    return { walletAddress: walletAddress || null, sol: 0, usdc: 0, jitosol: 0, lamports: 0, degraded: false, fetchedAt: Date.now() };
   }
   const usdcMint = opts.usdcMint || MAINNET_USDC_MINT;
   const jitosolMint = opts.jitosolMint || MAINNET_JITOSOL_MINT;
+  const timeoutMs = opts.timeoutMs || 5000;
 
-  const [balRes, tokRes] = await Promise.all([
-    rpcJsonCall(pool, 'getBalance', [walletAddress, { commitment: 'confirmed' }], opts.timeoutMs || 5000).catch(() => null),
-    rpcJsonCall(
-      pool,
-      'getTokenAccountsByOwner',
-      [walletAddress, { programId: SPL_TOKEN_PROGRAM_ID }, { encoding: 'jsonParsed', commitment: 'confirmed' }],
-      opts.timeoutMs || 5000
-    ).catch(() => null)
+  let usdcAta = '';
+  let jitosolAta = '';
+  try {
+    const [u] = await deriveAssociatedTokenAddress(walletAddress, usdcMint, SPL_TOKEN_PROGRAM_ID);
+    usdcAta = String(u || '');
+  } catch {}
+  try {
+    const [j] = await deriveAssociatedTokenAddress(walletAddress, jitosolMint, SPL_TOKEN_PROGRAM_ID);
+    jitosolAta = String(j || '');
+  } catch {}
+  const ataPubkeys = [usdcAta, jitosolAta].filter(Boolean);
+
+  const [balRes, ataRes] = await Promise.all([
+    rpcJsonCall(pool, 'getBalance', [walletAddress, { commitment: 'confirmed' }], timeoutMs).catch(() => null),
+    ataPubkeys.length > 0
+      ? rpcJsonCall(pool, 'getMultipleAccounts', [ataPubkeys, { encoding: 'jsonParsed', commitment: 'confirmed' }], timeoutMs).catch(() => null)
+      : Promise.resolve(null)
   ]);
 
   const lamports = Number(balRes?.value || 0);
@@ -319,12 +332,36 @@ export async function fetchSolanaWalletBalances(rpcUrlOrPool, walletAddress, opt
   let usdc = 0;
   let jitosol = 0;
 
-  for (const item of tokRes?.value || []) {
-    const info = item?.account?.data?.parsed?.info;
+  for (const acc of ataRes?.value || []) {
+    const info = acc?.data?.parsed?.info;
     const mint = info?.mint;
     const uiAmount = Number(info?.tokenAmount?.uiAmount ?? 0);
-    if (mint === usdcMint) usdc += uiAmount;
-    if (mint === jitosolMint) jitosol += uiAmount;
+    if (mint === usdcMint && Number.isFinite(uiAmount)) usdc += uiAmount;
+    if (mint === jitosolMint && Number.isFinite(uiAmount)) jitosol += uiAmount;
+  }
+
+  let tokRes = null;
+  if (!ataRes || (usdc === 0 && jitosol === 0)) {
+    tokRes = await rpcJsonCall(
+      pool,
+      'getTokenAccountsByOwner',
+      [walletAddress, { programId: SPL_TOKEN_PROGRAM_ID }, { encoding: 'jsonParsed', commitment: 'confirmed' }],
+      timeoutMs
+    ).catch(() => null);
+
+    if (tokRes?.value) {
+      let ownerUsdc = 0;
+      let ownerJito = 0;
+      for (const item of tokRes.value) {
+        const info = item?.account?.data?.parsed?.info;
+        const mint = info?.mint;
+        const uiAmount = Number(info?.tokenAmount?.uiAmount ?? 0);
+        if (mint === usdcMint && Number.isFinite(uiAmount)) ownerUsdc += uiAmount;
+        if (mint === jitosolMint && Number.isFinite(uiAmount)) ownerJito += uiAmount;
+      }
+      if (ownerUsdc > 0 || usdc === 0) usdc = ownerUsdc;
+      if (ownerJito > 0 || jitosol === 0) jitosol = ownerJito;
+    }
   }
 
   return {
@@ -333,6 +370,7 @@ export async function fetchSolanaWalletBalances(rpcUrlOrPool, walletAddress, opt
     usdc,
     jitosol,
     lamports,
+    degraded: !balRes && !ataRes && !tokRes,
     fetchedAt: Date.now()
   };
 }

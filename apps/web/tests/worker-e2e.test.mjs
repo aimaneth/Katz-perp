@@ -2234,3 +2234,90 @@ test('Pacifica Builder Program: approval/revoke action forwarding, dynamic fee_r
     globalThis.fetch = origFetch;
   }
 });
+
+test('Mainnet & Spot wallet balances resolve USDC via getMultipleAccounts ATA fallback when getTokenAccountsByOwner is 403-blocked', async () => {
+  const targetWallet = 'E371iq7MxaV4k6byr731JgWK1nQu6Cu7Dfv5ZMUD5GjE';
+  const usdcAta = 'BWGD65yfJ8h853kE8FbTLMkuTPZys86irFatoJsJ61XS';
+  const origFetch = globalThis.fetch;
+
+  globalThis.fetch = async (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (body.method === 'getTokenAccountsByOwner') {
+      return Response.json(
+        { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'Request blocked' } },
+        { status: 403 }
+      );
+    }
+    if (body.method === 'getBalance') {
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: { context: { slot: 100 }, value: 35412428 }
+      });
+    }
+    if (body.method === 'getMultipleAccounts') {
+      const addrs = Array.isArray(body.params?.[0]) ? body.params[0] : [];
+      if (addrs.length > 10) {
+        return Response.json(
+          { jsonrpc: '2.0', id: body.id, error: { code: -32602, message: 'A maximum of 10 accounts is allowed.' } },
+          { status: 403 }
+        );
+      }
+      return Response.json({
+        jsonrpc: '2.0',
+        id: body.id,
+        result: {
+          context: { slot: 100 },
+          value: addrs.map((addr) =>
+            addr === usdcAta
+              ? {
+                  data: {
+                    parsed: {
+                      info: {
+                        mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+                        owner: targetWallet,
+                        tokenAmount: {
+                          amount: '10485489',
+                          decimals: 6,
+                          uiAmount: 10.485489
+                        }
+                      }
+                    }
+                  }
+                }
+              : null
+          )
+        }
+      });
+    }
+    return new Response('unexpected upstream ' + String(url), { status: 500 });
+  };
+
+  try {
+    const env = { ASSETS: mockAssets(), BITMAE_CLUSTER: 'mainnet-beta' };
+
+    const mainnetBalRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/mainnet/balances?wallet=${targetWallet}&cluster=mainnet-beta&refresh=1`),
+      env
+    );
+    assert.equal(mainnetBalRes.status, 200);
+    const mainnetBal = await mainnetBalRes.json();
+    assert.equal(mainnetBal.ok, true);
+    assert.equal(mainnetBal.sol, 0.035412428);
+    assert.equal(mainnetBal.usdc, 10.485489);
+
+    const spotBalRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/spot/balances?wallet=${targetWallet}&refresh=1`),
+      env
+    );
+    assert.equal(spotBalRes.status, 200);
+    const spotBal = await spotBalRes.json();
+    assert.equal(spotBal.ok, true);
+    assert.equal(spotBal.sol, 0.035412428);
+    const usdcTok = (spotBal.tokens || []).find((t) => t.symbol === 'USDC');
+    assert.ok(usdcTok, 'USDC should be returned in Spot tokens via ATA fallback');
+    assert.equal(usdcTok.amountUi, 10.485489);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

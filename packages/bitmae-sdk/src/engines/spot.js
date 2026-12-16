@@ -1021,38 +1021,96 @@ export async function fetchWalletSpotBalances(rpcUrlOrPool, walletAddress, fetch
   const sol = balRes.status === 'fulfilled' ? Number(balRes.value?.value || 0) / 1e9 : 0;
   const byMint = new Map();
 
+  const ingestAccount = (acc, programId) => {
+    const info = acc?.account?.data?.parsed?.info || acc?.data?.parsed?.info;
+    const mint = String(info?.mint || '').trim();
+    const ta = info?.tokenAmount;
+    if (!mint || !ta) return;
+    const raw = BigInt(String(ta.amount || '0'));
+    if (raw <= 0n) return;
+    const decimals = Number(ta.decimals ?? 0);
+    const prev = byMint.get(mint);
+    const known = findSpotToken(mint);
+    const nextRaw = (prev ? BigInt(prev.amountRaw) : 0n) + raw;
+    const nextUi = Number(nextRaw) / Math.pow(10, decimals);
+    byMint.set(mint, {
+      mint,
+      symbol: known?.symbol || mint.slice(0, 5),
+      name: known?.name || `SPL (${mint.slice(0, 4)}...${mint.slice(-4)})`,
+      decimals,
+      amountRaw: nextRaw.toString(),
+      amountUi: nextUi,
+      tokenProgram: programId,
+      standard: programId === TOKEN_2022_PROGRAM_ID ? 'Token-2022' : 'SPL',
+      assetClass: known?.assetClass || 'crypto',
+      logo: known?.logo || ''
+    });
+  };
+
   const ingest = (res, programId) => {
     if (res.status !== 'fulfilled') return;
     const rows = Array.isArray(res.value?.value) ? res.value.value : [];
     for (const acc of rows) {
-      const info = acc?.account?.data?.parsed?.info;
-      const mint = String(info?.mint || '').trim();
-      const ta = info?.tokenAmount;
-      if (!mint || !ta) continue;
-      const raw = BigInt(String(ta.amount || '0'));
-      if (raw <= 0n) continue;
-      const decimals = Number(ta.decimals ?? 0);
-      const prev = byMint.get(mint);
-      const known = findSpotToken(mint);
-      const nextRaw = (prev ? BigInt(prev.amountRaw) : 0n) + raw;
-      const nextUi = Number(nextRaw) / Math.pow(10, decimals);
-      byMint.set(mint, {
-        mint,
-        symbol: known?.symbol || mint.slice(0, 5),
-        name: known?.name || `SPL (${mint.slice(0, 4)}...${mint.slice(-4)})`,
-        decimals,
-        amountRaw: nextRaw.toString(),
-        amountUi: nextUi,
-        tokenProgram: programId,
-        standard: programId === TOKEN_2022_PROGRAM_ID ? 'Token-2022' : 'SPL',
-        assetClass: known?.assetClass || 'crypto',
-        logo: known?.logo || ''
-      });
+      ingestAccount(acc, programId);
     }
   };
 
   ingest(splRes, SPL_TOKEN_PROGRAM_ID);
   ingest(t22Res, TOKEN_2022_PROGRAM_ID);
+
+  // Fallback for RPCs that block indexed getTokenAccountsByOwner calls (e.g. publicnode HTTP 403):
+  // query known catalog ATAs directly via non-indexed getMultipleAccounts.
+  const needSpl = splRes.status !== 'fulfilled';
+  const needT22 = t22Res.status !== 'fulfilled';
+  if (needSpl || needT22) {
+    const seenMints = new Set();
+    const candidates = [];
+    for (const tok of SPOT_TOKEN_CATALOG) {
+      if (!tok?.mint || seenMints.has(tok.mint)) continue;
+      const prog = tok.tokenProgram || SPL_TOKEN_PROGRAM_ID;
+      if ((prog === SPL_TOKEN_PROGRAM_ID && needSpl) || (prog === TOKEN_2022_PROGRAM_ID && needT22)) {
+        seenMints.add(tok.mint);
+        candidates.push({ mint: tok.mint, programId: prog });
+      }
+    }
+
+    const derived = (
+      await Promise.all(
+        candidates.map(async (c) => {
+          try {
+            const [ata] = await deriveAssociatedTokenAddress(cleanWallet, c.mint, c.programId);
+            return ata ? { ata: String(ata), programId: c.programId } : null;
+          } catch {
+            return null;
+          }
+        })
+      )
+    ).filter(Boolean);
+
+    const chunks = [];
+    for (let i = 0; i < derived.length; i += 10) {
+      chunks.push(derived.slice(i, i + 10));
+    }
+    const results = await Promise.all(
+      chunks.map((chunk) =>
+        rpcCall(
+          pool,
+          'getMultipleAccounts',
+          [chunk.map((d) => d.ata), { encoding: 'jsonParsed', commitment: 'confirmed' }],
+          fetchImpl
+        ).catch(() => null)
+      )
+    );
+    for (let c = 0; c < chunks.length; c++) {
+      const chunk = chunks[c];
+      const accounts = Array.isArray(results[c]?.value) ? results[c].value : [];
+      for (let j = 0; j < chunk.length; j++) {
+        if (accounts[j]) {
+          ingestAccount(accounts[j], chunk[j].programId);
+        }
+      }
+    }
+  }
 
   return {
     walletAddress: cleanWallet,

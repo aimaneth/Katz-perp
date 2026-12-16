@@ -798,7 +798,7 @@ export async function handleMainnetBalancesGet(reqUrl, origin, env = {}) {
       jitosolMint: config.mints.JITOSOL
     });
     const body = { ok: true, cluster, ...balances };
-    if (wallet) {
+    if (wallet && !balances?.degraded) {
       if (balancesCache.size >= 80) {
         const oldest = balancesCache.keys().next().value;
         if (oldest) balancesCache.delete(oldest);
