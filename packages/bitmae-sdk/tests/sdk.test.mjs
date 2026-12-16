@@ -61,9 +61,11 @@ import {
   encodePlaceOrder,
   encodeRegisterSessionKey,
   encodeWithdrawCollateral,
+  enrichSpotTokensByMints,
   estimateComputeUnits,
   evaluateCollateral,
   fetchDriftUserHistory,
+  fetchDynamicSpotCatalog,
   fetchLiveOrderBook,
   fetchLiveRecentTrades,
   fetchMainnetSwapQuote,
@@ -80,6 +82,8 @@ import {
   isLiveDeployedProgram,
   isPacificaSupportedMarket,
   mergeDynamicPacificaMarkets,
+  mergeDynamicSpotCatalog,
+  normalizeSpotTokenV2,
   preparePacificaMessage,
   quotePropAmm,
   normalizeSpotCandles,
@@ -87,6 +91,7 @@ import {
   resolveActiveEngine,
   resolveClusterConfig,
   resolveDynamicMarket,
+  searchSpotTokens,
   submitSwiftOrderPayload
 } from '../src/index.js';
 
@@ -967,4 +972,212 @@ test('Dynamic Pacifica 80+ perpetual discovery, Spot exclusion, resolveDynamicMa
 
   const directSpot = createDynamicPacificaMarket({ symbol: 'BTC-USDC', instrument_type: 'spot' });
   assert.equal(directSpot, null);
+});
+
+test('Dynamic Spot catalog discovery, V2 safety audit normalization, Gecko fallback & unknown holding enrichment', async () => {
+  const popcatMint = '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr';
+  const orcaMint = 'orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE';
+  const spamMint = '8s9x1A2B3C4D5E6F7G8H9J1K2L3M4N5P6Q7R8S9T1U2V';
+  const msolMint = 'mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So';
+
+  const normUnverified = normalizeSpotTokenV2(
+    {
+      id: spamMint,
+      symbol: 'SCAM',
+      name: 'Low Liq Meme',
+      decimals: 6,
+      tokenProgram: SPL_TOKEN_PROGRAM_ID,
+      isVerified: false,
+      usdPrice: 0.01,
+      liquidity: 1500,
+      stats24h: { priceChange: 12.5, buyVolume: 300, sellVolume: 200 },
+      audit: { mintAuthorityDisabled: false, freezeAuthorityDisabled: false, topHoldersPercentage: 85 }
+    },
+    { sourceTag: 'trending', trendingRank: 1 }
+  );
+  assert.equal(normUnverified.isVerified, false);
+  assert.equal(normUnverified.audit.mintAuthorityDisabled, false);
+  assert.equal(normUnverified.audit.freezeAuthorityDisabled, false);
+  assert.equal(normUnverified.volume24h, 500);
+  assert.equal(normUnverified.priceChange24h, 12.5);
+  assert.equal(normUnverified.isTrending, true);
+  assert.equal(normUnverified.trendingRank, 1);
+
+  const v2MockFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/toptrending/24h')) {
+      return Response.json([
+        {
+          id: popcatMint,
+          symbol: 'POPCAT',
+          name: 'Popcat',
+          icon: 'https://cdn.example/popcat.png',
+          decimals: 9,
+          tokenProgram: SPL_TOKEN_PROGRAM_ID,
+          isVerified: true,
+          usdPrice: 0.42,
+          mcap: 410_000_000,
+          liquidity: 4_500_000,
+          organicScore: 91.2,
+          stats24h: { priceChange: 18.4, buyVolume: 12_000_000, sellVolume: 11_000_000 },
+          audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true, topHoldersPercentage: 14.2 }
+        },
+        {
+          id: spamMint,
+          symbol: 'SPAM',
+          name: 'Tiny Pool',
+          decimals: 6,
+          isVerified: false,
+          usdPrice: 0.001,
+          liquidity: 800
+        }
+      ]);
+    }
+    if (u.includes('/toptraded/24h')) {
+      return Response.json([
+        {
+          id: orcaMint,
+          symbol: 'ORCA',
+          name: 'Orca',
+          icon: 'https://cdn.example/orca.png',
+          decimals: 6,
+          isVerified: true,
+          usdPrice: 3.15,
+          mcap: 165_000_000,
+          liquidity: 8_200_000,
+          stats24h: { priceChange: 4.1, buyVolume: 6_000_000, sellVolume: 5_500_000 }
+        }
+      ]);
+    }
+    if (u.includes('/toporganicscore/24h')) {
+      return Response.json([
+        {
+          id: 'So11111111111111111111111111111111111111112',
+          symbol: 'SOL',
+          name: 'Wrapped SOL',
+          decimals: 9,
+          isVerified: true,
+          usdPrice: 185,
+          mcap: 88_000_000_000,
+          liquidity: 500_000_000,
+          stats24h: { priceChange: 2.3, buyVolume: 150_000_000, sellVolume: 140_000_000 }
+        }
+      ]);
+    }
+    if (u.includes('/search?query=')) {
+      return Response.json([
+        {
+          id: orcaMint,
+          symbol: 'ORCA',
+          name: 'Orca',
+          icon: 'https://cdn.example/orca.png',
+          decimals: 6,
+          isVerified: true,
+          usdPrice: 3.15,
+          mcap: 165_000_000,
+          liquidity: 8_200_000,
+          stats24h: { priceChange: 4.1, buyVolume: 6_000_000, sellVolume: 5_500_000 },
+          audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true }
+        }
+      ]);
+    }
+    return new Response('unexpected', { status: 404 });
+  };
+
+  const searched = await searchSpotTokens('ORCA', { fetchImpl: v2MockFetch });
+  assert.equal(searched.length, 1);
+  assert.equal(searched[0].isVerified, true);
+  assert.equal(searched[0].volume24h, 11_500_000);
+  assert.equal(searched[0].priceChange24h, 4.1);
+  assert.equal(searched[0].mcap, 165_000_000);
+  assert.equal(searched[0].audit.mintAuthorityDisabled, true);
+
+  const disc = await fetchDynamicSpotCatalog({ fetchImpl: v2MockFetch });
+  assert.equal(disc.length, 4);
+
+  const merged = mergeDynamicSpotCatalog(SPOT_TOKEN_CATALOG, disc, {
+    So11111111111111111111111111111111111111112: { usdPrice: 186, priceChange24h: 2.5, liquidity: 500_000_000 }
+  });
+  assert.equal(merged.some((t) => t.mint === spamMint), false, 'Low-liquidity unverified spam should be filtered');
+  assert.ok(merged.some((t) => t.mint === popcatMint && t.isTrending && t.category === 'MEMES'));
+  assert.ok(merged.some((t) => t.mint === orcaMint && t.category === 'SOLANA'));
+  const solMerged = merged.find((t) => t.symbol === 'SOL');
+  assert.equal(solMerged.usdPrice, 186);
+  assert.equal(solMerged.mcap, 88_000_000_000);
+  assert.equal(merged.length, SPOT_TOKEN_CATALOG.length + 2);
+
+  // GeckoTerminal trending fallback when Jupiter V2 category endpoints return 401
+  const geckoOnly = await fetchDynamicSpotCatalog({
+    fetchImpl: async (url) => {
+      const u = String(url);
+      if (u.includes('geckoterminal.com/api/v2/networks/solana/trending_pools')) {
+        return Response.json({
+          data: [
+            {
+              relationships: { base_token: { data: { id: `solana_${msolMint}` } } },
+              attributes: {
+                base_token_price_usd: '215.5',
+                price_change_percentage: { h24: '3.2' },
+                volume_usd: { h24: '950000' },
+                reserve_in_usd: '12000000',
+                fdv_usd: '850000000'
+              }
+            }
+          ],
+          included: [
+            {
+              type: 'token',
+              id: `solana_${msolMint}`,
+              attributes: { address: msolMint, symbol: 'mSOL', name: 'Marinade Staked SOL', decimals: 9, image_url: 'https://cdn.example/msol.png' }
+            }
+          ]
+        });
+      }
+      return new Response('unauthorized', { status: 401 });
+    }
+  });
+  assert.equal(geckoOnly.length, 1);
+  assert.equal(geckoOnly[0].symbol, 'mSOL');
+  assert.equal(geckoOnly[0].usdPrice, 215.5);
+  assert.equal(geckoOnly[0].isTrending, true);
+  assert.equal(geckoOnly[0].category, 'SOLANA');
+
+  const enrichedMap = await enrichSpotTokensByMints([orcaMint], { fetchImpl: v2MockFetch });
+  assert.equal(enrichedMap[orcaMint].symbol, 'ORCA');
+  assert.equal(enrichedMap[orcaMint].usdPrice, 3.15);
+
+  const enrichedBalances = await fetchWalletSpotBalances(
+    'https://rpc.example.com',
+    'So11111111111111111111111111111111111111112',
+    {
+      enrichUnknown: true,
+      fetchImpl: async (url, init) => {
+        if (String(url).includes('/search?query=')) {
+          return v2MockFetch(url);
+        }
+        const rpc = JSON.parse(init?.body || '{}');
+        if (rpc.method === 'getBalance') return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { value: 1_000_000_000 } });
+        if (rpc.method === 'getTokenAccountsByOwner') {
+          if (rpc.params?.[1]?.programId === SPL_TOKEN_PROGRAM_ID) {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                value: [
+                  { account: { data: { parsed: { info: { mint: orcaMint, tokenAmount: { amount: '12500000', decimals: 6 } } } } } }
+                ]
+              }
+            });
+          }
+          return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { value: [] } });
+        }
+        return new Response('unexpected', { status: 404 });
+      }
+    }
+  );
+  assert.equal(enrichedBalances.tokens.length, 1);
+  assert.equal(enrichedBalances.tokens[0].symbol, 'ORCA');
+  assert.equal(enrichedBalances.tokens[0].usdPrice, 3.15);
+  assert.equal(enrichedBalances.tokens[0].logoUrl, 'https://cdn.example/orca.png');
+  assert.equal(enrichedBalances.tokens[0].isVerified, true);
 });

@@ -93,17 +93,23 @@ export const SpotBottomTabs = ({
                 </div>
                 {(spotBalances.tokens || []).map((tok) => {
                   const match = catalog.find((c) => c.mint === tok.mint);
-                  const px = Number(match?.usdPrice || 0);
+                  const px = Number(tok.usdPrice || match?.usdPrice || 0);
+                  const logoUrl = tok.logoUrl || match?.logoUrl || '';
                   return (
                     <div key={tok.mint} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <CoinIcon symbol={tok.symbol} size="w-5 h-5" logoUrl={match?.logoUrl} />
+                        <CoinIcon symbol={tok.symbol} size="w-5 h-5" logoUrl={logoUrl} />
                         <div className="min-w-0">
                           <div className="font-bold text-white flex items-center gap-1.5">
                             <span>{tok.symbol}</span>
                             <span className="text-[9px] px-1 py-0.2 rounded bg-white/[0.06] text-zinc-400">
                               {tok.standard}
                             </span>
+                            {tok.isVerified === false && (
+                              <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/15 text-amber-300">
+                                Unverified
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10px] text-zinc-500 truncate">{tok.name}</div>
                         </div>
@@ -117,7 +123,7 @@ export const SpotBottomTabs = ({
                         </div>
                         <button
                           type="button"
-                          onClick={() => onSelectHolding?.(tok.mint)}
+                          onClick={() => onSelectHolding?.(tok)}
                           className="px-2 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-[10px] font-bold text-white cursor-pointer"
                         >
                           Trade

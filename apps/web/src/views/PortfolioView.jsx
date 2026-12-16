@@ -1209,7 +1209,7 @@ export const PortfolioView = () => {
                 {(spotBalances?.tokens || []).slice(0, 5).map((tok) => (
                   <div key={tok.mint} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <CoinIcon symbol={tok.symbol} size="w-5 h-5" />
+                      <CoinIcon symbol={tok.symbol} size="w-5 h-5" logoUrl={tok.logoUrl} />
                       <div>
                         <span className="font-bold text-white">{tok.symbol}</span>
                         <span className="ml-2 text-[10px] text-zinc-500">{tok.standard}</span>
@@ -1217,10 +1217,17 @@ export const PortfolioView = () => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => openSpotMarket(tok.mint)}
-                      className="font-bold text-zinc-200 hover:text-white cursor-pointer"
+                      onClick={() => openSpotMarket(tok)}
+                      className="font-bold text-zinc-200 hover:text-white cursor-pointer text-right"
                     >
-                      {tok.amountUi.toLocaleString('en-US', { maximumFractionDigits: 5 })} {tok.symbol} →
+                      <div>
+                        {tok.amountUi.toLocaleString('en-US', { maximumFractionDigits: 5 })} {tok.symbol} →
+                      </div>
+                      {Number(tok.usdPrice || 0) > 0 && (
+                        <div className="text-[10px] text-zinc-400 font-normal">
+                          {formatUsd(tok.amountUi * Number(tok.usdPrice))}
+                        </div>
+                      )}
                     </button>
                   </div>
                 ))}

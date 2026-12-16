@@ -2,10 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchSpotCatalogData } from '../../lib/platformApi';
 import { formatCompactUsd, formatPercent, formatPrice } from '../../lib/format';
 import { CoinIcon } from '../ui/BitmaeMark';
-import { Search } from 'lucide-react';
+import { CheckCircle2, Flame, Search } from 'lucide-react';
 
 const SPOT_CATS = [
   { id: 'ALL', label: 'All' },
+  { id: 'TRENDING', label: 'Trending' },
   { id: 'STOCKS', label: 'Stocks' },
   { id: 'SOLANA', label: 'Solana' },
   { id: 'CRYPTO', label: 'Crypto' },
@@ -99,6 +100,7 @@ export const SpotMarketDropdown = ({
   const filtered = useMemo(() => {
     const base = searchResults !== null ? searchResults : catalog;
     return base.filter((t) => {
+      if (tab === 'TRENDING') return Boolean(t.isTrending);
       if (tab !== 'ALL' && String(t.category || '').toUpperCase() !== tab) return false;
       return true;
     });
@@ -166,8 +168,22 @@ export const SpotMarketDropdown = ({
               <div className="flex items-center gap-2 min-w-0">
                 <CoinIcon symbol={tok.symbol} size="w-5 h-5" logoUrl={tok.logoUrl} />
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <div className="text-xs font-bold text-white flex items-center gap-1.5 flex-wrap">
                     <span>{tok.symbol}/USDC</span>
+                    {tok.isVerified === true && (
+                      <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" title="Verified Solana token" />
+                    )}
+                    {tok.isVerified === false && (
+                      <span className="px-1 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300 leading-none">
+                        Unverified
+                      </span>
+                    )}
+                    {tok.isTrending && (
+                      <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-200 leading-none">
+                        <Flame className="w-2.5 h-2.5 text-amber-300" />
+                        <span>{tok.trendingRank ? `#${tok.trendingRank}` : 'Hot'}</span>
+                      </span>
+                    )}
                     {tok.assetClass === 'stock' && (
                       <span className="px-1 py-0.5 rounded bg-sky-500/15 text-[9px] font-bold text-sky-300 leading-none">
                         Stock
@@ -179,7 +195,10 @@ export const SpotMarketDropdown = ({
                       </span>
                     )}
                   </div>
-                  <div className="text-[10px] text-zinc-500 truncate">{tok.name}</div>
+                  <div className="text-[10px] text-zinc-500 truncate">
+                    {tok.name}
+                    {tok.volume24h ? ` · Vol ${formatCompactUsd(tok.volume24h)}` : tok.liquidity ? ` · Liq ${formatCompactUsd(tok.liquidity)}` : ''}
+                  </div>
                 </div>
               </div>
               <div className="text-right tabular-nums shrink-0">

@@ -2704,3 +2704,157 @@ test('Dynamic SKHYNIX-PERP book/candles, Stop/TWAP/Edit action forwarding, TWAP 
     globalThis.fetch = origFetch;
   }
 });
+
+test('Dynamic Spot 100+ catalog merge, ?mints= batch enrichment, safety audit metadata & unknown wallet holding enrichment', async () => {
+  const trader = await makeSignedWallet();
+  const popcatMint = '7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr';
+  const orcaMint = 'orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE';
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('price/v3')) {
+      return Response.json({
+        'So11111111111111111111111111111111111111112': { usdPrice: 182.5, priceChange24h: 2.1, liquidity: 500_000_000, decimals: 9 }
+      });
+    }
+    if (u.includes('/tokens/v2/toptrending/24h')) {
+      return Response.json([
+        {
+          id: popcatMint,
+          symbol: 'POPCAT',
+          name: 'Popcat',
+          icon: 'https://cdn.example/popcat.png',
+          decimals: 9,
+          isVerified: true,
+          usdPrice: 0.44,
+          mcap: 430_000_000,
+          liquidity: 4_800_000,
+          stats24h: { priceChange: 15.2, buyVolume: 9_000_000, sellVolume: 8_000_000 },
+          audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true, topHoldersPercentage: 15.0 }
+        }
+      ]);
+    }
+    if (u.includes('/tokens/v2/toptraded/24h')) {
+      return Response.json([
+        {
+          id: orcaMint,
+          symbol: 'ORCA',
+          name: 'Orca',
+          icon: 'https://cdn.example/orca.png',
+          decimals: 6,
+          isVerified: true,
+          usdPrice: 3.2,
+          mcap: 170_000_000,
+          liquidity: 7_500_000,
+          stats24h: { priceChange: 5.4, buyVolume: 4_200_000, sellVolume: 4_000_000 },
+          audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true }
+        }
+      ]);
+    }
+    if (u.includes('/tokens/v2/toporganicscore/24h')) {
+      return Response.json([]);
+    }
+    if (u.includes('/tokens/v2/search?query=')) {
+      return Response.json([
+        {
+          id: popcatMint,
+          symbol: 'POPCAT',
+          name: 'Popcat',
+          icon: 'https://cdn.example/popcat.png',
+          decimals: 9,
+          isVerified: true,
+          usdPrice: 0.45,
+          mcap: 440_000_000,
+          liquidity: 4_900_000,
+          stats24h: { priceChange: 16.0, buyVolume: 9_500_000, sellVolume: 8_200_000 },
+          audit: { mintAuthorityDisabled: true, freezeAuthorityDisabled: true }
+        }
+      ]);
+    }
+    if (init?.method === 'POST') {
+      const rpc = JSON.parse(init.body || '{}');
+      if (rpc.method === 'getBalance') {
+        return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { value: 1_500_000_000 } });
+      }
+      if (rpc.method === 'getTokenAccountsByOwner') {
+        const prog = rpc.params?.[1]?.programId;
+        if (prog === 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA') {
+          return Response.json({
+            jsonrpc: '2.0',
+            id: rpc.id,
+            result: {
+              value: [
+                {
+                  account: {
+                    data: {
+                      parsed: {
+                        info: { mint: popcatMint, tokenAmount: { amount: '50000000000', decimals: 9 } }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          });
+        }
+        return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { value: [] } });
+      }
+    }
+    return new Response('unexpected ' + u, { status: 404 });
+  };
+
+  try {
+    const env = { ASSETS: mockAssets(), BITMAE_CLUSTER: 'mainnet-beta' };
+
+    const catRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/spot/tokens?refresh=1'),
+      env
+    );
+    assert.equal(catRes.status, 200);
+    const catJson = await catRes.json();
+    assert.equal(catJson.ok, true);
+    assert.equal(catJson.curatedCount, 32);
+    assert.ok(catJson.dynamicCount >= 2);
+    assert.ok(catJson.totalCount >= 34);
+    const popcat = catJson.tokens.find((t) => t.mint === popcatMint);
+    assert.ok(popcat);
+    assert.equal(popcat.isTrending, true);
+    assert.equal(popcat.isVerified, true);
+    assert.equal(popcat.volume24h, 17_000_000);
+    assert.equal(popcat.mcap, 430_000_000);
+    assert.equal(popcat.audit?.mintAuthorityDisabled, true);
+
+    const searchJson = await (await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/spot/tokens?q=POPCAT'),
+      env
+    )).json();
+    assert.equal(searchJson.ok, true);
+    assert.equal(searchJson.tokens[0].isVerified, true);
+    assert.equal(searchJson.tokens[0].mcap, 440_000_000);
+
+    const mintsJson = await (await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/spot/tokens?mints=${popcatMint}`),
+      env
+    )).json();
+    assert.equal(mintsJson.ok, true);
+    assert.equal(mintsJson.byMint[popcatMint].usdPrice, 0.45);
+    assert.equal(mintsJson.byMint[popcatMint].volume24h, 17_700_000);
+
+    const balJson = await (await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/spot/balances?wallet=${trader.pubB58}&refresh=1`),
+      env
+    )).json();
+    assert.equal(balJson.ok, true);
+    assert.equal(balJson.sol, 1.5);
+    const heldPop = balJson.tokens.find((t) => t.mint === popcatMint);
+    assert.ok(heldPop, 'Unknown held POPCAT should be enriched dynamically');
+    assert.equal(heldPop.symbol, 'POPCAT');
+    assert.equal(heldPop.name, 'Popcat');
+    assert.equal(heldPop.usdPrice, 0.45);
+    assert.equal(heldPop.logoUrl, 'https://cdn.example/popcat.png');
+    assert.equal(heldPop.isVerified, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

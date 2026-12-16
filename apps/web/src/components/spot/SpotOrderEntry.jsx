@@ -108,6 +108,17 @@ export const SpotOrderEntry = ({
   const outputToken = side === 'BUY' ? selectedToken : quoteToken;
   const inputBalanceUi = getBalanceUi(inputToken.mint);
 
+  const safetyWarnings = useMemo(() => {
+    const warnings = [];
+    if (selectedToken?.isVerified === false) warnings.push('Unverified token mint');
+    if (selectedToken?.audit?.mintAuthorityDisabled === false) warnings.push('Mint authority enabled');
+    if (selectedToken?.audit?.freezeAuthorityDisabled === false) warnings.push('Freeze authority enabled');
+    if (Number(selectedToken?.liquidity || 0) > 0 && Number(selectedToken.liquidity) < 25_000) {
+      warnings.push('Low DEX liquidity (<$25K)');
+    }
+    return warnings;
+  }, [selectedToken]);
+
   useEffect(() => {
     if (isSheet) {
       setSide(initialSide === 'SELL' ? 'SELL' : 'BUY');
@@ -602,6 +613,16 @@ export const SpotOrderEntry = ({
 
             <div className="text-[10px] text-zinc-500">
               Each cycle executes ~{(Number(amountInput || 0) / Math.max(2, Number(dcaCount || 2))).toFixed(4)} {inputToken.symbol} automatically (~$50 total minimum).
+            </div>
+          </div>
+        )}
+
+        {safetyWarnings.length > 0 && (
+          <div className="rounded-xl bg-amber-500/10 border border-amber-500/20 px-3 py-2 flex items-start gap-2 text-[11px] text-amber-200">
+            <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <div className="leading-snug">
+              <span className="font-bold text-amber-300">Token Caution: </span>
+              <span>{safetyWarnings.join(' · ')}</span>
             </div>
           </div>
         )}

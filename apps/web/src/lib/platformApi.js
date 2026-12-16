@@ -305,6 +305,19 @@ export async function fetchSpotCatalogData(query = '', { force = false } = {}) {
   return req;
 }
 
+export async function fetchSpotTokensByMints(mints = []) {
+  const list = Array.from(
+    new Set(
+      (Array.isArray(mints) ? mints : [])
+        .map((m) => String(m || '').trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 30);
+  if (list.length === 0) return { ok: true, tokens: [], byMint: {} };
+  const res = await fetch(`/api/spot/tokens?mints=${encodeURIComponent(list.join(','))}`);
+  return parseJsonResponse(res, 'Failed to refresh spot token metadata');
+}
+
 const spotCandlesClientCache = new Map();
 const spotCandlesInFlight = new Map();
 const SPOT_CANDLES_CLIENT_TTL_MS = 30_000;

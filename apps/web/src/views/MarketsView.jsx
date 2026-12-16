@@ -5,7 +5,7 @@ import { fetchSpotCatalogData, getCachedSpotCatalog } from '../lib/platformApi';
 import { formatCompactUsd, formatPairText, formatPercent, formatPrice, formatUsd } from '../lib/format';
 import { CoinIcon } from '../components/ui/BitmaeMark';
 import { MarketPairLabel } from '../components/ui/MarketPairLabel';
-import { Plus, Search, X } from 'lucide-react';
+import { CheckCircle2, Flame, Plus, Search, X } from 'lucide-react';
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
 
@@ -29,6 +29,7 @@ const DEVNET_CATS = [
 
 const SPOT_CATS = [
   { id: 'ALL', label: 'All Spot' },
+  { id: 'TRENDING', label: 'Trending' },
   { id: 'STOCKS', label: 'Stocks' },
   { id: 'SOLANA', label: 'Solana' },
   { id: 'CRYPTO', label: 'Crypto' },
@@ -129,7 +130,11 @@ export const MarketsView = () => {
     const q = search.trim().toLowerCase();
     const base = spotSearchResults !== null ? spotSearchResults : spotCatalog;
     return base.filter((t) => {
-      if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) return false;
+      if (category === 'TRENDING') {
+        if (!t.isTrending) return false;
+      } else if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) {
+        return false;
+      }
       if (!q || spotSearchResults !== null) return true;
       return (
         t.symbol.toLowerCase().includes(q) ||
@@ -438,14 +443,30 @@ export const MarketsView = () => {
                     <div className="flex items-center gap-2.5 min-w-0">
                       <CoinIcon symbol={tok.symbol} size="w-7 h-7" logoUrl={tok.logoUrl} />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-bold text-white text-xs">{tok.symbol}/USDC</span>
+                          {tok.isVerified === true && (
+                            <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                          )}
+                          {tok.isVerified === false && (
+                            <span className="px-1 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300">
+                              Unverified
+                            </span>
+                          )}
+                          {tok.isTrending && (
+                            <span className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-200">
+                              <Flame className="w-2.5 h-2.5 text-amber-300" />
+                              <span>{tok.trendingRank ? `#${tok.trendingRank}` : 'Hot'}</span>
+                            </span>
+                          )}
                           <span className="px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-300">
                             {tok.assetClass === 'stock' ? 'STOCK' : 'SPOT'}
                           </span>
                         </div>
                         <div className="text-[10px] text-zinc-500 truncate">
-                          {tok.name}{balUi > 0 ? ` · Bal ${balUi.toFixed(3)}` : ''}
+                          {tok.name}
+                          {tok.volume24h ? ` · Vol ${formatCompactUsd(tok.volume24h)}` : ''}
+                          {balUi > 0 ? ` · Bal ${balUi.toFixed(3)}` : ''}
                         </div>
                       </div>
                     </div>
@@ -475,7 +496,7 @@ export const MarketsView = () => {
                       <th className="py-3 px-4">Category</th>
                       <th className="py-3 px-4">Price</th>
                       <th className="py-3 px-4">24h Change</th>
-                      <th className="py-3 px-4">Liquidity</th>
+                      <th className="py-3 px-4">24h Vol / Liq</th>
                       <th className="py-3 px-4">Wallet Balance</th>
                       <th className="py-3 px-4 text-right">Action</th>
                     </tr>
@@ -495,8 +516,22 @@ export const MarketsView = () => {
                             <div className="flex items-center gap-2.5">
                               <CoinIcon symbol={tok.symbol} size="w-6 h-6" logoUrl={tok.logoUrl} />
                               <div>
-                                <div className="flex items-center gap-1.5 font-bold text-white">
+                                <div className="flex items-center gap-1.5 font-bold text-white flex-wrap">
                                   <span>{tok.symbol}/USDC</span>
+                                  {tok.isVerified === true && (
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" title="Verified token" />
+                                  )}
+                                  {tok.isVerified === false && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300">
+                                      Unverified
+                                    </span>
+                                  )}
+                                  {tok.isTrending && (
+                                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-200">
+                                      <Flame className="w-2.5 h-2.5 text-amber-300" />
+                                      <span>{tok.trendingRank ? `Trending #${tok.trendingRank}` : 'Trending'}</span>
+                                    </span>
+                                  )}
                                   <span className="px-1.5 py-0.5 rounded bg-white/[0.07] text-[9px] font-bold text-zinc-300">
                                     SPOT
                                   </span>
@@ -518,7 +553,20 @@ export const MarketsView = () => {
                             {hasChg ? formatPercent(chg) : '—'}
                           </td>
                           <td className="py-3 px-4 text-zinc-300">
-                            {tok.liquidity ? formatCompactUsd(tok.liquidity) : '—'}
+                            <div>
+                              {tok.volume24h
+                                ? formatCompactUsd(tok.volume24h)
+                                : tok.liquidity
+                                  ? formatCompactUsd(tok.liquidity)
+                                  : '—'}
+                            </div>
+                            {tok.liquidity > 0 && (tok.volume24h || tok.mcap) && (
+                              <div className="text-[10px] text-zinc-500">
+                                {tok.volume24h ? `Liq ${formatCompactUsd(tok.liquidity)}` : ''}
+                                {tok.volume24h && tok.mcap ? ' · ' : ''}
+                                {tok.mcap ? `MCap ${formatCompactUsd(tok.mcap)}` : ''}
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-zinc-300">
                             {balUi > 0 ? (

@@ -6,8 +6,10 @@ import { deriveAssociatedTokenAddress } from '../transport.js';
 
 export const SPOT_PRICE_LITE_API_BASE = 'https://lite-api.jup.ag/price/v3';
 export const SPOT_PRICE_PRO_API_BASE = 'https://api.jup.ag/price/v3';
-export const SPOT_TOKEN_SEARCH_API_BASE = 'https://lite-api.jup.ag/tokens/v2/search';
-export const SPOT_TOKEN_SEARCH_PRO_API_BASE = 'https://api.jup.ag/tokens/v2/search';
+export const SPOT_TOKENS_V2_LITE_BASE = 'https://lite-api.jup.ag/tokens/v2';
+export const SPOT_TOKENS_V2_PRO_BASE = 'https://api.jup.ag/tokens/v2';
+export const SPOT_TOKEN_SEARCH_API_BASE = `${SPOT_TOKENS_V2_LITE_BASE}/search`;
+export const SPOT_TOKEN_SEARCH_PRO_API_BASE = `${SPOT_TOKENS_V2_PRO_BASE}/search`;
 export const TRIGGER_LITE_API_BASE = 'https://lite-api.jup.ag/trigger/v1';
 export const TRIGGER_PRO_API_BASE = 'https://api.jup.ag/trigger/v1';
 export const RECURRING_LITE_API_BASE = 'https://lite-api.jup.ag/recurring/v1';
@@ -497,56 +499,400 @@ export async function fetchSpotTokenPrices(mints = [], optsOrFetch = fetch) {
   return out;
 }
 
+const DYNAMIC_SPOT_STABLE_SYMS = new Set(['USDC', 'USDT', 'PYUSD', 'USDG', 'USDS', 'DAI', 'EURC']);
+const DYNAMIC_SPOT_SOLANA_SYMS = new Set([
+  'SOL', 'JITOSOL', 'MSOL', 'BSOL', 'INF', 'JUPSOL', 'JUP', 'RAY', 'ORCA',
+  'JTO', 'PYTH', 'KMNO', 'DRIFT', 'TNSR', 'HNT', 'W', 'MET'
+]);
+const DYNAMIC_SPOT_MEME_SYMS = new Set([
+  'BONK', 'WIF', 'PENGU', 'TRUMP', 'FARTCOIN', 'PUMP', 'POPCAT', 'MEW',
+  'BOME', 'PNUT', 'MOODENG', 'GOAT', 'USELESS', 'PIPPIN', 'MELANIA', 'SPX', 'GIGA'
+]);
+
+function classifyDynamicSpotCategory(symbol, tags = [], isStock = false) {
+  if (isStock) return 'STOCKS';
+  const upper = String(symbol || '').trim().toUpperCase();
+  const tagSet = new Set((Array.isArray(tags) ? tags : []).map((t) => String(t || '').toLowerCase()));
+  if (DYNAMIC_SPOT_STABLE_SYMS.has(upper) || tagSet.has('stable')) return 'STABLES';
+  if (DYNAMIC_SPOT_SOLANA_SYMS.has(upper) || tagSet.has('lst')) return 'SOLANA';
+  if (DYNAMIC_SPOT_MEME_SYMS.has(upper) || tagSet.has('meme') || tagSet.has('pump')) return 'MEMES';
+  return 'CRYPTO';
+}
+
+function findMatchingPerpMarketId(symbol) {
+  const clean = String(symbol || '').trim().toUpperCase();
+  if (!clean) return null;
+  const cand = `${clean}-PERP`;
+  const hit = BITMAE_MARKETS.find((m) => m.id === cand || m.symbol === clean);
+  return hit ? hit.id : null;
+}
+
+export function normalizeSpotTokenV2(item = {}, { sourceTag = null, trendingRank = null } = {}) {
+  const mint = String(item?.id || '').trim();
+  if (!isValidPubkey(mint)) return null;
+
+  const known = findSpotToken(mint);
+  const tokenProgram = String(item.tokenProgram || known?.tokenProgram || SPL_TOKEN_PROGRAM_ID);
+  const isToken2022 = tokenProgram === TOKEN_2022_PROGRAM_ID;
+  const tags = Array.isArray(item.tags) ? item.tags.map((t) => String(t || '')) : [];
+  const lowerTags = tags.map((t) => t.toLowerCase());
+  const isStock =
+    Boolean(known?.assetClass === 'stock') ||
+    (isToken2022 && (mint.startsWith('Xs') || /xStock/i.test(String(item.name || '')) || lowerTags.includes('stocks')));
+
+  const symbol = String(item.symbol || known?.symbol || mint.slice(0, 5)).trim();
+  const category = known?.category || classifyDynamicSpotCategory(symbol, lowerTags, isStock);
+  const stats24h = item?.stats24h && typeof item.stats24h === 'object' ? item.stats24h : {};
+  const rawChange = stats24h.priceChange ?? item.priceChange24h;
+  const buyVol = Number(stats24h.buyVolume);
+  const sellVol = Number(stats24h.sellVolume);
+  const combinedVol =
+    (Number.isFinite(buyVol) ? buyVol : 0) + (Number.isFinite(sellVol) ? sellVol : 0);
+  const volume24h = combinedVol > 0 ? combinedVol : Number(item.volume24h) > 0 ? Number(item.volume24h) : null;
+  const rawMcap = item.mcap ?? item.fdv;
+  const isVerified = Boolean(known || item.isVerified === true || lowerTags.includes('verified') || lowerTags.includes('strict'));
+  const rawAudit = item?.audit && typeof item.audit === 'object' ? item.audit : null;
+  const audit = rawAudit
+    ? {
+        mintAuthorityDisabled: typeof rawAudit.mintAuthorityDisabled === 'boolean' ? rawAudit.mintAuthorityDisabled : null,
+        freezeAuthorityDisabled: typeof rawAudit.freezeAuthorityDisabled === 'boolean' ? rawAudit.freezeAuthorityDisabled : null,
+        topHoldersPercentage: Number.isFinite(Number(rawAudit.topHoldersPercentage))
+          ? Number(rawAudit.topHoldersPercentage)
+          : null
+      }
+    : null;
+
+  return {
+    symbol,
+    name: String(item.name || known?.name || symbol || mint),
+    mint,
+    decimals: Number(item.decimals ?? known?.decimals ?? 6),
+    tokenProgram,
+    standard: tokenProgram === TOKEN_2022_PROGRAM_ID ? 'Token-2022' : 'SPL',
+    category,
+    assetClass: known?.assetClass || (isStock ? 'stock' : category === 'STABLES' ? 'stable' : 'crypto'),
+    complianceCategory: isStock ? 'stock_spot' : 'crypto_spot',
+    perpMarketId: known?.perpMarketId || findMatchingPerpMarketId(symbol) || null,
+    logo: known?.logo || '',
+    logoUrl: String(item.icon || ''),
+    usdPrice: Number.isFinite(Number(item.usdPrice)) ? Number(item.usdPrice) : null,
+    priceChange24h: rawChange !== null && rawChange !== undefined && Number.isFinite(Number(rawChange)) ? Number(rawChange) : null,
+    volume24h,
+    mcap: rawMcap !== null && rawMcap !== undefined && Number.isFinite(Number(rawMcap)) ? Number(rawMcap) : null,
+    liquidity: Number.isFinite(Number(item.liquidity)) ? Number(item.liquidity) : 0,
+    holderCount: Number.isFinite(Number(item.holderCount)) ? Number(item.holderCount) : null,
+    organicScore: Number.isFinite(Number(item.organicScore)) ? Number(item.organicScore) : null,
+    organicScoreLabel: item.organicScoreLabel ? String(item.organicScoreLabel) : null,
+    isVerified,
+    audit,
+    tags,
+    isTrending: Boolean(sourceTag === 'trending' || (trendingRank !== null && trendingRank !== undefined)),
+    trendingRank: trendingRank !== null && trendingRank !== undefined ? Number(trendingRank) : null,
+    dynamicDiscovered: !known
+  };
+}
+
+async function fetchTokensV2Json(pathAndQuery, { apiKey = '', fetchImpl = fetch, timeoutMs = 5000 } = {}) {
+  const suffix = pathAndQuery.startsWith('/') ? pathAndQuery : `/${pathAndQuery}`;
+  if (apiKey) {
+    try {
+      return await fetchJsonWithTimeout(
+        `${SPOT_TOKENS_V2_PRO_BASE}${suffix}`,
+        { headers: { 'x-api-key': apiKey } },
+        fetchImpl,
+        timeoutMs
+      );
+    } catch (err) {
+      if (err?.status !== 401 && err?.status !== 403) throw err;
+    }
+  }
+  return fetchJsonWithTimeout(`${SPOT_TOKENS_V2_LITE_BASE}${suffix}`, {}, fetchImpl, timeoutMs);
+}
+
 export async function searchSpotTokens(query, optsOrFetch = fetch) {
   const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
   const apiKey = typeof optsOrFetch === 'object' && optsOrFetch ? String(optsOrFetch.apiKey || '').trim() : '';
   const q = String(query || '').trim();
   if (!q) return [];
-  const qs = `query=${encodeURIComponent(q)}`;
-  let rows;
-  if (apiKey) {
-    try {
-      rows = await fetchJsonWithTimeout(
-        `${SPOT_TOKEN_SEARCH_PRO_API_BASE}?${qs}`,
-        { headers: { 'x-api-key': apiKey } },
-        fetchImpl,
-        5500
-      );
-    } catch (err) {
-      if (err?.status !== 401 && err?.status !== 403) throw err;
-      rows = await fetchJsonWithTimeout(`${SPOT_TOKEN_SEARCH_API_BASE}?${qs}`, {}, fetchImpl, 5500);
-    }
-  } else {
-    rows = await fetchJsonWithTimeout(`${SPOT_TOKEN_SEARCH_API_BASE}?${qs}`, {}, fetchImpl, 5500);
-  }
+  const rows = await fetchTokensV2Json(`/search?query=${encodeURIComponent(q)}`, {
+    apiKey,
+    fetchImpl,
+    timeoutMs: 5500
+  });
   const list = Array.isArray(rows) ? rows : [];
-  return list
-    .filter((item) => isValidPubkey(item?.id))
-    .slice(0, 25)
-    .map((item) => {
-      const known = findSpotToken(item.id);
-      const isToken2022 = item.tokenProgram === TOKEN_2022_PROGRAM_ID;
-      const isStock =
-        Boolean(known?.assetClass === 'stock') ||
-        (isToken2022 && String(item.id).startsWith('Xs') && /xStock/i.test(String(item.name || '')));
-      return {
-        symbol: item.symbol || known?.symbol || item.id.slice(0, 4),
-        name: item.name || known?.name || item.symbol || item.id,
-        mint: item.id,
-        decimals: Number(item.decimals ?? known?.decimals ?? 6),
-        tokenProgram: item.tokenProgram || known?.tokenProgram || SPL_TOKEN_PROGRAM_ID,
-        standard: (item.tokenProgram || known?.tokenProgram) === TOKEN_2022_PROGRAM_ID ? 'Token-2022' : 'SPL',
-        category: known?.category || (isStock ? 'STOCKS' : 'CRYPTO'),
-        assetClass: known?.assetClass || (isStock ? 'stock' : 'crypto'),
-        complianceCategory: isStock ? 'stock_spot' : 'crypto_spot',
-        perpMarketId: known?.perpMarketId || null,
-        logo: known?.logo || '',
-        logoUrl: item.icon || '',
-        usdPrice: Number.isFinite(Number(item.usdPrice)) ? Number(item.usdPrice) : null,
-        priceChange24h: null,
-        liquidity: Number.isFinite(Number(item.liquidity)) ? Number(item.liquidity) : 0
-      };
+  const normalized = list
+    .map((item) => normalizeSpotTokenV2(item))
+    .filter(Boolean)
+    .slice(0, 25);
+
+  if (isValidPubkey(q)) {
+    const exactIdx = normalized.findIndex((t) => t.mint === q);
+    if (exactIdx > 0) {
+      const [exact] = normalized.splice(exactIdx, 1);
+      normalized.unshift(exact);
+    }
+  }
+  return normalized;
+}
+
+export async function enrichSpotTokensByMints(mints = [], optsOrFetch = fetch) {
+  const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
+  const apiKey = typeof optsOrFetch === 'object' && optsOrFetch ? String(optsOrFetch.apiKey || '').trim() : '';
+  const unique = Array.from(
+    new Set(
+      (Array.isArray(mints) ? mints : [])
+        .map((m) => String(m || '').trim())
+        .filter((m) => isValidPubkey(m))
+    )
+  );
+  if (unique.length === 0) return {};
+
+  const out = {};
+  const chunks = [];
+  for (let i = 0; i < unique.length; i += 40) {
+    chunks.push(unique.slice(i, i + 40));
+  }
+
+  const settled = await Promise.allSettled(
+    chunks.map((chunk) =>
+      fetchTokensV2Json(`/search?query=${encodeURIComponent(chunk.join(','))}`, {
+        apiKey,
+        fetchImpl,
+        timeoutMs: 4800
+      })
+    )
+  );
+  for (const res of settled) {
+    if (res.status !== 'fulfilled' || !Array.isArray(res.value)) continue;
+    for (const item of res.value) {
+      const norm = normalizeSpotTokenV2(item);
+      if (norm && !out[norm.mint]) {
+        out[norm.mint] = norm;
+      }
+    }
+  }
+
+  const missing = unique.filter((m) => !out[m]);
+  if (missing.length > 0) {
+    try {
+      const priceMap = await fetchSpotTokenPrices(missing, { apiKey, fetchImpl });
+      for (const mint of missing) {
+        const known = findSpotToken(mint);
+        const p = priceMap[mint];
+        if (!known && !p) continue;
+        out[mint] = {
+          ...(known || {}),
+          mint,
+          symbol: known?.symbol || mint.slice(0, 5),
+          name: known?.name || `SPL (${mint.slice(0, 4)}...${mint.slice(-4)})`,
+          decimals: Number(p?.decimals ?? known?.decimals ?? 6),
+          standard: known?.standard || 'SPL',
+          tokenProgram: known?.tokenProgram || SPL_TOKEN_PROGRAM_ID,
+          category: known?.category || 'CRYPTO',
+          assetClass: known?.assetClass || 'crypto',
+          complianceCategory: known?.complianceCategory || 'crypto_spot',
+          perpMarketId: known?.perpMarketId || null,
+          logo: known?.logo || '',
+          logoUrl: '',
+          usdPrice: p?.usdPrice ?? known?.initialPrice ?? null,
+          priceChange24h: p?.priceChange24h ?? null,
+          liquidity: p?.liquidity ?? 0,
+          isVerified: known ? true : null,
+          dynamicDiscovered: !known
+        };
+      }
+    } catch {
+      // ignore fallback price failure
+    }
+  }
+  return out;
+}
+
+export async function fetchDynamicSpotCatalog(optsOrFetch = fetch) {
+  const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
+  const apiKey = typeof optsOrFetch === 'object' && optsOrFetch ? String(optsOrFetch.apiKey || '').trim() : '';
+  const limit = typeof optsOrFetch === 'object' && Number(optsOrFetch?.limit) > 0
+    ? Math.min(100, Math.round(Number(optsOrFetch.limit)))
+    : 50;
+
+  const [trendRes, tradedRes, organicRes] = await Promise.allSettled([
+    fetchTokensV2Json(`/toptrending/24h?limit=${limit}`, { apiKey, fetchImpl, timeoutMs: 4500 }),
+    fetchTokensV2Json(`/toptraded/24h?limit=${limit}`, { apiKey, fetchImpl, timeoutMs: 4500 }),
+    fetchTokensV2Json(`/toporganicscore/24h?limit=${Math.min(30, limit)}`, { apiKey, fetchImpl, timeoutMs: 4500 })
+  ]);
+
+  const byMint = new Map();
+  const ingestList = (res, sourceTag) => {
+    if (res.status !== 'fulfilled' || !Array.isArray(res.value)) return;
+    res.value.forEach((item, idx) => {
+      const rank = sourceTag === 'trending' ? idx + 1 : null;
+      const norm = normalizeSpotTokenV2(item, { sourceTag, trendingRank: rank });
+      if (!norm) return;
+      const prev = byMint.get(norm.mint);
+      if (!prev) {
+        byMint.set(norm.mint, norm);
+        return;
+      }
+      byMint.set(norm.mint, {
+        ...prev,
+        ...norm,
+        isTrending: Boolean(prev.isTrending || norm.isTrending),
+        trendingRank:
+          prev.trendingRank !== null && norm.trendingRank !== null
+            ? Math.min(prev.trendingRank, norm.trendingRank)
+            : prev.trendingRank ?? norm.trendingRank ?? null,
+        isVerified: Boolean(prev.isVerified || norm.isVerified),
+        volume24h: Math.max(Number(prev.volume24h || 0), Number(norm.volume24h || 0)) || null,
+        liquidity: Math.max(Number(prev.liquidity || 0), Number(norm.liquidity || 0)),
+        mcap: norm.mcap ?? prev.mcap ?? null,
+        audit: norm.audit || prev.audit || null,
+        tags: prev.tags?.length ? prev.tags : norm.tags
+      });
     });
+  };
+
+  ingestList(trendRes, 'trending');
+  ingestList(tradedRes, 'toptraded');
+  ingestList(organicRes, 'organic');
+
+  if (byMint.size === 0) {
+    try {
+      const gecko = await fetchJsonWithTimeout(
+        `${GECKOTERMINAL_API_BASE}/trending_pools?include=base_token&duration=24h`,
+        {},
+        fetchImpl,
+        4500
+      );
+      const tokenById = new Map();
+      for (const inc of Array.isArray(gecko?.included) ? gecko.included : []) {
+        if (inc?.type === 'token' && inc?.id) {
+          tokenById.set(inc.id, inc.attributes || {});
+        }
+      }
+      const pools = Array.isArray(gecko?.data) ? gecko.data : [];
+      pools.forEach((pool, idx) => {
+        const baseId = pool?.relationships?.base_token?.data?.id;
+        const tokAttr = baseId ? tokenById.get(baseId) : null;
+        const mint = String(tokAttr?.address || (baseId ? baseId.replace(/^solana_/, '') : '')).trim();
+        if (!isValidPubkey(mint) || byMint.has(mint)) return;
+        const known = findSpotToken(mint);
+        const attr = pool?.attributes || {};
+        const symbol = String(tokAttr?.symbol || known?.symbol || mint.slice(0, 5)).trim();
+        const isStock = Boolean(known?.assetClass === 'stock');
+        const category = known?.category || classifyDynamicSpotCategory(symbol, [], isStock);
+        const usdPrice = Number(attr.base_token_price_usd);
+        const chg = Number(attr?.price_change_percentage?.h24);
+        const vol24h = Number(attr?.volume_usd?.h24);
+        const liq = Number(attr?.reserve_in_usd);
+        const mcap = Number(attr?.fdv_usd);
+        byMint.set(mint, {
+          symbol,
+          name: String(tokAttr?.name || known?.name || symbol),
+          mint,
+          decimals: Number(tokAttr?.decimals ?? known?.decimals ?? 6),
+          tokenProgram: known?.tokenProgram || SPL_TOKEN_PROGRAM_ID,
+          standard: known?.standard || 'SPL',
+          category,
+          assetClass: known?.assetClass || (isStock ? 'stock' : category === 'STABLES' ? 'stable' : 'crypto'),
+          complianceCategory: isStock ? 'stock_spot' : 'crypto_spot',
+          perpMarketId: known?.perpMarketId || findMatchingPerpMarketId(symbol) || null,
+          logo: known?.logo || '',
+          logoUrl: String(tokAttr?.image_url || ''),
+          usdPrice: Number.isFinite(usdPrice) && usdPrice > 0 ? usdPrice : null,
+          priceChange24h: Number.isFinite(chg) ? chg : null,
+          volume24h: Number.isFinite(vol24h) && vol24h > 0 ? vol24h : null,
+          mcap: Number.isFinite(mcap) && mcap > 0 ? mcap : null,
+          liquidity: Number.isFinite(liq) && liq > 0 ? liq : 0,
+          holderCount: null,
+          organicScore: null,
+          organicScoreLabel: null,
+          isVerified: Boolean(known),
+          audit: null,
+          tags: [],
+          isTrending: true,
+          trendingRank: idx + 1,
+          dynamicDiscovered: !known
+        });
+      });
+    } catch {
+      // ignore fallback discovery error
+    }
+  }
+
+  return Array.from(byMint.values());
+}
+
+export function mergeDynamicSpotCatalog(
+  baseCatalog = SPOT_TOKEN_CATALOG,
+  discoveredTokens = [],
+  priceMap = {},
+  { maxTotal = 120, minLiquidityUsd = 10_000 } = {}
+) {
+  const baseList = Array.isArray(baseCatalog) && baseCatalog.length > 0 ? baseCatalog : SPOT_TOKEN_CATALOG;
+  const discByMint = new Map();
+  for (const d of Array.isArray(discoveredTokens) ? discoveredTokens : []) {
+    if (d?.mint && !discByMint.has(d.mint)) {
+      discByMint.set(d.mint, d);
+    }
+  }
+
+  const seenMints = new Set();
+  const merged = baseList.map((t) => {
+    seenMints.add(t.mint);
+    const p = priceMap?.[t.mint];
+    const disc = discByMint.get(t.mint);
+    return {
+      ...t,
+      usdPrice: p?.usdPrice ?? disc?.usdPrice ?? t.initialPrice,
+      priceChange24h: p?.priceChange24h ?? disc?.priceChange24h ?? null,
+      liquidity: p?.liquidity || disc?.liquidity || 0,
+      volume24h: disc?.volume24h ?? null,
+      mcap: disc?.mcap ?? null,
+      holderCount: disc?.holderCount ?? null,
+      organicScore: disc?.organicScore ?? null,
+      organicScoreLabel: disc?.organicScoreLabel ?? null,
+      isVerified: true,
+      audit: disc?.audit ?? null,
+      tags: disc?.tags ?? [],
+      isTrending: Boolean(disc?.isTrending),
+      trendingRank: disc?.trendingRank ?? null,
+      logoUrl: disc?.logoUrl || '',
+      dynamicDiscovered: false
+    };
+  });
+
+  const extras = [];
+  for (const d of discByMint.values()) {
+    if (!d?.mint || seenMints.has(d.mint)) continue;
+    const px = Number(d.usdPrice || 0);
+    const liq = Number(d.liquidity || 0);
+    if (!(px > 0)) continue;
+    const passFilter = liq >= minLiquidityUsd || (d.isVerified && liq >= 2_000) || d.assetClass === 'stock';
+    if (!passFilter) continue;
+    extras.push({ ...d, dynamicDiscovered: true });
+  }
+
+  extras.sort((a, b) => {
+    const aTrend = a.isTrending ? 1 : 0;
+    const bTrend = b.isTrending ? 1 : 0;
+    if (aTrend !== bTrend) return bTrend - aTrend;
+    if (aTrend && bTrend && a.trendingRank !== null && b.trendingRank !== null && a.trendingRank !== b.trendingRank) {
+      return a.trendingRank - b.trendingRank;
+    }
+    const aVer = a.isVerified ? 1 : 0;
+    const bVer = b.isVerified ? 1 : 0;
+    if (aVer !== bVer) return bVer - aVer;
+    const scoreA = Number(a.volume24h || a.liquidity || 0);
+    const scoreB = Number(b.volume24h || b.liquidity || 0);
+    return scoreB - scoreA;
+  });
+
+  const remainingSlots = Math.max(0, maxTotal - merged.length);
+  for (const extra of extras.slice(0, remainingSlots)) {
+    seenMints.add(extra.mint);
+    merged.push(extra);
+  }
+  return merged;
 }
 
 const GECKO_INTERVAL_MAP = {
@@ -995,7 +1341,10 @@ async function rpcCall(rpcUrlOrPool, method, params, fetchImpl = fetch) {
   throw lastErr || new Error('All Solana RPC endpoints failed');
 }
 
-export async function fetchWalletSpotBalances(rpcUrlOrPool, walletAddress, fetchImpl = fetch) {
+export async function fetchWalletSpotBalances(rpcUrlOrPool, walletAddress, optsOrFetch = fetch) {
+  const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
+  const apiKey = typeof optsOrFetch === 'object' && optsOrFetch ? String(optsOrFetch.apiKey || '').trim() : '';
+  const enrichUnknown = typeof optsOrFetch === 'object' && optsOrFetch ? Boolean(optsOrFetch.enrichUnknown) : false;
   const cleanWallet = String(walletAddress || '').trim();
   const pool = normalizeRpcPool(rpcUrlOrPool);
   if (pool.length === 0 || !isValidPubkey(cleanWallet)) {
@@ -1043,6 +1392,10 @@ export async function fetchWalletSpotBalances(rpcUrlOrPool, walletAddress, fetch
       tokenProgram: programId,
       standard: programId === TOKEN_2022_PROGRAM_ID ? 'Token-2022' : 'SPL',
       assetClass: known?.assetClass || 'crypto',
+      category: known?.category || 'CRYPTO',
+      complianceCategory: known?.complianceCategory || 'crypto_spot',
+      perpMarketId: known?.perpMarketId || null,
+      isVerified: known ? true : null,
       logo: known?.logo || ''
     });
   };
@@ -1108,6 +1461,44 @@ export async function fetchWalletSpotBalances(rpcUrlOrPool, walletAddress, fetch
         if (accounts[j]) {
           ingestAccount(accounts[j], chunk[j].programId);
         }
+      }
+    }
+  }
+
+  if (enrichUnknown && byMint.size > 0) {
+    const unknownEntries = Array.from(byMint.values())
+      .filter((tok) => !findSpotToken(tok.mint))
+      .sort((a, b) => b.amountUi - a.amountUi)
+      .slice(0, 25);
+    if (unknownEntries.length > 0) {
+      try {
+        const metaMap = await enrichSpotTokensByMints(
+          unknownEntries.map((u) => u.mint),
+          { apiKey, fetchImpl }
+        );
+        for (const u of unknownEntries) {
+          const meta = metaMap[u.mint];
+          if (!meta) continue;
+          byMint.set(u.mint, {
+            ...u,
+            symbol: meta.symbol || u.symbol,
+            name: meta.name || u.name,
+            logoUrl: meta.logoUrl || '',
+            usdPrice: meta.usdPrice ?? null,
+            priceChange24h: meta.priceChange24h ?? null,
+            volume24h: meta.volume24h ?? null,
+            liquidity: meta.liquidity ?? 0,
+            mcap: meta.mcap ?? null,
+            isVerified: meta.isVerified ?? null,
+            audit: meta.audit ?? null,
+            assetClass: meta.assetClass || u.assetClass,
+            category: meta.category || u.category,
+            complianceCategory: meta.complianceCategory || u.complianceCategory,
+            perpMarketId: meta.perpMarketId || u.perpMarketId || null
+          });
+        }
+      } catch {
+        // Keep base on-chain balances if metadata enrichment fails
       }
     }
   }

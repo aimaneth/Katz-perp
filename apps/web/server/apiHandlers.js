@@ -10,6 +10,8 @@ import {
   buildSpotDcaCancelTx,
   buildSpotDcaCreateTx,
   buildSpotLimitOrderTx,
+  enrichSpotTokensByMints,
+  fetchDynamicSpotCatalog,
   fetchGlobalTickerStats,
   fetchJupiterPoolInfo,
   fetchJupiterPositions,
@@ -38,6 +40,7 @@ import {
   getPacificaMarketBySymbol,
   isLiveDeployedProgram,
   mergeDynamicPacificaMarkets,
+  mergeDynamicSpotCatalog,
   resetSpotEngineCachesForTests,
   resolveActiveEngine,
   resolveDynamicMarket,
@@ -147,6 +150,7 @@ let pricesCache = { ts: 0, data: null };
 let pacificaInfoCache = { ts: 0, data: null };
 let mergedPerpMarketsCache = { ts: 0, markets: null };
 let spotCatalogCache = { ts: 0, data: null };
+let spotDynamicCache = { ts: 0, data: [] };
 
 async function getMergedPerpMarkets(env = {}) {
   const now = Date.now();
@@ -1727,6 +1731,7 @@ export async function handleAdminAccountKycPost(bodyJson = {}, env = {}) {
 
 export function resetSpotCachesForTests() {
   spotCatalogCache = { ts: 0, data: null };
+  spotDynamicCache = { ts: 0, data: [] };
   pacificaInfoCache = { ts: 0, data: null };
   mergedPerpMarketsCache = { ts: 0, markets: null };
   candlesCache.clear();
@@ -1744,7 +1749,37 @@ export async function handleSpotTokensGet(reqUrl, origin, env = {}) {
   try {
     const url = new URL(reqUrl, origin);
     const q = String(url.searchParams.get('q') || url.searchParams.get('query') || '').trim();
+    const mintsParam = String(url.searchParams.get('mints') || '').trim();
+    const refresh = url.searchParams.get('refresh') === '1';
     const apiKey = String(env?.JUPITER_API_KEY || '').trim();
+
+    if (mintsParam) {
+      const mints = Array.from(
+        new Set(
+          mintsParam
+            .split(',')
+            .map((m) => m.trim())
+            .filter(Boolean)
+        )
+      ).slice(0, 30);
+      const byMint =
+        mints.length > 0
+          ? await singleFlight(`spot-mints:${mints.join(',')}`, () =>
+              enrichSpotTokensByMints(mints, { apiKey })
+            )
+          : {};
+      const tokens = Object.values(byMint || {});
+      return {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'Cache-Control': tokens.length > 0 ? CACHE_FAST : CACHE_PRIVATE,
+          ...CORS_HEADERS
+        },
+        body: { ok: true, fetchedAt: Date.now(), tokens, byMint: byMint || {} }
+      };
+    }
+
     if (q) {
       const sKey = q.toLowerCase();
       const sHit = spotSearchCache.get(sKey);
@@ -1775,7 +1810,7 @@ export async function handleSpotTokensGet(reqUrl, origin, env = {}) {
     }
 
     const now = Date.now();
-    if (spotCatalogCache.data && now - spotCatalogCache.ts <= 10_000) {
+    if (!refresh && spotCatalogCache.data && now - spotCatalogCache.ts <= 10_000) {
       return {
         status: 200,
         headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_MED, ...CORS_HEADERS },
@@ -1783,31 +1818,40 @@ export async function handleSpotTokensGet(reqUrl, origin, env = {}) {
       };
     }
 
-    const { payload, liveCount } = await singleFlight('spot-catalog', async () => {
-      let priceMap = {};
-      try {
-        priceMap = await fetchSpotTokenPrices(SPOT_TOKEN_CATALOG.map((t) => t.mint), { apiKey });
-      } catch {
-        priceMap = {};
+    const { payload, liveCount, dynamicFreshCount } = await singleFlight(
+      refresh ? `spot-catalog-refresh-${now}` : 'spot-catalog',
+      async () => {
+        const reuseDyn = !refresh && spotDynamicCache.data?.length > 0 && Date.now() - spotDynamicCache.ts <= 60_000;
+        const [priceRes, dynRes] = await Promise.allSettled([
+          fetchSpotTokenPrices(SPOT_TOKEN_CATALOG.map((t) => t.mint), { apiKey }),
+          reuseDyn
+            ? Promise.resolve(spotDynamicCache.data)
+            : fetchDynamicSpotCatalog({ apiKey, limit: 50 })
+        ]);
+
+      const priceMap = priceRes.status === 'fulfilled' && priceRes.value ? priceRes.value : {};
+      const discovered = dynRes.status === 'fulfilled' && Array.isArray(dynRes.value) ? dynRes.value : [];
+      if (!reuseDyn && discovered.length > 0) {
+        spotDynamicCache = { ts: Date.now(), data: discovered };
       }
 
-      const tokens = SPOT_TOKEN_CATALOG.map((t) => {
-        const p = priceMap[t.mint];
-        return {
-          ...t,
-          usdPrice: p?.usdPrice ?? t.initialPrice,
-          priceChange24h: p?.priceChange24h ?? null,
-          liquidity: p?.liquidity ?? 0
-        };
-      });
-
+      const tokens = mergeDynamicSpotCatalog(SPOT_TOKEN_CATALOG, discovered, priceMap, { maxTotal: 120 });
+      const fetchedAt = Date.now();
       return {
         liveCount: Object.keys(priceMap).length,
-        payload: { ok: true, fetchedAt: Date.now(), tokens }
+        dynamicFreshCount: discovered.length,
+        payload: {
+          ok: true,
+          fetchedAt,
+          curatedCount: SPOT_TOKEN_CATALOG.length,
+          dynamicCount: Math.max(0, tokens.length - SPOT_TOKEN_CATALOG.length),
+          totalCount: tokens.length,
+          tokens
+        }
       };
     });
 
-    if (liveCount > 0) {
+    if (liveCount > 0 || dynamicFreshCount > 0) {
       spotCatalogCache = { ts: payload.fetchedAt, data: payload };
     }
 
@@ -1890,8 +1934,9 @@ export async function handleSpotBalancesGet(reqUrl, origin, env = {}) {
       }
     }
     const { rpcPool } = resolveClusterRpcUrl(cluster, env);
+    const apiKey = String(env?.JUPITER_API_KEY || '').trim();
     const load = async () => {
-      const out = await fetchWalletSpotBalances(rpcPool, wallet);
+      const out = await fetchWalletSpotBalances(rpcPool, wallet, { apiKey, enrichUnknown: true });
       const body = { ok: true, cluster, ...out };
       if (wallet) {
         if (spotBalancesCache.size >= 80) {

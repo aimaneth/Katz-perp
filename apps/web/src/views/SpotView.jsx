@@ -10,6 +10,7 @@ import {
   fetchSpotCatalogData,
   fetchSpotDcaOrdersData,
   fetchSpotLimitOrdersData,
+  fetchSpotTokensByMints,
   getCachedSpotCatalog
 } from '../lib/platformApi';
 import { SpotStatsBar } from '../components/spot/SpotStatsBar';
@@ -127,6 +128,38 @@ export const SpotView = () => {
       }
     );
   }, [activeSpotMint, catalog, customSpotTokens]);
+
+  // Periodically refresh live stats & price for custom searched/discovered Spot tokens
+  useEffect(() => {
+    const mint = String(selectedToken?.mint || '').trim();
+    if (!mint || !selectedToken?.dynamicDiscovered) return undefined;
+    let cancelled = false;
+    const refreshCustom = async () => {
+      try {
+        const res = await fetchSpotTokensByMints([mint]);
+        const fresh = res?.byMint?.[mint] || res?.tokens?.[0];
+        if (!cancelled && fresh?.mint === mint) {
+          rememberSpotToken(fresh);
+          setCatalog((prev) =>
+            prev.some((x) => x.mint === mint)
+              ? prev.map((x) => (x.mint === mint ? { ...x, ...fresh } : x))
+              : [fresh, ...prev]
+          );
+        }
+      } catch {
+        // retain last known quote/stats
+      }
+    };
+    refreshCustom();
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      refreshCustom();
+    }, 15_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [selectedToken?.mint, selectedToken?.dynamicDiscovered, rememberSpotToken]);
 
   const usdcToken = useMemo(
     () =>
@@ -283,7 +316,8 @@ export const SpotView = () => {
     onCancelLimit: handleCancelLimit,
     onCancelDca: handleCancelDca,
     onRefresh: refreshAll,
-    onSelectHolding: (mint) => setActiveSpotMint(mint),
+    onSelectHolding: (tokOrMint) =>
+      tokOrMint && typeof tokOrMint === 'object' ? handleSelectToken(tokOrMint) : setActiveSpotMint(tokOrMint),
     activeTab: bottomTab,
     onTabChange: setBottomTab
   };

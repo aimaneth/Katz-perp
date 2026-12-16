@@ -2,7 +2,7 @@ import React, { memo, useRef, useState } from 'react';
 import { formatCompactUsd, formatPercent, formatPrice } from '../../lib/format';
 import { CoinIcon } from '../ui/BitmaeMark';
 import { SpotMarketDropdown } from './SpotMarketDropdown';
-import { ArrowRight, ChevronDown } from 'lucide-react';
+import { ArrowRight, ChevronDown, ShieldAlert, ShieldCheck } from 'lucide-react';
 
 export const SpotStatsBar = memo(({
   selectedToken,
@@ -83,6 +83,15 @@ export const SpotStatsBar = memo(({
             <span className="px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold tracking-wide text-zinc-300 uppercase leading-none">
               SPOT
             </span>
+            {selectedToken.isVerified === true && (
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" title="Verified token" />
+            )}
+            {selectedToken.isVerified === false && (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300 leading-none">
+                <ShieldAlert className="w-2.5 h-2.5" />
+                <span>Unverified</span>
+              </span>
+            )}
             {selectedToken.assetClass === 'stock' && (
               <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/25 text-[10px] font-bold text-sky-300 leading-none">
                 Stock
@@ -133,6 +142,24 @@ export const SpotStatsBar = memo(({
               {selectedToken.liquidity ? formatCompactUsd(selectedToken.liquidity) : '—'}
             </span>
           </div>
+
+          {Number(selectedToken.volume24h || 0) > 0 && (
+            <div className="flex flex-col shrink-0">
+              <span className="text-zinc-500 text-[10px]">24h Volume</span>
+              <span className="font-semibold text-zinc-200 text-sm">
+                {formatCompactUsd(selectedToken.volume24h)}
+              </span>
+            </div>
+          )}
+
+          {Number(selectedToken.mcap || 0) > 0 && (
+            <div className="flex flex-col shrink-0">
+              <span className="text-zinc-500 text-[10px]">MCap</span>
+              <span className="font-semibold text-zinc-200 text-sm">
+                {formatCompactUsd(selectedToken.mcap)}
+              </span>
+            </div>
+          )}
 
           <div className="flex flex-col shrink-0">
             <span className="text-zinc-500 text-[10px]">Token Standard</span>
