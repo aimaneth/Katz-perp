@@ -4,7 +4,7 @@ import { BitmaeMark } from '../ui/BitmaeMark';
 /**
  * Monochrome Bitmae chart watermark:
  * - Centered watermark on desktop/tablet (`md+`)
- * - Compact bottom-left logo + text on mobile (`<md`)
+ * - Positioned cleanly above the bottom 20% volume histogram on mobile (`<md`)
  */
 export const ChartWatermark = ({ isLight = false }) => (
   <>
@@ -22,12 +22,12 @@ export const ChartWatermark = ({ isLight = false }) => (
     </div>
 
     <div
-      className="flex md:hidden pointer-events-none select-none absolute left-2.5 bottom-8 z-0 items-center gap-1.5"
-      style={{ color: isLight ? 'rgba(9, 9, 11, 0.24)' : 'rgba(255, 255, 255, 0.20)' }}
+      className="flex md:hidden pointer-events-none select-none absolute left-3 bottom-[calc(21%+30px)] z-0 items-center gap-2"
+      style={{ color: isLight ? 'rgba(9, 9, 11, 0.16)' : 'rgba(255, 255, 255, 0.14)' }}
       aria-hidden="true"
     >
-      <BitmaeMark className="w-3.5 h-3.5 shrink-0" />
-      <span className="font-extrabold text-[11px] tracking-tight leading-none">Bitmae</span>
+      <BitmaeMark className="w-5 h-5 shrink-0" />
+      <span className="font-extrabold text-[15px] tracking-tight leading-none">Bitmae</span>
     </div>
   </>
 );

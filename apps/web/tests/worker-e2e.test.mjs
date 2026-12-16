@@ -3178,3 +3178,83 @@ test('22. Trade analytics computation and shared Bitmae brand SVG paths', async 
     assert.ok(p.startsWith('M '));
   }
 });
+
+test('23. CEX portfolio valuation aggregates Spot + Perp holdings without double counting', async () => {
+  const { buildPortfolioSummary } = await import('../src/lib/portfolioValuation.js');
+
+  const prices = {
+    'SOL-PERP': { price: 150, change24h: 3.5 }
+  };
+
+  const summary = buildPortfolioSummary({
+    isMainnetJupiter: false,
+    portfolioStats: {
+      equity: 500,
+      availableBalance: 400,
+      totalMarginUsed: 100,
+      totalNotional: 1000,
+      unrealizedPnl: 25
+    },
+    collateral: { usdc: 350, sol: 1, jitosol: 0 },
+    collateralValuation: { usdcUsd: 350, solWeightedUsd: 127.5, jitosolWeightedUsd: 0 },
+    mainnetBalances: { usdc: 100, sol: 2, jitosol: 0 },
+    spotBalances: {
+      sol: 2,
+      tokens: [
+        { mint: 'NVDAxMint', symbol: 'NVDAx', name: 'NVIDIA xStock', standard: 'Token-2022', assetClass: 'stock', amountUi: 2, usdPrice: 135, priceChange24h: 1.5 },
+        { mint: 'PYTHMint', symbol: 'PYTH', name: 'Pyth Network', standard: 'SPL', assetClass: 'crypto', amountUi: 500, usdPrice: 0.4, priceChange24h: -1.2 },
+        { mint: 'RAYMint', symbol: 'RAY', name: 'Raydium', standard: 'SPL', assetClass: 'crypto', amountUi: 20, usdPrice: 5, priceChange24h: 2.1 },
+        { mint: 'WIFMint', symbol: 'WIF', name: 'dogwifhat', standard: 'SPL', assetClass: 'crypto', amountUi: 20, usdPrice: 2, priceChange24h: -0.5 },
+        { mint: 'BONKMint', symbol: 'BONK', name: 'Bonk', standard: 'SPL', assetClass: 'crypto', amountUi: 1_000_000, usdPrice: 0.00002, priceChange24h: 0.8 }
+      ]
+    },
+    prices,
+    livePositions: [{ marketId: 'BTC-PERP', notionalUsd: 1000 }],
+    isLight: false
+  });
+
+  assert.equal(summary.perpEquityUsd, 500);
+  assert.equal(summary.spotTotalUsd, 1030);
+  assert.equal(summary.totalBalanceUsd, 1530);
+  assert.ok(Math.abs(summary.perpSharePct + summary.spotSharePct - 100) < 0.001);
+  assert.equal(summary.spotHoldings.length, 7);
+  assert.equal(summary.spotHoldings[0].symbol, 'SOL');
+  assert.equal(summary.spotHoldings[1].symbol, 'NVDAx');
+  assert.equal(summary.perpHoldings.length, 3);
+  assert.equal(summary.allHoldings.length, 9);
+
+  // Top 5 symbols + merged Other bucket
+  assert.equal(summary.allocations.length, 6);
+  const other = summary.allocations[summary.allocations.length - 1];
+  assert.equal(other.key, 'OTHER');
+  assert.equal(other.usdValue, 60);
+  const pctSum = summary.allocations.reduce((s, a) => s + a.pct, 0);
+  assert.ok(Math.abs(pctSum - 100) < 0.001);
+
+  const catMap = Object.fromEntries(summary.categorySplit.map((c) => [c.id, c.usdValue]));
+  assert.equal(catMap.perp, 500);
+  assert.equal(catMap.stable, 100);
+  assert.equal(catMap.crypto, 660);
+  assert.equal(catMap.stock, 270);
+
+  // Direct wallet perp mode must not double-count wallet spot balances as separate perp collateral
+  const jupSummary = buildPortfolioSummary({
+    isMainnetJupiter: true,
+    portfolioStats: {
+      equity: 400,
+      rawCollateralUsd: 400,
+      totalMarginUsed: 100,
+      unrealizedPnl: 20
+    },
+    collateral: { usdc: 400, sol: 0, jitosol: 0 },
+    mainnetBalances: { usdc: 400, sol: 0, jitosol: 0 },
+    spotBalances: { sol: 0, tokens: [] },
+    prices,
+    livePositions: [],
+    isLight: true
+  });
+  assert.equal(jupSummary.perpHoldings.length, 0);
+  assert.equal(jupSummary.spotTotalUsd, 400);
+  assert.equal(jupSummary.perpEquityUsd, 120);
+  assert.equal(jupSummary.totalBalanceUsd, 520);
+});
