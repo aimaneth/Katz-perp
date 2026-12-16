@@ -308,6 +308,11 @@ export function BitmaeProvider({ children }) {
   );
   const activeMarketRef = useRef(activeMarket);
   activeMarketRef.current = activeMarket;
+  const [activeSpotMint, setActiveSpotMint] = useState(
+    () => initialRoute.spotParam || 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh'
+  );
+  const activeSpotMintRef = useRef(activeSpotMint);
+  activeSpotMintRef.current = activeSpotMint;
   const wsBookLiveAtRef = useRef(0);
   const wsPricesLiveAtRef = useRef(0);
   const pacificaWsRef = useRef(null);
@@ -487,9 +492,9 @@ export function BitmaeProvider({ children }) {
         let targetPath = target === 'waitlist' ? '/waitlist' : '/';
         if (target === 'app') {
           if (targetView === 'trade') {
-            targetPath = `/trade/${marketId || activeMarket?.id || 'SOL-PERP'}`;
+            targetPath = `/trade/${marketId || activeMarketRef.current?.id || 'SOL-PERP'}`;
           } else if (targetView === 'spot') {
-            targetPath = `/spot/${formatSpotRouteSegment(spotMint || activeSpotMint)}`;
+            targetPath = `/spot/${formatSpotRouteSegment(spotMint || activeSpotMintRef.current)}`;
           } else {
             targetPath = `/${targetView}`;
           }
@@ -500,7 +505,7 @@ export function BitmaeProvider({ children }) {
         }
       }
     },
-    [activeMarket?.id, activeSpotMint]
+    []
   );
 
   useEffect(() => {
@@ -620,9 +625,6 @@ export function BitmaeProvider({ children }) {
   accountProfileRef.current = accountProfile;
   const [siwsSession, setSiwsSession] = useState({ active: false, expiresAt: 0 });
   const [spotBalances, setSpotBalances] = useState({ sol: 0, tokens: [], loading: false, fetchedAt: 0 });
-  const [activeSpotMint, setActiveSpotMint] = useState(
-    () => initialRoute.spotParam || 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh'
-  );
 
   // Sync URL cleanly for deep-link sharing inside authenticated terminal views
   useEffect(() => {
