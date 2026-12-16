@@ -18,6 +18,7 @@ function drawRoundRect(ctx, x, y, w, h, r) {
 export function renderPnlShareCard({
   pair = 'SOL-PERP',
   isLong = true,
+  isSpot = false,
   leverage = 10,
   roePct = 0,
   unrealizedPnl = 0,
@@ -118,16 +119,17 @@ export function renderPnlShareCard({
 
   const pillX = 92 + ctx.measureText(displayPair).width + 24;
   const levStr = `${Number(leverage || 1).toFixed(1).replace(/\.0$/, '')}x`;
-  const sideLabel = `${isLong ? 'LONG' : 'SHORT'} · ${levStr}`;
+  const sideLabel = isSpot ? 'SPOT HOLDING' : `${isLong ? 'LONG' : 'SHORT'} · ${levStr}`;
+  const pillProfit = isSpot ? isProfit : isLong;
   ctx.font = '700 20px Inter, system-ui, -apple-system, sans-serif';
   const pillW = ctx.measureText(sideLabel).width + 36;
   drawRoundRect(ctx, pillX, 168, pillW, 42, 12);
-  ctx.fillStyle = isLong ? 'rgba(52, 211, 153, 0.14)' : 'rgba(251, 113, 133, 0.14)';
+  ctx.fillStyle = pillProfit ? 'rgba(52, 211, 153, 0.14)' : 'rgba(251, 113, 133, 0.14)';
   ctx.fill();
-  ctx.strokeStyle = isLong ? 'rgba(52, 211, 153, 0.45)' : 'rgba(251, 113, 133, 0.45)';
+  ctx.strokeStyle = pillProfit ? 'rgba(52, 211, 153, 0.45)' : 'rgba(251, 113, 133, 0.45)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
-  ctx.fillStyle = isLong ? '#34d399' : '#fb7185';
+  ctx.fillStyle = pillProfit ? '#34d399' : '#fb7185';
   ctx.fillText(sideLabel, pillX + 18, 196);
 
   // Giant ROE% Headline
@@ -149,12 +151,18 @@ export function renderPnlShareCard({
   ctx.lineTo(width - 92, 456);
   ctx.stroke();
 
-  // Metrics strip: Entry, Mark, Position Size
-  const metrics = [
-    { label: 'ENTRY PRICE', value: Number(entryPrice) > 0 ? `$${formatPrice(Number(entryPrice))}` : '—' },
-    { label: 'MARK PRICE', value: Number(markPrice) > 0 ? `$${formatPrice(Number(markPrice))}` : '—' },
-    { label: 'POSITION SIZE', value: Number(sizeUsd) > 0 ? formatUsd(Number(sizeUsd)) : '—' }
-  ];
+  // Metrics strip: Entry, Mark/Current, Value/Size
+  const metrics = isSpot
+    ? [
+        { label: 'AVG ENTRY', value: Number(entryPrice) > 0 ? `$${formatPrice(Number(entryPrice))}` : '—' },
+        { label: 'CURRENT PRICE', value: Number(markPrice) > 0 ? `$${formatPrice(Number(markPrice))}` : '—' },
+        { label: 'HOLDING VALUE', value: Number(sizeUsd) > 0 ? formatUsd(Number(sizeUsd)) : '—' }
+      ]
+    : [
+        { label: 'ENTRY PRICE', value: Number(entryPrice) > 0 ? `$${formatPrice(Number(entryPrice))}` : '—' },
+        { label: 'MARK PRICE', value: Number(markPrice) > 0 ? `$${formatPrice(Number(markPrice))}` : '—' },
+        { label: 'POSITION SIZE', value: Number(sizeUsd) > 0 ? formatUsd(Number(sizeUsd)) : '—' }
+      ];
   metrics.forEach((m, idx) => {
     const mx = 92 + idx * 340;
     ctx.fillStyle = '#71717a';
@@ -172,7 +180,11 @@ export function renderPnlShareCard({
   const refDisplay = cleanRef
     ? `${originHost}/?ref=${truncatePubkey(cleanRef, 6, 4)}`
     : `${originHost}`;
-  ctx.fillText('Cross-Margin & Isolated Slab Perpetuals', 92, 594);
+  ctx.fillText(
+    isSpot ? 'Non-Custodial Solana Spot & Tokenized Stocks' : 'Cross-Margin & Isolated Slab Perpetuals',
+    92,
+    594
+  );
 
   ctx.textAlign = 'right';
   ctx.fillStyle = '#d4d4d8';

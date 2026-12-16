@@ -3,8 +3,9 @@ import { useBitmae } from '../../context/BitmaeContext';
 import { formatUserError } from '../../lib/errors';
 import { formatPrice } from '../../lib/format';
 import { createSpotDcaTx, createSpotLimitOrderTx, recordSpotSwapFillApi } from '../../lib/platformApi';
+import { saveLocalSpotSwap } from '../../lib/spotHistory';
 import { CoinIcon } from '../ui/BitmaeMark';
-import { Clock, ShieldAlert, Wallet } from 'lucide-react';
+import { Clock, ShieldAlert, ShieldCheck, Wallet } from 'lucide-react';
 
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -69,6 +70,7 @@ export const SpotOrderEntry = ({
   embedded = false,
   onClose = null,
   onOrderSuccess = null,
+  onSwapRecorded = null,
   onSwitchBottomTab = null
 }) => {
   const {
@@ -97,6 +99,27 @@ export const SpotOrderEntry = ({
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [mevShield, setMevShield] = useState(() => {
+    if (typeof localStorage === 'undefined') return true;
+    try {
+      const saved = localStorage.getItem('bitmae_mev_shield_v1');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleMevShield = () => {
+    setMevShield((prev) => {
+      const next = !prev;
+      if (typeof localStorage !== 'undefined') {
+        try {
+          localStorage.setItem('bitmae_mev_shield_v1', next ? '1' : '0');
+        } catch {}
+      }
+      return next;
+    });
+  };
 
   // Limit & DCA params
   const [limitPriceInput, setLimitPriceInput] = useState('');
@@ -252,7 +275,7 @@ export const SpotOrderEntry = ({
               outputMint: outputToken.mint,
               amountRaw: rawAmt,
               slippageBps,
-              priorityTier,
+              priorityTier: mevShield ? 'VeryHigh' : priorityTier,
               bumpPriority
             })
           });
@@ -266,7 +289,7 @@ export const SpotOrderEntry = ({
         const txJson = await buildMarketSwapTx({ existingQuote: matchingQuote, bumpPriority: false });
         const sent = await signAndSendRawBase64Tx(txJson.swapTransaction, {
           lastValidBlockHeight: txJson.lastValidBlockHeight ?? null,
-          useJito: Boolean(txJson.usedJitoTip),
+          useJito: Boolean(txJson.usedJitoTip || mevShield),
           rebuildTx: ({ bumpPriority }) => buildMarketSwapTx({ bumpPriority }),
           onRetry: (attemptNum) =>
             pushToast('Refreshing Order', `Blockhash expired — resending with higher priority (retry ${attemptNum})...`, 'info')
@@ -278,6 +301,30 @@ export const SpotOrderEntry = ({
             : Number(inputToken?.usdPrice || (inputToken.mint === SOL_MINT ? solToken?.usdPrice : selectedToken?.usdPrice) || 0);
         const computedNotionalUsd = Number(quoteData?.inUsdValue || (uiAmt * inUsdPx) || 0);
         const appliedFeeBps = Number(quoteData?.feeBps || 0);
+        if (sent?.signature) {
+          const outUi = fromBaseUnits(matchingQuote?.outAmount || quoteData?.outAmount || 0, outputToken.decimals);
+          const execPx =
+            side === 'BUY' && outUi > 0 && computedNotionalUsd > 0
+              ? computedNotionalUsd / outUi
+              : side === 'SELL' && uiAmt > 0 && computedNotionalUsd > 0
+                ? computedNotionalUsd / uiAmt
+                : Number(selectedToken?.usdPrice || 0);
+          saveLocalSpotSwap(wallet.address, {
+            txSignature: sent.signature,
+            side,
+            inputMint: inputToken.mint,
+            inputSymbol: inputToken.symbol,
+            inputAmountUi: uiAmt,
+            outputMint: outputToken.mint,
+            outputSymbol: outputToken.symbol,
+            outputAmountUi: outUi,
+            notionalUsd: computedNotionalUsd,
+            feeBps: appliedFeeBps,
+            executionPriceUsd: execPx,
+            ts: Date.now()
+          });
+          onSwapRecorded?.();
+        }
         if (sent?.signature && computedNotionalUsd > 0) {
           recordSpotSwapFillApi({
             wallet: wallet.address,
@@ -507,6 +554,37 @@ export const SpotOrderEntry = ({
               <span className="font-bold text-white">{inputToken.symbol}</span>
             </div>
           </div>
+          {side === 'BUY' && (inputToken.symbol === 'USDC' || inputToken.symbol === 'SOL') && (
+            <div className="grid grid-cols-4 gap-1">
+              {(inputToken.symbol === 'USDC'
+                ? [
+                    { val: '25', label: '$25' },
+                    { val: '100', label: '$100' },
+                    { val: '250', label: '$250' },
+                    { val: '1000', label: '$1K' }
+                  ]
+                : [
+                    { val: '0.1', label: '0.1 SOL' },
+                    { val: '0.5', label: '0.5 SOL' },
+                    { val: '1', label: '1 SOL' },
+                    { val: '5', label: '5 SOL' }
+                  ]
+              ).map((preset) => (
+                <button
+                  key={preset.val}
+                  type="button"
+                  onClick={() => setAmountInput(preset.val)}
+                  className={`py-1 rounded-lg text-[10px] font-bold cursor-pointer ${
+                    amountInput === preset.val
+                      ? 'bg-white/[0.12] text-white'
+                      : 'bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="grid grid-cols-4 gap-1">
             {[0.25, 0.5, 0.75, 1].map((pct) => (
               <button
@@ -718,6 +796,21 @@ export const SpotOrderEntry = ({
                     </button>
                   ))}
                 </div>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                <span className="inline-flex items-center gap-1" title="Anti-sandwich priority routing">
+                  <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                  <span>MEV Shield</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={toggleMevShield}
+                  className={`px-2 py-0.5 rounded font-bold cursor-pointer transition-colors ${
+                    mevShield ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/[0.06] text-zinc-400'
+                  }`}
+                >
+                  {mevShield ? 'Protected' : 'Standard'}
+                </button>
               </div>
               <div className="flex items-center justify-between text-[11px] text-zinc-500">
                 <span>Platform Fee ({platformConfig?.userFeeProfile?.tier || 'Bronze'})</span>

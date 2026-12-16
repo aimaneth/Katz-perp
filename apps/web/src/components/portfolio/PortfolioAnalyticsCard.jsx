@@ -1,13 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { computeTradeAnalytics } from '../../lib/tradeAnalytics';
+import { buildFundingCsv, buildPerpTradesCsv, buildSpotSwapsCsv, downloadCsvFile } from '../../lib/csvExport';
 import { formatCompactUsd, formatSignedUsd, formatUsd } from '../../lib/format';
-import { Activity, TrendingUp } from 'lucide-react';
+import { Activity, Download, TrendingUp } from 'lucide-react';
 
 export const PortfolioAnalyticsCard = ({
   tradeHistory = [],
   fundingHistory = [],
+  spotSwaps = [],
   theme = 'dark',
-  onTradeClick = null
+  onTradeClick = null,
+  onExportNotice = null
 }) => {
   const stats = useMemo(
     () => computeTradeAnalytics(tradeHistory, fundingHistory),
@@ -65,12 +68,55 @@ export const PortfolioAnalyticsCard = ({
         <div className="flex items-center gap-2">
           <TrendingUp className="w-4 h-4 text-zinc-400" />
           <span className="text-sm font-bold text-white">Realized PnL Curve &amp; Execution Analytics</span>
+          {stats.totalTrades > 0 && (
+            <span className="text-[11px] text-zinc-500 hidden sm:inline">
+              · {stats.totalTrades} fills · {stats.closedTrades} closes
+            </span>
+          )}
         </div>
-        {stats.totalTrades > 0 && (
-          <span className="text-[11px] text-zinc-500">
-            {stats.totalTrades} fills · {stats.closedTrades} scored closes
-          </span>
-        )}
+
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+          {[
+            {
+              id: 'perps',
+              label: 'Perps CSV',
+              count: tradeHistory.length,
+              onExport: () => {
+                downloadCsvFile(buildPerpTradesCsv(tradeHistory), `bitmae-perp-trades-${new Date().toISOString().slice(0, 10)}.csv`);
+                onExportNotice?.(`Exported ${tradeHistory.length} perp fill${tradeHistory.length === 1 ? '' : 's'}`);
+              }
+            },
+            {
+              id: 'funding',
+              label: 'Funding CSV',
+              count: fundingHistory.length,
+              onExport: () => {
+                downloadCsvFile(buildFundingCsv(fundingHistory), `bitmae-funding-${new Date().toISOString().slice(0, 10)}.csv`);
+                onExportNotice?.(`Exported ${fundingHistory.length} funding record${fundingHistory.length === 1 ? '' : 's'}`);
+              }
+            },
+            {
+              id: 'spot',
+              label: 'Spot CSV',
+              count: spotSwaps.length,
+              onExport: () => {
+                downloadCsvFile(buildSpotSwapsCsv(spotSwaps), `bitmae-spot-swaps-${new Date().toISOString().slice(0, 10)}.csv`);
+                onExportNotice?.(`Exported ${spotSwaps.length} spot swap${spotSwaps.length === 1 ? '' : 's'}`);
+              }
+            }
+          ].map((btn) => (
+            <button
+              key={btn.id}
+              type="button"
+              disabled={btn.count === 0}
+              onClick={btn.onExport}
+              className="px-2 py-1 rounded-lg bitmae-surface text-zinc-300 hover:text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Download className="w-3 h-3" />
+              <span>{btn.label}</span>
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* KPI Strip */}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useBitmae } from '../context/BitmaeContext';
 import {
   formatCompactUsd,
@@ -9,7 +9,10 @@ import {
 } from '../lib/format';
 import { formatUserError } from '../lib/errors';
 import { buildPortfolioSummary } from '../lib/portfolioValuation';
+import { loadLocalSpotSwaps, mergeSpotSwaps } from '../lib/spotHistory';
 import {
+  fetchSpotSwapsApi,
+  getCachedSpotCatalog,
   linkSecondaryWalletApi,
   requestComplianceUpgradeApi,
   signLinkWalletProof,
@@ -124,6 +127,7 @@ export const PortfolioView = () => {
   });
   const [copiedAddr, setCopiedAddr] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [spotSwaps, setSpotSwaps] = useState([]);
   const [refInput, setRefInput] = useState(pendingRef);
   const [bindingRef, setBindingRef] = useState(false);
 
@@ -239,6 +243,26 @@ export const PortfolioView = () => {
     }
   };
 
+  const loadSpotSwaps = useCallback(async () => {
+    if (!wallet.isConnected || !wallet.address) {
+      setSpotSwaps([]);
+      return;
+    }
+    const localRows = loadLocalSpotSwaps(wallet.address);
+    const catalog = getCachedSpotCatalog();
+    setSpotSwaps((prev) => mergeSpotSwaps(prev.filter((r) => r.verified), localRows, catalog));
+    try {
+      const res = await fetchSpotSwapsApi(wallet.address, 100);
+      setSpotSwaps(mergeSpotSwaps(res?.swaps || [], localRows, catalog));
+    } catch {
+      setSpotSwaps(mergeSpotSwaps([], localRows, catalog));
+    }
+  }, [wallet.isConnected, wallet.address]);
+
+  useEffect(() => {
+    loadSpotSwaps();
+  }, [loadSpotSwaps]);
+
   const handleRefreshAll = async () => {
     if (!wallet.isConnected || refreshing) return;
     setRefreshing(true);
@@ -246,7 +270,8 @@ export const PortfolioView = () => {
       await Promise.allSettled([
         refreshSpotBalances?.(),
         refreshMainnetState?.(),
-        refreshAccountProfile?.()
+        refreshAccountProfile?.(),
+        loadSpotSwaps()
       ]);
     } finally {
       setRefreshing(false);
@@ -906,8 +931,10 @@ export const PortfolioView = () => {
             <PortfolioAnalyticsCard
               tradeHistory={tradeHistory}
               fundingHistory={isMainnetDrift || isMainnetJupiter ? mainnetFundingHistory : fundingHistory}
+              spotSwaps={spotSwaps}
               theme={theme}
               onTradeClick={() => setActiveView('trade')}
+              onExportNotice={(label) => pushToast('CSV Exported', label, 'success')}
             />
 
             <div

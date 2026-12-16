@@ -463,6 +463,13 @@ export async function recordSpotSwapFillApi({
   return parseJsonResponse(res, 'Failed to record swap fill');
 }
 
+export async function fetchSpotSwapsApi(wallet, limit = 100) {
+  const res = await fetch(
+    `/api/spot/swaps?wallet=${encodeURIComponent(wallet)}&limit=${encodeURIComponent(limit)}`
+  );
+  return parseJsonResponse(res, 'Failed to load spot swap history');
+}
+
 // Unified Account & CeDeFi Verification APIs
 export async function fetchAccountProfileData(walletAddress) {
   const res = await fetch(`/api/account/me?wallet=${encodeURIComponent(walletAddress)}`);

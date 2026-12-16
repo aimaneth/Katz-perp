@@ -865,6 +865,44 @@ export async function recordSpotSwapFill(
   };
 }
 
+export async function listSpotSwaps(env = {}, { wallet = '', limit = 100 } = {}) {
+  const cleanWallet = String(wallet || '').trim();
+  if (!cleanWallet || !isValidSolanaPubkey(cleanWallet)) {
+    throw makeHttpError('Valid Solana wallet address is required.', 400);
+  }
+  const cleanLimit = Math.max(1, Math.min(200, Math.round(Number(limit || 100))));
+  const formatRow = (r) => ({
+    txSignature: r.tx_signature,
+    wallet: r.wallet,
+    inputMint: r.input_mint,
+    outputMint: r.output_mint,
+    notionalUsd: Number(r.notional_usd || 0),
+    feeBps: Number(r.fee_bps || 0),
+    feeUsd: Number(r.fee_usd || 0),
+    createdAt: Number(r.created_at || 0),
+    verified: true
+  });
+
+  const db = getDb(env);
+  if (db) {
+    await ensureD1Schema(db);
+    const { results = [] } = await db
+      .prepare(
+        `SELECT tx_signature, wallet, input_mint, output_mint, notional_usd, fee_bps, fee_usd, created_at
+         FROM spot_swaps WHERE wallet = ? ORDER BY created_at DESC LIMIT ?`
+      )
+      .bind(cleanWallet, cleanLimit)
+      .all();
+    return results.map(formatRow);
+  }
+
+  return Array.from(memoryStore.spotSwaps.values())
+    .filter((r) => r.wallet === cleanWallet)
+    .sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0))
+    .slice(0, cleanLimit)
+    .map(formatRow);
+}
+
 export async function bindReferral(env = {}, { wallet, referrerWallet }) {
   const cleanWallet = String(wallet || '').trim();
   const rawRefInput = String(referrerWallet || '').trim();

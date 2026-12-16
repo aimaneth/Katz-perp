@@ -9,6 +9,7 @@ import {
 } from '@bitmae/sdk';
 import { useBitmae } from '../../context/BitmaeContext';
 import { formatCompactUsd, formatPairText, formatPrice, formatUsd } from '../../lib/format';
+import { buildScaledOrderLadder } from '../../lib/orderLadder';
 import { SlidersHorizontal, Zap } from 'lucide-react';
 
 export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = true, onClose = null }) => {
@@ -47,7 +48,8 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     jupiterPoolInfo,
     mainnetBalances,
     approveMainnetBuilder,
-    platformConfig
+    platformConfig,
+    pushToast
   } = useBitmae();
 
   const [isLong, setIsLong] = useState(initialSide);
@@ -60,6 +62,10 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
   const [stopPriceInput, setStopPriceInput] = useState('');
   const [triggerPriceType, setTriggerPriceType] = useState('mark_price');
   const [twapMinutes, setTwapMinutes] = useState('15');
+  const [scaleLowerInput, setScaleLowerInput] = useState('');
+  const [scaleUpperInput, setScaleUpperInput] = useState('');
+  const [scaleCount, setScaleCount] = useState('4');
+  const [scaleSkew, setScaleSkew] = useState('flat');
   const [sliderPct, setSliderPct] = useState(0);
   const [reduceOnly, setReduceOnly] = useState(false);
   const [showTpSl, setShowTpSl] = useState(false);
@@ -96,6 +102,8 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
   useEffect(() => {
     setLimitPriceInput('');
     setStopPriceInput('');
+    setScaleLowerInput('');
+    setScaleUpperInput('');
     setTpInput('');
     setSlInput('');
     setSliderPct(0);
@@ -118,6 +126,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
   }, [selectedLimitPrice, setSelectedLimitPrice, isMainnetJupiter]);
 
   useEffect(() => {
+    if (isSheet) return undefined;
     const onKeyDown = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       const el = e.target;
@@ -129,7 +138,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isSheet]);
 
   const pData = prices[activeMarket?.id] || {};
   const markPrice = Number(pData.price || (activeMarket?.marketKind === 1 ? activeMarket.initialPrice : 0));
@@ -139,13 +148,29 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     ? Number(limitPriceInput)
     : !isMainnetJupiter && orderType === 'Stop' && Number(stopPriceInput) > 0
       ? Number(limitPriceInput) > 0 ? Number(limitPriceInput) : Number(stopPriceInput)
-      : markPrice;
+      : !isMainnetJupiter && orderType === 'Scale' && Number(scaleLowerInput) > 0 && Number(scaleUpperInput) > Number(scaleLowerInput)
+        ? (Number(scaleLowerInput) + Number(scaleUpperInput)) / 2
+        : markPrice;
 
   const rawNum = Number(sizeInput || 0);
   const sizeBase = sizeUnit === 'USD' ? (refPrice > 0 ? rawNum / refPrice : 0) : rawNum;
   const sizeUsd = sizeUnit === 'USD' ? rawNum : rawNum * refPrice;
   const lev = activeMarketLeverage.leverage;
   const marginReq = sizeUsd / Math.max(1, lev);
+
+  const scalePreview = useMemo(() => {
+    if (orderType !== 'Scale') return null;
+    return buildScaledOrderLadder({
+      totalSizeBase: sizeBase,
+      lowerPrice: Number(scaleLowerInput || 0),
+      upperPrice: Number(scaleUpperInput || 0),
+      count: Number(scaleCount || 4),
+      skew: scaleSkew,
+      isLong,
+      szDecimals: activeMarket?.szDecimals || 3,
+      tickSize: activeMarket?.tickSize || 0
+    });
+  }, [orderType, sizeBase, scaleLowerInput, scaleUpperInput, scaleCount, scaleSkew, isLong, activeMarket?.szDecimals, activeMarket?.tickSize]);
 
   const propPreview = useMemo(
     () =>
@@ -222,6 +247,37 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     }
     setSubmitting(true);
     try {
+      if (orderType === 'Scale') {
+        if (!scalePreview || scalePreview.rungs.length < 2) {
+          pushToast('Invalid Scale Ladder', scalePreview?.error || 'Enter a valid lower/upper price range and order size.', 'error');
+          return;
+        }
+        let placed = 0;
+        for (const rung of scalePreview.rungs) {
+          const ok = await placeOrder({
+            marketId: activeMarket.id,
+            isLong,
+            orderType: 'Limit',
+            tif: 'Gtc',
+            sizeBase: rung.sizeBase,
+            limitPrice: rung.price,
+            leverage: Math.min(maxLev, lev),
+            isCross: activeMarketLeverage.isCross,
+            reduceOnly,
+            collateralAsset,
+            slippageBps
+          });
+          if (ok) placed++;
+        }
+        pushToast(
+          placed === scalePreview.rungs.length ? 'Scaled Ladder Placed' : 'Partial Ladder Placed',
+          `Placed ${placed}/${scalePreview.rungs.length} Limit orders · Avg $${formatPrice(scalePreview.avgPrice)}`,
+          placed > 0 ? 'success' : 'error'
+        );
+        if (placed > 0 && isSheet && onClose) onClose();
+        return;
+      }
+
       const ok = await placeOrder({
         marketId: activeMarket.id,
         isLong,
@@ -486,8 +542,8 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
             </div>
           </div>
         ) : (
-          <div className={`grid ${isMainnetDrift ? 'grid-cols-4' : 'grid-cols-2'} p-1 rounded-xl bg-[#0e1017]`}>
-            {(isMainnetDrift ? ['Market', 'Limit', 'Stop', 'TWAP'] : ['Market', 'Limit']).map((t) => (
+          <div className={`grid ${isMainnetDrift ? 'grid-cols-5 text-[11px]' : 'grid-cols-3'} p-1 rounded-xl bg-[#0e1017]`}>
+            {(isMainnetDrift ? ['Market', 'Limit', 'Scale', 'Stop', 'TWAP'] : ['Market', 'Limit', 'Scale']).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -711,7 +767,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                 ))}
               </div>
             </div>
-            {(() => {
+              {(() => {
               const durSec = Math.max(30, Math.round(Number(twapMinutes || 15) * 60));
               const slices = Math.max(1, Math.floor(durSec / 30) + 1);
               const perSlice = sizeBase > 0 ? sizeBase / slices : 0;
@@ -726,6 +782,94 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                 </div>
               );
             })()}
+          </div>
+        )}
+
+        {/* Scaled Ladder Controls */}
+        {orderType === 'Scale' && (
+          <div className="bitmae-surface rounded-xl p-2.5 space-y-2 text-[11px] tabular-nums">
+            <div className="flex items-center justify-between">
+              <span className="text-zinc-400 font-semibold">Price Range Ladder</span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!(markPrice > 0)) return;
+                  const lo = isLong ? markPrice * 0.95 : markPrice * 1.005;
+                  const hi = isLong ? markPrice * 0.995 : markPrice * 1.05;
+                  const dec = markPrice < 1 ? 4 : markPrice < 100 ? 3 : 2;
+                  setScaleLowerInput(lo.toFixed(dec));
+                  setScaleUpperInput(hi.toFixed(dec));
+                }}
+                className="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer"
+              >
+                Auto Range
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="bitmae-input px-2.5 py-1.5 rounded-lg space-y-0.5">
+                <div className="text-[9px] text-zinc-500 uppercase">Lower Price</div>
+                <input
+                  type="number"
+                  step="any"
+                  value={scaleLowerInput}
+                  onChange={(e) => setScaleLowerInput(e.target.value)}
+                  placeholder={markPrice > 0 ? formatPrice(markPrice * 0.95) : '0.00'}
+                  className="w-full bg-transparent text-white font-bold focus:outline-none"
+                />
+              </div>
+              <div className="bitmae-input px-2.5 py-1.5 rounded-lg space-y-0.5">
+                <div className="text-[9px] text-zinc-500 uppercase">Upper Price</div>
+                <input
+                  type="number"
+                  step="any"
+                  value={scaleUpperInput}
+                  onChange={(e) => setScaleUpperInput(e.target.value)}
+                  placeholder={markPrice > 0 ? formatPrice(markPrice * 1.02) : '0.00'}
+                  className="w-full bg-transparent text-white font-bold focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[10px] text-zinc-400">Rungs</span>
+                <input
+                  type="number"
+                  min="2"
+                  max="10"
+                  value={scaleCount}
+                  onChange={(e) => setScaleCount(e.target.value)}
+                  className="w-12 bitmae-input px-1.5 py-0.5 rounded text-center text-white font-bold"
+                />
+              </div>
+
+              <div className="flex items-center gap-1 text-[10px]">
+                {[
+                  { id: 'flat', label: 'Flat' },
+                  { id: 'desc', label: 'Low↑' },
+                  { id: 'asc', label: 'High↑' }
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setScaleSkew(opt.id)}
+                    className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                      scaleSkew === opt.id ? 'bg-white/[0.12] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {scalePreview?.rungs?.length >= 2 && (
+              <div className="pt-1 border-t border-white/[0.06] flex items-center justify-between text-[10px] text-zinc-400">
+                <span>{scalePreview.rungs.length} Limit Rungs</span>
+                <span className="text-zinc-200 font-bold">Avg ${formatPrice(scalePreview.avgPrice)}</span>
+              </div>
+            )}
           </div>
         )}
 
@@ -954,7 +1098,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               ? isMainnetEngine
                 ? 'Submitting Mainnet Order...'
                 : 'Routing via Pinocchio...'
-              : `${isLong ? 'Long' : 'Short'}${orderType === 'Stop' ? ' Stop' : orderType === 'TWAP' ? ' TWAP' : ''} ${formatPairText(activeMarket)}${isMainnetEngine ? ' (Mainnet)' : ''}`}
+              : `${isLong ? 'Long' : 'Short'}${orderType === 'Scale' ? ` ${scaleCount || 4}x Scale` : orderType === 'Stop' ? ' Stop' : orderType === 'TWAP' ? ' TWAP' : ''} ${formatPairText(activeMarket)}${isMainnetEngine ? ' (Mainnet)' : ''}`}
         </button>
 
         {/* Pre-Trade Solana Telemetry */}

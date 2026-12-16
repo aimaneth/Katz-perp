@@ -70,6 +70,7 @@ import {
   joinWaitlist,
   linkSecondaryWallet,
   listFeedPosts,
+  listSpotSwaps,
   processComplianceWebhook,
   recordSpotSwapFill,
   resolveUserFeeProfile,
@@ -2370,6 +2371,33 @@ export async function handleSpotRecordFillPost(bodyJson = {}, env = {}, reqHeade
       status: err?.status || 400,
       headers: { 'content-type': 'application/json', ...CORS_HEADERS },
       body: { ok: false, error: err?.message || 'Failed to record spot swap fill' }
+    };
+  }
+}
+
+export async function handleSpotSwapsGet(requestUrl, origin = 'http://localhost', env = {}) {
+  try {
+    const url = new URL(requestUrl, origin);
+    const wallet = String(url.searchParams.get('wallet') || '').trim();
+    const limit = Number(url.searchParams.get('limit') || 100);
+    if (!isValidSolanaPubkey(wallet)) {
+      return {
+        status: 400,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Valid Solana wallet address is required.' }
+      };
+    }
+    const swaps = await listSpotSwaps(env, { wallet, limit });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: true, wallet, swaps }
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load spot swap history' }
     };
   }
 }

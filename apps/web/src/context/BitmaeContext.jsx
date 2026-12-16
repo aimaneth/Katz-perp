@@ -4312,8 +4312,23 @@ export function BitmaeProvider({ children }) {
   }, [isMainnetDrift, getBrowserMainnetRpcUrl, refreshMainnetState, wallet, openOrders.length, sessionKey, activeMarket, executionLane, isDelegatedEr, networkStats.slot, networkStats.priorityMicroLamports, mainnetDelegate.active, executeInstructionWithMode, pushToast]);
 
   const closePosition = useCallback(
-    async (pos, ratio = 1) => {
+    async (pos, ratio = 1, opts = {}) => {
       if (!pos) return false;
+      const frac = Math.max(0.01, Math.min(1, Number(ratio || 1)));
+      const limitPrice = Number(opts?.limitPrice || 0);
+      if (limitPrice > 0 && !isMainnetJupiter) {
+        return placeOrder({
+          marketId: pos.marketId,
+          isLong: !pos.isLong,
+          orderType: 'Limit',
+          tif: 'Gtc',
+          sizeBase: Number(pos.sizeBase || pos.size || 0) * frac,
+          limitPrice,
+          leverage: pos.leverage,
+          isCross: pos.isCross,
+          reduceOnly: true
+        });
+      }
       if (isMainnetDrift) {
         if (!wallet.isConnected || wallet.type !== 'extension') {
           setIsConnectModalOpen(true);
@@ -4437,7 +4452,7 @@ export function BitmaeProvider({ children }) {
         marketId: pos.marketId,
         isLong: !pos.isLong,
         orderType: 'Market',
-        sizeBase: pos.sizeBase,
+        sizeBase: Number(pos.sizeBase || pos.size || 0) * frac,
         leverage: pos.leverage,
         isCross: pos.isCross,
         reduceOnly: true
@@ -4445,6 +4460,22 @@ export function BitmaeProvider({ children }) {
     },
     [isMainnetDrift, markets, activeMarket, prices, getBrowserMainnetRpcUrl, isMainnetJupiter, wallet, networkStats.slot, networkStats.priorityMicroLamports, mainnetDelegate.active, effectiveReferrer, notifyFillChime, pushToast, refreshMainnetState, trackMainnetConfirmation, shouldTryApi, markApiDown, placeOrder]
   );
+
+  const closeAllPositions = useCallback(async () => {
+    const targets = [...livePositions];
+    if (targets.length === 0) return { closed: 0, total: 0 };
+    let closed = 0;
+    for (const pos of targets) {
+      const ok = await closePosition(pos, 1);
+      if (ok) closed++;
+    }
+    pushToast(
+      closed === targets.length ? 'All Positions Closed' : 'Partial Close All',
+      `Closed ${closed} of ${targets.length} open position${targets.length === 1 ? '' : 's'}.`,
+      closed > 0 ? 'success' : 'error'
+    );
+    return { closed, total: targets.length };
+  }, [livePositions, closePosition, pushToast]);
 
   const reversePosition = useCallback(
     async (pos) => {
@@ -4811,6 +4842,7 @@ export function BitmaeProvider({ children }) {
       cancelOrder,
       cancelAllOrders,
       closePosition,
+      closeAllPositions,
       reversePosition,
       updatePositionTpsl,
       deploySlabMarket,
@@ -4947,6 +4979,7 @@ export function BitmaeProvider({ children }) {
       cancelOrder,
       cancelAllOrders,
       closePosition,
+      closeAllPositions,
       reversePosition,
       updatePositionTpsl,
       deploySlabMarket,

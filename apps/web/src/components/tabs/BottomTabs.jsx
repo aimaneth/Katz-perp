@@ -16,6 +16,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
     collateralValuation,
     prices,
     closePosition,
+    closeAllPositions,
     reversePosition,
     editOrder,
     cancelOrder,
@@ -42,6 +43,27 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
   const [savingEdit, setSavingEdit] = useState(false);
   const [pnlTarget, setPnlTarget] = useState(null);
   const [pnlDataUrl, setPnlDataUrl] = useState('');
+  const [confirmCloseAll, setConfirmCloseAll] = useState(false);
+  const [closingAll, setClosingAll] = useState(false);
+  const [closeTarget, setCloseTarget] = useState(null);
+  const [closePct, setClosePct] = useState(100);
+  const [closeMode, setCloseMode] = useState('Market');
+  const [closeLimitInput, setCloseLimitInput] = useState('');
+  const [closingSubmit, setClosingSubmit] = useState(false);
+
+  useEffect(() => {
+    if (!confirmCloseAll) return undefined;
+    const t = setTimeout(() => setConfirmCloseAll(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirmCloseAll]);
+
+  const openCloseModal = (pos, mode = 'Market') => {
+    setCloseTarget(pos);
+    setClosePct(100);
+    const useLimit = mode === 'Limit' && !isMainnetJupiter;
+    setCloseMode(useLimit ? 'Limit' : 'Market');
+    setCloseLimitInput(String(pos.markPrice || pos.entryPrice || ''));
+  };
 
   const openPnlModal = (pos) => {
     const imgUrl = renderPnlShareCard({
@@ -107,6 +129,33 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
             </button>
           ))}
         </div>
+
+        {tab === 'positions' && livePositions.length > 0 && (
+          <button
+            type="button"
+            disabled={closingAll}
+            onClick={async () => {
+              if (!confirmCloseAll) {
+                setConfirmCloseAll(true);
+                return;
+              }
+              setConfirmCloseAll(false);
+              setClosingAll(true);
+              try {
+                await closeAllPositions?.();
+              } finally {
+                setClosingAll(false);
+              }
+            }}
+            className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer shrink-0 transition-colors ${
+              confirmCloseAll
+                ? 'bg-rose-500 text-white'
+                : 'bg-white/[0.06] hover:bg-rose-500/20 text-zinc-200 hover:text-rose-200'
+            }`}
+          >
+            {closingAll ? 'Closing...' : confirmCloseAll ? `Confirm Close All (${livePositions.length})` : 'Close All'}
+          </button>
+        )}
 
         {tab === 'orders' && openOrders.length > 0 && (
           <button
@@ -207,7 +256,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                       )}
                       <button
                         type="button"
-                        onClick={() => closePosition(pos, 1)}
+                        onClick={() => openCloseModal(pos, 'Market')}
                         className="ml-auto px-2.5 py-1 rounded bg-white/[0.12] text-white font-bold cursor-pointer"
                       >
                         Close
@@ -304,6 +353,16 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                                 50%
                               </button>
                             </>
+                          )}
+                          {!isMainnetJupiter && (
+                            <button
+                              type="button"
+                              onClick={() => openCloseModal(pos, 'Limit')}
+                              className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 cursor-pointer"
+                              title="Close partial or full size at custom limit price"
+                            >
+                              Limit
+                            </button>
                           )}
                           <button
                             type="button"
@@ -820,6 +879,151 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                 <span>Copy Blink</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Partial / Limit Close Modal */}
+      {closeTarget && (
+        <div
+          className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setCloseTarget(null)}
+        >
+          <div
+            className="w-full max-w-sm max-h-[90dvh] overflow-y-auto bitmae-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3 text-xs tabular-nums"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-white text-sm">
+                Close {formatPairText(closeTarget.pair || closeTarget.marketId)}
+              </span>
+              <button type="button" onClick={() => setCloseTarget(null)} className="text-zinc-400 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {!isMainnetJupiter && (
+              <div className="grid grid-cols-2 p-0.5 rounded-xl bg-[#0e1017] font-bold">
+                {['Market', 'Limit'].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setCloseMode(m)}
+                    className={`py-1.5 rounded-lg cursor-pointer transition-colors ${
+                      closeMode === m ? 'bg-white/[0.12] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    {m} Close
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                <span>Close Amount</span>
+                <span className="text-white font-bold">
+                  {closePct}% ({((Number(closeTarget.sizeBase || closeTarget.size || 0) * closePct) / 100).toFixed(3)})
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[25, 50, 75, 100].map((pct) => (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => setClosePct(pct)}
+                    className={`py-1.5 rounded-lg font-bold cursor-pointer ${
+                      closePct === pct ? 'bg-zinc-100 text-zinc-950' : 'bitmae-surface text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    {pct}%
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {closeMode === 'Limit' && !isMainnetJupiter && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between bitmae-input px-3 py-2 rounded-xl">
+                  <span className="text-zinc-400 shrink-0">Limit Price</span>
+                  <input
+                    type="number"
+                    step="any"
+                    value={closeLimitInput}
+                    onChange={(e) => setCloseLimitInput(e.target.value)}
+                    className="bg-transparent text-white font-bold text-right w-full px-2 focus:outline-none tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setCloseLimitInput(String(closeTarget.markPrice || closeTarget.entryPrice || ''))}
+                    className="text-zinc-300 hover:text-white font-semibold cursor-pointer shrink-0"
+                  >
+                    Mark
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                  {[-0.5, 0.5, 1.5].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => {
+                        const base = Number(closeTarget.markPrice || closeTarget.entryPrice || 0);
+                        if (base > 0) setCloseLimitInput((base * (1 + pct / 100)).toPrecision(6));
+                      }}
+                      className="py-1 rounded-lg bitmae-surface text-zinc-300 hover:text-white font-semibold cursor-pointer"
+                    >
+                      {pct > 0 ? `+${pct}%` : `${pct}%`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {(() => {
+              const targetPx =
+                closeMode === 'Limit' && Number(closeLimitInput) > 0
+                  ? Number(closeLimitInput)
+                  : Number(closeTarget.markPrice || closeTarget.entryPrice || 0);
+              const entryPx = Number(closeTarget.entryPrice || 0);
+              const sz = (Number(closeTarget.sizeBase || closeTarget.size || 0) * closePct) / 100;
+              const estPnl =
+                targetPx > 0 && entryPx > 0
+                  ? (closeTarget.isLong ? targetPx - entryPx : entryPx - targetPx) * sz
+                  : Number(closeTarget.unrealizedPnl || 0) * (closePct / 100);
+              return (
+                <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between text-[11px]">
+                  <span className="text-zinc-400">Est. Realized PnL</span>
+                  <span className={`font-extrabold ${estPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {formatSignedUsd(estPnl)}
+                  </span>
+                </div>
+              );
+            })()}
+
+            <button
+              type="button"
+              disabled={closingSubmit || (closeMode === 'Limit' && !(Number(closeLimitInput) > 0))}
+              onClick={async () => {
+                setClosingSubmit(true);
+                try {
+                  const ok = await closePosition(
+                    closeTarget,
+                    closePct / 100,
+                    closeMode === 'Limit' ? { limitPrice: Number(closeLimitInput) } : {}
+                  );
+                  if (ok) setCloseTarget(null);
+                } finally {
+                  setClosingSubmit(false);
+                }
+              }}
+              className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold cursor-pointer disabled:opacity-50"
+            >
+              {closingSubmit
+                ? 'Submitting...'
+                : closeMode === 'Limit'
+                  ? `Place ${closePct}% Limit Close`
+                  : `Close ${closePct}% at Market`}
+            </button>
           </div>
         </div>
       )}

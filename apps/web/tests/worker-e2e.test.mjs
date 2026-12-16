@@ -3258,3 +3258,194 @@ test('23. CEX portfolio valuation aggregates Spot + Perp holdings without double
   assert.equal(jupSummary.perpEquityUsd, 120);
   assert.equal(jupSummary.totalBalanceUsd, 520);
 });
+
+test('24. Scaled order ladder, Spot swap history + cost basis, CSV export & GET /api/spot/swaps', async () => {
+  const { buildScaledOrderLadder } = await import('../src/lib/orderLadder.js');
+  const { computeSpotCostBasis, mergeSpotSwaps, USDC_MINT, SOL_MINT } = await import('../src/lib/spotHistory.js');
+  const { buildFundingCsv, buildPerpTradesCsv, buildSpotSwapsCsv, escapeCsvCell } = await import('../src/lib/csvExport.js');
+
+  // 1. Scaled order ladder validation & weighting
+  const badLadder = buildScaledOrderLadder({ totalSizeBase: 10, lowerPrice: 120, upperPrice: 100, count: 4 });
+  assert.equal(badLadder.rungs.length, 0);
+  assert.ok(badLadder.error.length > 0);
+
+  const flatLadder = buildScaledOrderLadder({
+    totalSizeBase: 10,
+    lowerPrice: 100,
+    upperPrice: 130,
+    count: 4,
+    skew: 'flat',
+    isLong: true,
+    szDecimals: 2
+  });
+  assert.equal(flatLadder.rungs.length, 4);
+  assert.equal(flatLadder.totalSizeBase, 10);
+  assert.equal(flatLadder.rungs[0].price, 130);
+  assert.equal(flatLadder.rungs[3].price, 100);
+  assert.ok(Math.abs(flatLadder.avgPrice - 115) < 0.01);
+
+  const descLadder = buildScaledOrderLadder({
+    totalSizeBase: 10,
+    lowerPrice: 100,
+    upperPrice: 130,
+    count: 4,
+    skew: 'desc',
+    isLong: true,
+    szDecimals: 2
+  });
+  const lowRung = descLadder.rungs.find((r) => r.price === 100);
+  const highRung = descLadder.rungs.find((r) => r.price === 130);
+  assert.ok(lowRung.sizeBase > highRung.sizeBase);
+  assert.ok(descLadder.avgPrice < flatLadder.avgPrice);
+
+  // 2. Spot swap merging, dedup & weighted-average cost basis + partial sell realized PnL
+  const tokMint = 'Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh';
+  const merged = mergeSpotSwaps(
+    [
+      {
+        txSignature: 'sigA',
+        inputMint: USDC_MINT,
+        outputMint: tokMint,
+        notionalUsd: 200,
+        feeBps: 20,
+        feeUsd: 0.4,
+        createdAt: 1000
+      }
+    ],
+    [
+      {
+        txSignature: 'sigA',
+        side: 'BUY',
+        inputMint: USDC_MINT,
+        inputSymbol: 'USDC',
+        inputAmountUi: 200,
+        outputMint: tokMint,
+        outputSymbol: 'NVDAx',
+        outputAmountUi: 2,
+        notionalUsd: 200,
+        feeBps: 20,
+        ts: 1000
+      },
+      {
+        txSignature: 'sigB',
+        side: 'BUY',
+        inputMint: USDC_MINT,
+        inputSymbol: 'USDC',
+        inputAmountUi: 300,
+        outputMint: tokMint,
+        outputSymbol: 'NVDAx',
+        outputAmountUi: 2,
+        notionalUsd: 300,
+        feeBps: 20,
+        ts: 2000
+      },
+      {
+        txSignature: 'sigC',
+        side: 'SELL',
+        inputMint: tokMint,
+        inputSymbol: 'NVDAx',
+        inputAmountUi: 1,
+        outputMint: SOL_MINT,
+        outputSymbol: 'SOL',
+        outputAmountUi: 1,
+        notionalUsd: 160,
+        feeBps: 20,
+        ts: 3000
+      }
+    ],
+    [{ mint: tokMint, symbol: 'NVDAx' }]
+  );
+  assert.equal(merged.length, 3);
+  assert.equal(merged[0].txSignature, 'sigC');
+  const sigA = merged.find((s) => s.txSignature === 'sigA');
+  assert.equal(sigA.verified, true);
+  assert.equal(sigA.outputAmountUi, 2);
+
+  const cb = computeSpotCostBasis(merged);
+  // Avg entry after 2 @ $100 + 2 @ $150 = $125; selling 1 @ $160 realizes +$35, leaving 3 @ $125
+  assert.ok(Math.abs(cb[tokMint].avgEntryUsd - 125) < 0.001);
+  assert.ok(Math.abs(cb[tokMint].realizedPnlUsd - 35) < 0.001);
+  assert.ok(Math.abs(cb[tokMint].qty - 3) < 0.001);
+
+  // 3. CSV export escaping & structure
+  assert.equal(escapeCsvCell(-40.25), '-40.25');
+  assert.equal(escapeCsvCell('-40.25'), '-40.25');
+  assert.equal(escapeCsvCell('=CMD()'), "'=CMD()");
+  assert.equal(escapeCsvCell('BTC, Perp'), '"BTC, Perp"');
+
+  const perpCsv = buildPerpTradesCsv([
+    { ts: 1_700_000_000_000, pair: 'BTC/USDC', side: 'LONG', orderType: 'LIMIT', sizeBase: 0.5, price: 90000, notionalUsd: 45000, feeUsd: 9, pnlUsd: -40.25 }
+  ]);
+  assert.match(perpCsv, /^Timestamp_ISO,Market,Side/);
+  assert.match(perpCsv, /BTC\/USDC,LONG,LIMIT,0\.5,90000,45000,9,-40\.25/);
+
+  const fundCsv = buildFundingCsv([{ ts: 1_700_000_000_000, pair: 'SOL/USDC', side: 'LONG', fundingRatePct: 0.01, fundingPaymentUsd: 1.25 }]);
+  assert.match(fundCsv, /^Timestamp_ISO,Market,Side,Funding_Rate_Pct,Payment_USD/);
+  assert.match(fundCsv, /SOL\/USDC,LONG,0\.01,1\.25/);
+
+  const spotCsv = buildSpotSwapsCsv(merged);
+  assert.match(spotCsv, /^Timestamp_ISO,Side,Input_Symbol/);
+  assert.match(spotCsv, /sigA/);
+
+  // 4. Live Worker GET /api/spot/swaps validation + retrieval after record-fill
+  const badRes = await workerMod.default.fetch(
+    new Request('https://bitmae.example/api/spot/swaps?wallet=invalid-wallet'),
+    { ASSETS: mockAssets('DIST'), BITMAE_CLUSTER: 'mainnet-beta' }
+  );
+  assert.equal(badRes.status, 400);
+
+  const testWallet = bytesToBase58(new Uint8Array(32).fill(21));
+  const testSig = bytesToBase58(new Uint8Array(64).fill(23));
+  const env = { ASSETS: mockAssets('DIST'), BITMAE_CLUSTER: 'mainnet-beta' };
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const bodyText = typeof init?.body === 'string' ? init.body : '';
+    if (bodyText.includes('getTransaction')) {
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          result: {
+            meta: { err: null },
+            transaction: { message: { accountKeys: [{ pubkey: testWallet, signer: true }] } }
+          }
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: null }), { status: 200 });
+  };
+
+  try {
+    const postRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/spot/record-fill', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          wallet: testWallet,
+          txSignature: testSig,
+          inputMint: USDC_MINT,
+          outputMint: tokMint,
+          notionalUsd: 250,
+          feeBps: 20
+        })
+      }),
+      env
+    );
+    assert.equal(postRes.status, 200);
+
+    const listRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/spot/swaps?wallet=${testWallet}`),
+      env
+    );
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.ok, true);
+    assert.equal(listJson.swaps.length, 1);
+    assert.equal(listJson.swaps[0].txSignature, testSig);
+    assert.equal(listJson.swaps[0].notionalUsd, 250);
+    assert.equal(listJson.swaps[0].verified, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

@@ -10,9 +10,11 @@ import {
   fetchSpotCatalogData,
   fetchSpotDcaOrdersData,
   fetchSpotLimitOrdersData,
+  fetchSpotSwapsApi,
   fetchSpotTokensByMints,
   getCachedSpotCatalog
 } from '../lib/platformApi';
+import { computeSpotCostBasis, loadLocalSpotSwaps, mergeSpotSwaps } from '../lib/spotHistory';
 import { SpotStatsBar } from '../components/spot/SpotStatsBar';
 import { WatchlistBar } from '../components/market/WatchlistBar';
 import { SpotChart } from '../components/spot/SpotChart';
@@ -47,6 +49,7 @@ export const SpotView = () => {
   // Orders state
   const [limitOrders, setLimitOrders] = useState([]);
   const [dcaOrders, setDcaOrders] = useState([]);
+  const [spotSwaps, setSpotSwaps] = useState([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [cancelingKey, setCancelingKey] = useState('');
 
@@ -231,6 +234,27 @@ export const SpotView = () => {
     loadSpotOrders();
   }, [loadSpotOrders]);
 
+  const loadSpotSwaps = useCallback(async () => {
+    if (!wallet.isConnected || !wallet.address) {
+      setSpotSwaps([]);
+      return;
+    }
+    const localRows = loadLocalSpotSwaps(wallet.address);
+    setSpotSwaps((prev) => mergeSpotSwaps(prev.filter((r) => r.verified), localRows, catalog));
+    try {
+      const res = await fetchSpotSwapsApi(wallet.address, 100);
+      setSpotSwaps(mergeSpotSwaps(res?.swaps || [], localRows, catalog));
+    } catch {
+      setSpotSwaps(mergeSpotSwaps([], localRows, catalog));
+    }
+  }, [wallet.isConnected, wallet.address, catalog]);
+
+  useEffect(() => {
+    loadSpotSwaps();
+  }, [loadSpotSwaps]);
+
+  const costBasisByMint = useMemo(() => computeSpotCostBasis(spotSwaps), [spotSwaps]);
+
   const handleCancelLimit = async (orderKey) => {
     if (!wallet.isConnected || !orderKey) return;
     setCancelingKey(orderKey);
@@ -288,7 +312,8 @@ export const SpotView = () => {
   const refreshAll = useCallback(() => {
     refreshSpotBalances();
     loadSpotOrders();
-  }, [refreshSpotBalances, loadSpotOrders]);
+    loadSpotSwaps();
+  }, [refreshSpotBalances, loadSpotOrders, loadSpotSwaps]);
 
   const statsProps = {
     selectedToken,
@@ -309,6 +334,7 @@ export const SpotView = () => {
     getBalanceUi,
     selectedBalanceUi,
     onOrderSuccess: loadSpotOrders,
+    onSwapRecorded: loadSpotSwaps,
     onSwitchBottomTab: setBottomTab
   };
 
@@ -317,6 +343,8 @@ export const SpotView = () => {
     solToken,
     limitOrders,
     dcaOrders,
+    spotSwaps,
+    costBasisByMint,
     ordersLoading,
     cancelingKey,
     onCancelLimit: handleCancelLimit,

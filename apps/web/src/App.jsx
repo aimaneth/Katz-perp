@@ -95,11 +95,25 @@ function MainShell() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsSearchOpen((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setIsSearchOpen(false);
+        setIsAlertsModalOpen?.(false);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target;
+      const tag = el?.tagName?.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        setIsSearchOpen(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [setIsAlertsModalOpen]);
 
   return (
     <div className="h-screen h-[100dvh] w-full flex flex-col bg-[#07080b] text-zinc-200 overflow-hidden">

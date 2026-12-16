@@ -9,6 +9,7 @@ import {
   handleSpotLimitCreatePost,
   handleSpotLimitOrdersGet,
   handleSpotRecordFillPost,
+  handleSpotSwapsGet,
   handleSpotTokensGet
 } from '../../../server/apiHandlers.js';
 
@@ -71,6 +72,10 @@ export async function onRequest(context) {
   if (action === 'record-fill' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     const out = await handleSpotRecordFillPost(body, env);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+  }
+  if (action === 'swaps' && request.method === 'GET') {
+    const out = await handleSpotSwapsGet(request.url, url.origin, env);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
 

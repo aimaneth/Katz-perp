@@ -134,6 +134,21 @@ export const PerpChart = ({ edgeToEdge = false, compactLandscape = false }) => {
     };
   }, [showIndicatorsMenu]);
 
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const el = e.target;
+      const tag = el?.tagName?.toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return;
+      const n = Number(e.key);
+      if (Number.isInteger(n) && n >= 1 && n <= TIMEFRAMES.length) {
+        setIntervalState(TIMEFRAMES[n - 1]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   // Mount chart instance
   useEffect(() => {
     const el = containerRef.current;

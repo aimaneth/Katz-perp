@@ -56,6 +56,7 @@ import {
   handleSpotLimitCreatePost,
   handleSpotLimitOrdersGet,
   handleSpotRecordFillPost,
+  handleSpotSwapsGet,
   handleSpotTokensGet,
   handleTradesGet,
   handleVenuesGet,
@@ -265,6 +266,10 @@ async function handleApiRequest(request, env) {
     }
     if (action === 'record-fill' && request.method === 'POST') {
       const out = await handleSpotRecordFillPost(await request.json().catch(() => ({})), env, headers, origin);
+      return jsonResponse(out.body, out.status, out.headers);
+    }
+    if (action === 'swaps' && request.method === 'GET') {
+      const out = await handleSpotSwapsGet(request.url, origin, env);
       return jsonResponse(out.body, out.status, out.headers);
     }
   }
