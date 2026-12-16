@@ -16,6 +16,7 @@ import {
   MARGIN_MAGIC,
   MARKET_SLAB_SIZE,
   MATCHER_STATE_SIZE,
+  PACIFICA_ALLOWED_ACTIONS,
   PACIFICA_CENTRAL_STATE,
   PACIFICA_PROGRAM_ID,
   PACIFICA_SUPPORTED_MARKETS,
@@ -43,6 +44,7 @@ import {
   computeHaircutRatio,
   computeMarginHealth,
   createBitmaeWidget,
+  createDynamicPacificaMarket,
   decodeMarginAccount,
   decodeMarketSlab,
   decodePythPriceUpdateV2,
@@ -77,12 +79,14 @@ import {
   isJupiterSupportedMarket,
   isLiveDeployedProgram,
   isPacificaSupportedMarket,
+  mergeDynamicPacificaMarkets,
   preparePacificaMessage,
   quotePropAmm,
   normalizeSpotCandles,
   resetSpotEngineCachesForTests,
   resolveActiveEngine,
   resolveClusterConfig,
+  resolveDynamicMarket,
   submitSwiftOrderPayload
 } from '../src/index.js';
 
@@ -913,4 +917,54 @@ test('multi-RPC failover pools, Swap Pro V1 x-api-key + 429 retry, and Spot bala
   assert.equal(spotBal.sol, 1.5);
   assert.ok(rpcAttempts.includes('https://primary-rpc.example'));
   assert.ok(rpcAttempts.includes('https://backup-rpc.example'));
+});
+
+test('Dynamic Pacifica 80+ perpetual discovery, Spot exclusion, resolveDynamicMarket & advanced order allowlist', () => {
+  for (const ep of [
+    '/orders/edit',
+    '/orders/stop/create',
+    '/orders/stop/cancel',
+    '/orders/twap/create',
+    '/orders/twap/cancel'
+  ]) {
+    assert.equal(PACIFICA_ALLOWED_ACTIONS.has(ep), true, `Missing ${ep} in PACIFICA_ALLOWED_ACTIONS`);
+  }
+
+  const specs = [
+    { symbol: 'SOL', instrument_type: 'perpetual', max_leverage: 40, tick_size: 0.01, lot_size: 0.01, min_order_size: 10 },
+    { symbol: 'SOL-USDC', instrument_type: 'spot', max_leverage: 1, tick_size: 0.01, lot_size: 0.01 },
+    { symbol: 'SKHYNIX', instrument_type: 'perpetual', max_leverage: 20, tick_size: 0.05, lot_size: 0.1, min_order_size: 10 },
+    { symbol: 'kFLOKI', instrument_type: 'perpetual', max_leverage: 10, tick_size: 0.00001, lot_size: 1, min_order_size: 10 }
+  ];
+  const prices = [
+    { symbol: 'SKHYNIX', mark: '148.5', funding: '0.000012', open_interest: '25000', volume_24h: '3200000' },
+    { symbol: 'kFLOKI', mark: '0.045', funding: '0.00002', open_interest: '1500000', volume_24h: '950000' }
+  ];
+
+  const merged = mergeDynamicPacificaMarkets(BITMAE_MARKETS, specs, prices);
+  assert.equal(merged.some((m) => m.id === 'SOL-USDC-PERP' || m.pacificaSymbol === 'SOL-USDC'), false);
+
+  const sol = merged.find((m) => m.id === 'SOL-PERP');
+  assert.equal(sol.pacificaMaxLeverage, 40);
+  assert.equal(sol.pacificaTickSize, 0.01);
+
+  const sk = merged.find((m) => m.id === 'SKHYNIX-PERP');
+  assert.ok(sk, 'Dynamic SKHYNIX-PERP should be discovered');
+  assert.equal(sk.pacificaSymbol, 'SKHYNIX');
+  assert.equal(sk.pacificaSupported, true);
+  assert.ok(sk.marketId >= 1000);
+  assert.equal(sk.initialPrice, 148.5);
+
+  const floki = merged.find((m) => m.id === 'FLOKI-PERP');
+  assert.ok(floki, 'Dynamic kFLOKI should map to FLOKI-PERP');
+  assert.equal(floki.pacificaSymbol, 'kFLOKI');
+  assert.equal(floki.pacificaPriceDivisor, 1000);
+
+  assert.equal(resolveDynamicMarket('SKHYNIX-PERP', merged)?.pacificaSymbol, 'SKHYNIX');
+  assert.equal(resolveDynamicMarket('SOL-PERP', merged)?.id, 'SOL-PERP');
+  assert.equal(resolveDynamicMarket('NEWMEME-PERP')?.pacificaSymbol, 'NEWMEME');
+  assert.equal(resolveDynamicMarket('SOL-USDC'), null);
+
+  const directSpot = createDynamicPacificaMarket({ symbol: 'BTC-USDC', instrument_type: 'spot' });
+  assert.equal(directSpot, null);
 });

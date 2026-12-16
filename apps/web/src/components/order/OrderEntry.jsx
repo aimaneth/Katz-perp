@@ -52,11 +52,14 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
 
   const [isLong, setIsLong] = useState(initialSide);
   const [approvingBuilder, setApprovingBuilder] = useState(false);
-  const [orderType, setOrderType] = useState('Market'); // 'Market' | 'Limit'
+  const [orderType, setOrderType] = useState('Market'); // 'Market' | 'Limit' | 'Stop' | 'TWAP'
   const [limitTif, setLimitTif] = useState('Gtc');
   const [sizeUnit, setSizeUnit] = useState('USD');
   const [sizeInput, setSizeInput] = useState('');
   const [limitPriceInput, setLimitPriceInput] = useState('');
+  const [stopPriceInput, setStopPriceInput] = useState('');
+  const [triggerPriceType, setTriggerPriceType] = useState('mark_price');
+  const [twapMinutes, setTwapMinutes] = useState('15');
   const [sliderPct, setSliderPct] = useState(0);
   const [reduceOnly, setReduceOnly] = useState(false);
   const [showTpSl, setShowTpSl] = useState(false);
@@ -92,6 +95,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
 
   useEffect(() => {
     setLimitPriceInput('');
+    setStopPriceInput('');
     setTpInput('');
     setSlInput('');
     setSliderPct(0);
@@ -100,8 +104,10 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
   useEffect(() => {
     if (isMainnetJupiter && orderType !== 'Market') {
       setOrderType('Market');
+    } else if (!isMainnetDrift && (orderType === 'Stop' || orderType === 'TWAP')) {
+      setOrderType('Market');
     }
-  }, [isMainnetJupiter, orderType]);
+  }, [isMainnetJupiter, isMainnetDrift, orderType]);
 
   useEffect(() => {
     if (selectedLimitPrice && selectedLimitPrice > 0) {
@@ -131,7 +137,9 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
   const oracleConf = Number(pData.oracleConf || oraclePrice * 0.00025);
   const refPrice = !isMainnetJupiter && orderType === 'Limit' && Number(limitPriceInput) > 0
     ? Number(limitPriceInput)
-    : markPrice;
+    : !isMainnetJupiter && orderType === 'Stop' && Number(stopPriceInput) > 0
+      ? Number(limitPriceInput) > 0 ? Number(limitPriceInput) : Number(stopPriceInput)
+      : markPrice;
 
   const rawNum = Number(sizeInput || 0);
   const sizeBase = sizeUnit === 'USD' ? (refPrice > 0 ? rawNum / refPrice : 0) : rawNum;
@@ -221,11 +229,14 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
         tif: limitTif,
         sizeBase,
         limitPrice: Number(limitPriceInput || 0),
+        stopPrice: Number(stopPriceInput || 0),
+        triggerPriceType,
+        twapDurationSec: Math.max(30, Math.round(Number(twapMinutes || 15) * 60)),
         leverage: Math.min(maxLev, lev),
         isCross: activeMarketLeverage.isCross,
         reduceOnly,
-        tpPrice: showTpSl ? Number(tpInput || 0) : 0,
-        slPrice: showTpSl ? Number(slInput || 0) : 0,
+        tpPrice: showTpSl && (orderType === 'Market' || orderType === 'Limit') ? Number(tpInput || 0) : 0,
+        slPrice: showTpSl && (orderType === 'Market' || orderType === 'Limit') ? Number(slInput || 0) : 0,
         collateralAsset,
         slippageBps
       });
@@ -475,8 +486,8 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-2 p-1 rounded-xl bg-[#0e1017]">
-            {['Market', 'Limit'].map((t) => (
+          <div className={`grid ${isMainnetDrift ? 'grid-cols-4' : 'grid-cols-2'} p-1 rounded-xl bg-[#0e1017]`}>
+            {(isMainnetDrift ? ['Market', 'Limit', 'Stop', 'TWAP'] : ['Market', 'Limit']).map((t) => (
               <button
                 key={t}
                 type="button"
@@ -586,6 +597,138 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
           </div>
         )}
 
+        {/* Stop Trigger + Optional Limit Price */}
+        {orderType === 'Stop' && isMainnetDrift && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between bitmae-input px-3 py-2.5 rounded-xl">
+              <span className="text-zinc-400 shrink-0">Trigger Price</span>
+              <input
+                type="number"
+                step="any"
+                value={stopPriceInput}
+                onChange={(e) => setStopPriceInput(e.target.value)}
+                placeholder={formatPrice(markPrice)}
+                className="bg-transparent text-white font-bold text-sm text-right w-full px-2 focus:outline-none tabular-nums"
+              />
+              <button
+                type="button"
+                onClick={() => setStopPriceInput(String(markPrice))}
+                className="text-zinc-300 hover:text-white font-semibold cursor-pointer pl-1"
+              >
+                Mid
+              </button>
+            </div>
+            <div className="flex items-center justify-between px-1 text-[10px] text-zinc-400">
+              <span>Trigger Price Source</span>
+              <div className="flex items-center gap-1">
+                {[
+                  { id: 'mark_price', label: 'Mark' },
+                  { id: 'last_trade_price', label: 'Last' },
+                  { id: 'mid_price', label: 'Mid' }
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTriggerPriceType(opt.id)}
+                    className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                      triggerPriceType === opt.id ? 'bg-white/[0.12] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center justify-between bitmae-input px-3 py-2 rounded-xl">
+              <span className="text-zinc-400 shrink-0 text-[11px]">Limit Price</span>
+              <input
+                type="number"
+                step="any"
+                value={limitPriceInput}
+                onChange={(e) => setLimitPriceInput(e.target.value)}
+                placeholder="Market on trigger"
+                className="bg-transparent text-white font-semibold text-xs text-right w-full px-2 focus:outline-none tabular-nums placeholder-zinc-500"
+              />
+              <span className="text-[10px] font-semibold text-zinc-400 shrink-0">
+                {Number(limitPriceInput) > 0 ? 'Stop-Limit' : 'Stop-Market'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* TWAP Duration & Slippage Controls */}
+        {orderType === 'TWAP' && isMainnetDrift && (
+          <div className="bitmae-surface rounded-xl p-2.5 space-y-2 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-zinc-400">Duration (min)</span>
+              <div className="flex items-center gap-1">
+                {[
+                  { m: '5', label: '5m' },
+                  { m: '15', label: '15m' },
+                  { m: '30', label: '30m' },
+                  { m: '60', label: '1h' },
+                  { m: '240', label: '4h' }
+                ].map((opt) => (
+                  <button
+                    key={opt.m}
+                    type="button"
+                    onClick={() => setTwapMinutes(opt.m)}
+                    className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                      twapMinutes === opt.m ? 'bg-white/[0.12] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min="1"
+                  max="1440"
+                  value={twapMinutes}
+                  onChange={(e) => setTwapMinutes(e.target.value)}
+                  className="w-12 bitmae-input px-1.5 py-0.5 rounded text-right text-white font-bold tabular-nums text-[11px]"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[10px]">
+              <span className="text-zinc-400">Sub-Order Max Slippage</span>
+              <div className="flex items-center gap-1">
+                {[
+                  { bps: 50, label: '0.5%' },
+                  { bps: 100, label: '1.0%' },
+                  { bps: 200, label: '2.0%' }
+                ].map((opt) => (
+                  <button
+                    key={opt.bps}
+                    type="button"
+                    onClick={() => setSlippageBps(opt.bps)}
+                    className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
+                      slippageBps === opt.bps ? 'bg-white/[0.12] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {(() => {
+              const durSec = Math.max(30, Math.round(Number(twapMinutes || 15) * 60));
+              const slices = Math.max(1, Math.floor(durSec / 30) + 1);
+              const perSlice = sizeBase > 0 ? sizeBase / slices : 0;
+              return (
+                <div className="text-[10px] text-zinc-500 flex items-center justify-between tabular-nums">
+                  <span>~{slices} market slices (~30s interval)</span>
+                  {perSlice > 0 && (
+                    <span className="text-zinc-300 font-semibold">
+                      ~{perSlice.toFixed(Math.max(2, activeMarket?.szDecimals || 2))} {activeMarket?.symbol}/slice
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
         {/* Size Input */}
         <div className="space-y-1">
           <div className="flex items-center justify-between bitmae-input px-3 py-2.5 rounded-xl">
@@ -678,19 +821,21 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               />
               <span>Reduce Only</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showTpSl}
-                onChange={(e) => setShowTpSl(e.target.checked)}
-                className="accent-zinc-200 rounded"
-              />
-              <span>TP / SL</span>
-            </label>
+            {(orderType === 'Market' || orderType === 'Limit') && (
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={showTpSl}
+                  onChange={(e) => setShowTpSl(e.target.checked)}
+                  className="accent-zinc-200 rounded"
+                />
+                <span>TP / SL</span>
+              </label>
+            )}
           </div>
         )}
 
-        {!isMainnetJupiter && showTpSl && (
+        {!isMainnetJupiter && showTpSl && (orderType === 'Market' || orderType === 'Limit') && (
           <div className="grid grid-cols-2 gap-2">
             <input
               type="number"
@@ -809,7 +954,7 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               ? isMainnetEngine
                 ? 'Submitting Mainnet Order...'
                 : 'Routing via Pinocchio...'
-              : `${isLong ? 'Long' : 'Short'} ${formatPairText(activeMarket)}${isMainnetEngine ? ' (Mainnet)' : ''}`}
+              : `${isLong ? 'Long' : 'Short'}${orderType === 'Stop' ? ' Stop' : orderType === 'TWAP' ? ' TWAP' : ''} ${formatPairText(activeMarket)}${isMainnetEngine ? ' (Mainnet)' : ''}`}
         </button>
 
         {/* Pre-Trade Solana Telemetry */}

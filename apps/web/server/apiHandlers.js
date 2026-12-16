@@ -37,8 +37,10 @@ import {
   forwardPacificaSignedPost,
   getPacificaMarketBySymbol,
   isLiveDeployedProgram,
+  mergeDynamicPacificaMarkets,
   resetSpotEngineCachesForTests,
   resolveActiveEngine,
+  resolveDynamicMarket,
   searchSpotTokens,
   submitSwiftOrderPayload
 } from '@bitmae/sdk';
@@ -143,7 +145,45 @@ function singleFlight(key, fn) {
 let venueCache = { ts: 0, data: null };
 let pricesCache = { ts: 0, data: null };
 let pacificaInfoCache = { ts: 0, data: null };
+let mergedPerpMarketsCache = { ts: 0, markets: null };
 let spotCatalogCache = { ts: 0, data: null };
+
+async function getMergedPerpMarkets(env = {}) {
+  const now = Date.now();
+  if (mergedPerpMarketsCache.markets && now - mergedPerpMarketsCache.ts <= 60_000) {
+    return mergedPerpMarketsCache.markets;
+  }
+  if (pacificaInfoCache.data?.markets?.length > 0 && now - pacificaInfoCache.ts <= 60_000) {
+    const merged = mergeDynamicPacificaMarkets(
+      BITMAE_MARKETS,
+      pacificaInfoCache.data.markets,
+      pacificaInfoCache.data.prices || []
+    );
+    mergedPerpMarketsCache = { ts: now, markets: merged };
+    return merged;
+  }
+  try {
+    return await singleFlight('merged-perp-markets', async () => {
+      const apiUrl = env?.PACIFICA_API_URL;
+      const specs = await fetchPacificaInfo({ apiUrl, timeoutMs: 3200 });
+      if (Array.isArray(specs) && specs.length > 0) {
+        const merged = mergeDynamicPacificaMarkets(BITMAE_MARKETS, specs, pacificaInfoCache.data?.prices || []);
+        mergedPerpMarketsCache = { ts: Date.now(), markets: merged };
+        return merged;
+      }
+      return BITMAE_MARKETS;
+    });
+  } catch {
+    return mergedPerpMarketsCache.markets || BITMAE_MARKETS;
+  }
+}
+
+async function resolvePerpMarket(rawQuery, env = {}) {
+  const clean = String(rawQuery || '').trim();
+  if (!clean) return BITMAE_MARKETS[0];
+  const merged = await getMergedPerpMarkets(env);
+  return resolveDynamicMarket(clean, merged) || BITMAE_MARKETS[0];
+}
 const spotCandlesCache = new Map();
 const candlesCache = new Map();
 const bookCache = new Map();
@@ -200,7 +240,8 @@ export function handleHealthGet(env = {}) {
       activeEngine: resolveActiveEngine(transport.config.id, env),
       writeProvider: transport.config.writeProvider,
       readProvider: transport.config.readProvider,
-      marketsCount: BITMAE_MARKETS.length
+      marketsCount: BITMAE_MARKETS.length,
+      dynamicMarketsEnabled: true
     }
   };
 }
@@ -232,7 +273,8 @@ export async function handlePricesGet(env = {}) {
           ? explicitMainRpc
           : buildTransportFromEnv(env).config.readRpcUrl;
 
-      const stats = await fetchGlobalTickerStats(BITMAE_MARKETS, {
+      const allMarkets = await getMergedPerpMarkets(env);
+      const stats = await fetchGlobalTickerStats(allMarkets, {
         hermesUrl,
         pythApiKey,
         solanaRpcUrl
@@ -258,9 +300,9 @@ export async function handlePricesGet(env = {}) {
   };
 }
 
-export async function handleCandlesGet(reqUrl, origin) {
+export async function handleCandlesGet(reqUrl, origin, env = {}) {
   const url = new URL(reqUrl, origin);
-  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || BITMAE_MARKETS[0];
+  const market = await resolvePerpMarket(url.searchParams.get('market') || 'SOL-PERP', env);
   const rawInt = url.searchParams.get('interval') || '1h';
   const interval = VALID_CANDLE_INTERVALS.has(rawInt) ? rawInt : '1h';
   const limit = Math.min(500, Math.max(20, Math.round(Number(url.searchParams.get('limit') || 300))));
@@ -302,9 +344,9 @@ export async function handleCandlesGet(reqUrl, origin) {
   };
 }
 
-export async function handleBookGet(reqUrl, origin) {
+export async function handleBookGet(reqUrl, origin, env = {}) {
   const url = new URL(reqUrl, origin);
-  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || BITMAE_MARKETS[0];
+  const market = await resolvePerpMarket(url.searchParams.get('market') || 'SOL-PERP', env);
   const depth = Math.min(40, Math.max(8, Math.round(Number(url.searchParams.get('depth') || 16))));
   const midPrice = Number(url.searchParams.get('midPrice') || 0) || undefined;
   const key = `${market.id}:${depth}`;
@@ -338,9 +380,9 @@ export async function handleBookGet(reqUrl, origin) {
   };
 }
 
-export async function handleTradesGet(reqUrl, origin) {
+export async function handleTradesGet(reqUrl, origin, env = {}) {
   const url = new URL(reqUrl, origin);
-  const market = findMarket(url.searchParams.get('market') || 'SOL-PERP') || BITMAE_MARKETS[0];
+  const market = await resolvePerpMarket(url.searchParams.get('market') || 'SOL-PERP', env);
   const limit = Math.min(100, Math.max(5, Math.round(Number(url.searchParams.get('limit') || 24))));
   const key = `${market.id}:${limit}`;
   const now = Date.now();
@@ -1037,7 +1079,20 @@ export async function handleMainnetPacificaInfoGet(env = {}) {
       ]);
       const markets = infoRes.status === 'fulfilled' ? infoRes.value : [];
       const prices = pricesRes.status === 'fulfilled' ? pricesRes.value : [];
-      return { ok: true, count: markets.length, markets, prices, fetchedAt: Date.now() };
+      const perpetualCount = markets.filter((m) => !m?.instrument_type || m.instrument_type === 'perpetual').length;
+      const mergedMarkets = mergeDynamicPacificaMarkets(BITMAE_MARKETS, markets, prices);
+      if (markets.length > 0) {
+        mergedPerpMarketsCache = { ts: Date.now(), markets: mergedMarkets };
+      }
+      return {
+        ok: true,
+        count: markets.length,
+        perpetualCount,
+        mergedCount: mergedMarkets.length,
+        markets,
+        prices,
+        fetchedAt: Date.now()
+      };
     });
     if (body.markets.length > 0 || body.prices.length > 0) {
       pacificaInfoCache = { ts: body.fetchedAt, data: body };
@@ -1092,8 +1147,14 @@ export async function handleMainnetPacificaActionPost(bodyJson = {}, env = {}, r
       ? bodyJson.payload
       : bodyJson;
     const cleanPath = String(actionPath || '').trim().toLowerCase();
-    if ((cleanPath === '/orders/create' || cleanPath === '/orders/create_market') && !payload?.reduce_only) {
-      const market = getPacificaMarketBySymbol(payload?.symbol) || findMarket(payload?.symbol);
+    if (
+      (cleanPath === '/orders/create' ||
+        cleanPath === '/orders/create_market' ||
+        cleanPath === '/orders/stop/create' ||
+        cleanPath === '/orders/twap/create') &&
+      !payload?.reduce_only
+    ) {
+      const market = getPacificaMarketBySymbol(payload?.symbol) || resolveDynamicMarket(payload?.symbol);
       await checkProductCompliance(env, {
         wallet: String(payload?.account || '').trim(),
         productKey: detectPerpComplianceProduct(market),
@@ -1666,6 +1727,11 @@ export async function handleAdminAccountKycPost(bodyJson = {}, env = {}) {
 
 export function resetSpotCachesForTests() {
   spotCatalogCache = { ts: 0, data: null };
+  pacificaInfoCache = { ts: 0, data: null };
+  mergedPerpMarketsCache = { ts: 0, markets: null };
+  candlesCache.clear();
+  bookCache.clear();
+  tradesCache.clear();
   spotCandlesCache.clear();
   spotSearchCache.clear();
   spotBalancesCache.clear();

@@ -2433,3 +2433,274 @@ test('GET /api/admin/fee-atas enforces admin auth, chunks getMultipleAccounts to
     globalThis.fetch = origFetch;
   }
 });
+
+test('Dynamic SKHYNIX-PERP book/candles, Stop/TWAP/Edit action forwarding, TWAP snapshot merge & scheduled cron sync', async () => {
+  const trader = await makeSignedWallet();
+  const capturedActions = {};
+  let sawTwapSnapshotFetch = false;
+  let sawScheduledBuilderFetch = false;
+  let sawSkBookFetch = false;
+  let sawSkKlineFetch = false;
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('/book?') && u.includes('symbol=SKHYNIX')) {
+      sawSkBookFetch = true;
+      return Response.json({
+        data: {
+          l: [
+            [{ p: '149.5', a: '10', n: 2 }],
+            [{ p: '150.2', a: '8', n: 1 }]
+          ]
+        }
+      });
+    }
+    if (u.includes('/kline?') && u.includes('symbol=SKHYNIX')) {
+      sawSkKlineFetch = true;
+      const nowMs = Math.floor(Date.now() / 3600_000) * 3600_000;
+      return Response.json({
+        data: [
+          { t: nowMs - 3600_000, o: '148.0', h: '151.0', l: '147.5', c: '150.0', v: '1250' },
+          { t: nowMs, o: '150.0', h: '152.0', l: '149.2', c: '151.4', v: '980' }
+        ]
+      });
+    }
+    if (u.includes('/orders/twap?account=')) {
+      sawTwapSnapshotFetch = true;
+      return Response.json({
+        data: [
+          {
+            order_id: 'twap-sk-501',
+            client_order_id: 'cl-twap-sk-501',
+            symbol: 'SKHYNIX',
+            side: 'bid',
+            amount: '20',
+            filled_amount: '5',
+            duration_in_seconds: 900,
+            slippage_percent: '0.01',
+            created_at: Date.now() - 10_000
+          }
+        ]
+      });
+    }
+    if (u.includes('/account?account=')) {
+      return Response.json({
+        data: { balance: '500', account_equity: '510', available_to_spend: '450', available_to_withdraw: '440', total_margin_used: '50', cross_mmr: '8' }
+      });
+    }
+    if (u.includes('/positions?account=') || u.includes('/orders?account=') || u.includes('/account/builder_codes/approvals?account=')) {
+      return Response.json({ data: [] });
+    }
+    for (const actionPath of [
+      '/orders/stop/create',
+      '/orders/stop/cancel',
+      '/orders/edit',
+      '/orders/twap/create',
+      '/orders/twap/cancel'
+    ]) {
+      if (u.endsWith(actionPath) && init?.method === 'POST') {
+        capturedActions[actionPath] = JSON.parse(init.body || '{}');
+        return Response.json({ success: true, data: { order_id: `ok-${actionPath}` } });
+      }
+    }
+    if (u.includes('/trades/history?builder_code=BITMAE')) {
+      sawScheduledBuilderFetch = true;
+      return Response.json({
+        data: [
+          {
+            history_id: 'cron-h1',
+            account: trader.pubB58,
+            symbol: 'SKHYNIX',
+            amount: '5',
+            price: '150',
+            builder_fee: '0.35',
+            created_at: Date.now() - 1000
+          }
+        ]
+      });
+    }
+    if (u.includes('/trades/history') || u.includes('/funding/history')) {
+      return Response.json({ data: [] });
+    }
+    if (u.endsWith('/info')) {
+      return Response.json({
+        data: [
+          { symbol: 'SOL', instrument_type: 'perpetual', max_leverage: 50 },
+          { symbol: 'SKHYNIX', instrument_type: 'perpetual', max_leverage: 20 }
+        ]
+      });
+    }
+    if (u.endsWith('/info/prices')) {
+      return Response.json({ data: [{ symbol: 'SKHYNIX', mark: '150.1', funding: '0.00001' }] });
+    }
+    return new Response('unexpected ' + u, { status: 500 });
+  };
+
+  try {
+    const env = {
+      ASSETS: mockAssets(),
+      BITMAE_CLUSTER: 'mainnet-beta',
+      PACIFICA_BUILDER_CODE: 'BITMAE',
+      VITE_PACIFICA_MAX_FEE_RATE: '0.0005'
+    };
+
+    const bookRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/book?market=SKHYNIX-PERP'),
+      env
+    );
+    assert.equal(bookRes.status, 200);
+    const bookJson = await bookRes.json();
+    assert.equal(sawSkBookFetch, true);
+    assert.equal(bookJson.marketId, 'SKHYNIX-PERP');
+    assert.ok(bookJson.bids.length > 0 && bookJson.asks.length > 0);
+
+    const candleRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/candles?market=SKHYNIX-PERP&interval=1h&limit=20'),
+      env
+    );
+    assert.equal(candleRes.status, 200);
+    const candleJson = await candleRes.json();
+    assert.equal(sawSkKlineFetch, true);
+    assert.equal(candleJson.marketId, 'SKHYNIX-PERP');
+    assert.equal(candleJson.candles.length, 2);
+
+    const ts = Date.now();
+    // Dynamically discovered SKHYNIX classifies as equity_perps and enforces compliance gates on /orders/stop/create
+    const gatedStopRes = await workerMod.default.fetch(
+      new Request('https://bitmae.example/api/mainnet/pacifica/action', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          path: '/orders/stop/create',
+          payload: {
+            account: trader.pubB58,
+            signature: '5StopCreateSig111111111111111111111111111111',
+            timestamp: ts - 1,
+            expiry_window: 5000,
+            symbol: 'SKHYNIX',
+            side: 'bid',
+            reduce_only: false,
+            stop_order: {
+              amount: '2',
+              stop_price: '155',
+              trigger_price_type: 'mark_price',
+              client_order_id: 'cl-stop-gated'
+            }
+          }
+        })
+      }),
+      env
+    );
+    assert.equal(gatedStopRes.status, 403);
+
+    const actionTests = [
+      {
+        path: '/orders/stop/create',
+        payload: {
+          account: trader.pubB58,
+          signature: '5StopCreateSig111111111111111111111111111111',
+          timestamp: ts,
+          expiry_window: 5000,
+          symbol: 'ASTER',
+          side: 'bid',
+          reduce_only: false,
+          stop_order: {
+            amount: '2',
+            stop_price: '155',
+            trigger_price_type: 'mark_price',
+            client_order_id: 'cl-stop-1'
+          }
+        }
+      },
+      {
+        path: '/orders/stop/cancel',
+        payload: {
+          account: trader.pubB58,
+          signature: '5StopCancelSig111111111111111111111111111111',
+          timestamp: ts + 1,
+          expiry_window: 5000,
+          symbol: 'ASTER',
+          order_id: 'stop-101'
+        }
+      },
+      {
+        path: '/orders/edit',
+        payload: {
+          account: trader.pubB58,
+          signature: '5EditOrderSig1111111111111111111111111111111',
+          timestamp: ts + 2,
+          expiry_window: 5000,
+          symbol: 'ASTER',
+          order_id: 'limit-202',
+          price: '149.5'
+        }
+      },
+      {
+        path: '/orders/twap/create',
+        payload: {
+          account: trader.pubB58,
+          signature: '5TwapCreateSig111111111111111111111111111111',
+          timestamp: ts + 3,
+          expiry_window: 5000,
+          symbol: 'ASTER',
+          side: 'bid',
+          amount: '10',
+          reduce_only: false,
+          duration_in_seconds: 900,
+          slippage_percent: '0.01',
+          client_order_id: 'cl-twap-1'
+        }
+      },
+      {
+        path: '/orders/twap/cancel',
+        payload: {
+          account: trader.pubB58,
+          signature: '5TwapCancelSig111111111111111111111111111111',
+          timestamp: ts + 4,
+          expiry_window: 5000,
+          symbol: 'ASTER',
+          order_id: 'twap-sk-501'
+        }
+      }
+    ];
+
+    for (const tc of actionTests) {
+      const res = await workerMod.default.fetch(
+        new Request('https://bitmae.example/api/mainnet/pacifica/action', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(tc)
+        }),
+        env
+      );
+      assert.equal(res.status, 200, `${tc.path} should succeed`);
+      const json = await res.json();
+      assert.equal(json.ok, true);
+      assert.ok(capturedActions[tc.path], `${tc.path} should be forwarded upstream`);
+    }
+    assert.equal(capturedActions['/orders/stop/create'].stop_order.stop_price, '155');
+    assert.equal(capturedActions['/orders/twap/create'].duration_in_seconds, 900);
+
+    const snapRes = await workerMod.default.fetch(
+      new Request(`https://bitmae.example/api/mainnet/pacifica/snapshot?account=${trader.pubB58}`),
+      env
+    );
+    assert.equal(snapRes.status, 200);
+    const snapJson = await snapRes.json();
+    assert.equal(sawTwapSnapshotFetch, true);
+    assert.ok(snapJson.openOrders.some((o) => o.orderId === 'twap-sk-501' && o.marketId === 'SKHYNIX-PERP'));
+
+    assert.equal(typeof workerMod.default?.scheduled, 'function');
+    const waitList = [];
+    await workerMod.default.scheduled(
+      { cron: '*/15 * * * *', scheduledTime: Date.now() },
+      env,
+      { waitUntil: (p) => waitList.push(p) }
+    );
+    await Promise.all(waitList);
+    assert.equal(sawScheduledBuilderFetch, true);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

@@ -5,7 +5,8 @@ import {
   findMarket,
   formatPacificaStep,
   getPacificaMarketBySymbol,
-  preparePacificaMessage
+  preparePacificaMessage,
+  resolveDynamicMarket
 } from '@bitmae/sdk';
 import {
   base64ToBytes,
@@ -15,6 +16,7 @@ import {
 } from './walletStandard';
 
 const AGENT_STORAGE_PREFIX = 'bitmae_pacifica_agent_v1:';
+const AGENT_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_EXPIRY_WINDOW = 5000;
 
 export function resolvePacificaBuilderConfig(override = {}) {
@@ -29,30 +31,74 @@ export function resolvePacificaBuilderConfig(override = {}) {
   };
 }
 
-function getStoredAgentRecord(rootAddress) {
-  const clean = String(rootAddress || '').trim();
-  if (!clean || typeof localStorage === 'undefined') return null;
+function readJsonFromStorage(store, key) {
+  if (!store) return null;
   try {
-    const raw = localStorage.getItem(`${AGENT_STORAGE_PREFIX}${clean}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed?.publicKey || !parsed?.secretKeyBase64) return null;
-    if (parsed.rootAddress && parsed.rootAddress !== clean) return null;
-    return parsed;
+    const raw = store.getItem(key);
+    return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
+export function clearLocalPacificaAgentKey(rootAddress) {
+  const clean = String(rootAddress || '').trim();
+  if (!clean) return;
+  const key = `${AGENT_STORAGE_PREFIX}${clean}`;
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(key);
+  } catch {}
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+  } catch {}
+}
+
+function getStoredAgentRecord(rootAddress) {
+  const clean = String(rootAddress || '').trim();
+  if (!clean) return null;
+  const key = `${AGENT_STORAGE_PREFIX}${clean}`;
+  const ss = typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+  const ls = typeof localStorage !== 'undefined' ? localStorage : null;
+
+  let parsed = readJsonFromStorage(ss, key);
+  if (!parsed && ls) {
+    const legacy = readJsonFromStorage(ls, key);
+    if (legacy) {
+      const boundAt = Number(legacy.boundAt || Date.now());
+      parsed = {
+        ...legacy,
+        expiresAt: Number(legacy.expiresAt || boundAt + AGENT_TTL_MS)
+      };
+      try {
+        ss?.setItem(key, JSON.stringify(parsed));
+      } catch {}
+      try {
+        ls.removeItem(key);
+      } catch {}
+    }
+  }
+
+  if (!parsed?.publicKey || !parsed?.secretKeyBase64) return null;
+  if (parsed.rootAddress && parsed.rootAddress !== clean) return null;
+
+  const expiresAt = Number(parsed.expiresAt || Number(parsed.boundAt || 0) + AGENT_TTL_MS);
+  if (Number.isFinite(expiresAt) && expiresAt > 0 && Date.now() > expiresAt) {
+    clearLocalPacificaAgentKey(clean);
+    return null;
+  }
+  return { ...parsed, expiresAt };
+}
+
 export function getPacificaAgentStatus(rootAddress) {
   const rec = getStoredAgentRecord(rootAddress);
   if (!rec) {
-    return { active: false, publicKey: '', boundAt: null };
+    return { active: false, publicKey: '', boundAt: null, expiresAt: null };
   }
   return {
     active: true,
     publicKey: rec.publicKey,
-    boundAt: rec.boundAt || null
+    boundAt: rec.boundAt || null,
+    expiresAt: rec.expiresAt || null
   };
 }
 
@@ -125,7 +171,7 @@ function resolvePacificaSymbolAndDivisor(marketOrId) {
   const m =
     typeof marketOrId === 'object' && marketOrId
       ? marketOrId
-      : findMarket(marketOrId) || getPacificaMarketBySymbol(marketOrId);
+      : findMarket(marketOrId) || getPacificaMarketBySymbol(marketOrId) || resolveDynamicMarket(marketOrId);
   if (!m?.pacificaSupported || !m?.pacificaSymbol) {
     throw new Error(`${m?.id || marketOrId || 'Market'} is not listed on the Cross-Margin Orderbook.`);
   }
@@ -137,6 +183,39 @@ function resolvePacificaSymbolAndDivisor(marketOrId) {
     lotSize: Number(m.pacificaLotSize || 0.01),
     minOrderUsd: Number(m.pacificaMinOrderUsd || 10)
   };
+}
+
+function makeClientOrderId() {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+function normalizeBuilderParams(builderCode = '', builderFeeRate = '') {
+  const cleanBuilder = String(builderCode || '').trim();
+  const rawFeeStr =
+    builderFeeRate !== '' && builderFeeRate !== null && builderFeeRate !== undefined
+      ? String(builderFeeRate).trim()
+      : '';
+  const cleanFeeRate =
+    cleanBuilder && rawFeeStr && Number.isFinite(Number(rawFeeStr)) && Number(rawFeeStr) >= 0
+      ? rawFeeStr
+      : '';
+  return {
+    ...(cleanBuilder ? { builder_code: cleanBuilder } : {}),
+    ...(cleanFeeRate ? { fee_rate: cleanFeeRate } : {})
+  };
+}
+
+function pickOrderIdentifier(orderId, clientOrderId) {
+  const rawOid = orderId !== undefined && orderId !== null ? String(orderId).trim() : '';
+  if (rawOid) {
+    return { order_id: /^\d+$/.test(rawOid) ? Number(rawOid) : rawOid };
+  }
+  if (clientOrderId) {
+    return { client_order_id: String(clientOrderId).trim() };
+  }
+  throw new Error('Order identifier (order_id or client_order_id) is required.');
 }
 
 export async function pacificaFetchAccountSnapshot(rootAddress, builderOverride = {}) {
@@ -206,16 +285,23 @@ export async function pacificaBindAgentWallet({ wallet }) {
     requireRoot: true
   });
   const res = await postPacificaAction('/agent/bind', envelope);
+  const now = Date.now();
   const record = {
     rootAddress: wallet.address,
     publicKey: agentPubkey,
     secretKeyBase64: bytesToBase64(kp.secretKey),
-    boundAt: Date.now()
+    boundAt: now,
+    expiresAt: now + AGENT_TTL_MS
   };
-  if (typeof localStorage !== 'undefined') {
-    localStorage.setItem(`${AGENT_STORAGE_PREFIX}${wallet.address}`, JSON.stringify(record));
+  if (typeof sessionStorage !== 'undefined') {
+    sessionStorage.setItem(`${AGENT_STORAGE_PREFIX}${wallet.address}`, JSON.stringify(record));
   }
-  return { ...res, agentPublicKey: agentPubkey };
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(`${AGENT_STORAGE_PREFIX}${wallet.address}`);
+    } catch {}
+  }
+  return { ...res, agentPublicKey: agentPubkey, expiresAt: record.expiresAt };
 }
 
 export async function pacificaRevokeAgentWallet({ wallet }) {
@@ -230,9 +316,7 @@ export async function pacificaRevokeAgentWallet({ wallet }) {
     });
     await postPacificaAction('/agent/revoke', envelope);
   }
-  if (typeof localStorage !== 'undefined') {
-    localStorage.removeItem(`${AGENT_STORAGE_PREFIX}${wallet.address}`);
-  }
+  clearLocalPacificaAgentKey(wallet.address);
   return { ok: true };
 }
 
@@ -354,23 +438,12 @@ export async function pacificaPlaceOrder({
   }
 
   const side = isLong ? 'bid' : 'ask';
-  const clientOrderId =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
-
+  const clientOrderId = makeClientOrderId();
   const tpNum = Number(tpPrice || 0);
   const slNum = Number(slPrice || 0);
   const tpObj = tpNum > 0 ? { stop_price: formatPacificaStep(tpNum * div, tickSize, false) } : null;
   const slObj = slNum > 0 ? { stop_price: formatPacificaStep(slNum * div, tickSize, false) } : null;
-  const cleanBuilder = String(builderCode || '').trim();
-  const rawFeeStr = builderFeeRate !== '' && builderFeeRate !== null && builderFeeRate !== undefined
-    ? String(builderFeeRate).trim()
-    : '';
-  const cleanFeeRate =
-    cleanBuilder && rawFeeStr && Number.isFinite(Number(rawFeeStr)) && Number(rawFeeStr) >= 0
-      ? rawFeeStr
-      : '';
+  const builderFields = normalizeBuilderParams(builderCode, builderFeeRate);
 
   if (isLimit) {
     const rawLimit = Number(limitPrice || 0) * div;
@@ -396,8 +469,7 @@ export async function pacificaPlaceOrder({
       client_order_id: clientOrderId,
       ...(tpObj ? { take_profit: tpObj } : {}),
       ...(slObj ? { stop_loss: slObj } : {}),
-      ...(cleanBuilder ? { builder_code: cleanBuilder } : {}),
-      ...(cleanFeeRate ? { fee_rate: cleanFeeRate } : {})
+      ...builderFields
     };
     const envelope = await signAndBuildEnvelope({
       wallet,
@@ -418,8 +490,7 @@ export async function pacificaPlaceOrder({
     client_order_id: clientOrderId,
     ...(tpObj ? { take_profit: tpObj } : {}),
     ...(slObj ? { stop_loss: slObj } : {}),
-    ...(cleanBuilder ? { builder_code: cleanBuilder } : {}),
-    ...(cleanFeeRate ? { fee_rate: cleanFeeRate } : {})
+    ...builderFields
   };
   const envelope = await signAndBuildEnvelope({
     wallet,
@@ -440,7 +511,11 @@ export async function pacificaClosePosition({
   builderCode = '',
   builderFeeRate = ''
 }) {
-  const m = market || findMarket(position?.marketId) || getPacificaMarketBySymbol(position?.pacificaSymbol);
+  const m =
+    market ||
+    findMarket(position?.marketId) ||
+    getPacificaMarketBySymbol(position?.pacificaSymbol) ||
+    resolveDynamicMarket(position?.pacificaSymbol || position?.marketId);
   const frac = Math.max(0.01, Math.min(1, Number(closePct || 100) / 100));
   const sizeBase = Number(position?.size || 0) * frac;
   const isLong = String(position?.side || '').toUpperCase() === 'LONG' || Boolean(position?.isLong);
@@ -459,6 +534,182 @@ export async function pacificaClosePosition({
   });
 }
 
+export async function pacificaCreateStopOrder({
+  wallet,
+  market,
+  isLong,
+  sizeBase,
+  stopPrice,
+  limitPrice = 0,
+  triggerPriceType = 'mark_price',
+  reduceOnly = false,
+  useDelegate = true,
+  builderCode = '',
+  builderFeeRate = ''
+}) {
+  const { market: m, symbol, div, tickSize, lotSize, minOrderUsd } = resolvePacificaSymbolAndDivisor(market);
+  const rawSize = Number(sizeBase || 0) / div;
+  const amountStr = formatPacificaStep(rawSize, lotSize, true);
+  if (!Number(amountStr) || Number(amountStr) <= 0) {
+    throw new Error(`Order size is below ${m.symbol} minimum lot size.`);
+  }
+  const stopNum = Number(stopPrice || 0);
+  if (!Number.isFinite(stopNum) || stopNum <= 0) {
+    throw new Error('Enter a valid positive stop trigger price.');
+  }
+  const stopPriceStr = formatPacificaStep(stopNum * div, tickSize, false);
+  const limNum = Number(limitPrice || 0);
+  const limitPriceStr =
+    Number.isFinite(limNum) && limNum > 0 ? formatPacificaStep(limNum * div, tickSize, false) : '';
+
+  const refPx = limNum > 0 ? limNum : stopNum;
+  const notionalUsd = Number(sizeBase || 0) * refPx;
+  if (!reduceOnly && notionalUsd > 0 && notionalUsd < minOrderUsd) {
+    throw new Error(`Minimum order value is $${minOrderUsd.toFixed(2)} USD.`);
+  }
+
+  const validTriggerType =
+    triggerPriceType === 'last_trade_price' || triggerPriceType === 'mid_price'
+      ? triggerPriceType
+      : 'mark_price';
+
+  const stopOrder = {
+    stop_price: stopPriceStr,
+    ...(limitPriceStr ? { limit_price: limitPriceStr } : {}),
+    amount: amountStr,
+    trigger_price_type: validTriggerType,
+    client_order_id: makeClientOrderId()
+  };
+
+  const payload = {
+    symbol,
+    side: isLong ? 'bid' : 'ask',
+    reduce_only: Boolean(reduceOnly),
+    stop_order: stopOrder,
+    ...normalizeBuilderParams(builderCode, builderFeeRate)
+  };
+  const envelope = await signAndBuildEnvelope({
+    wallet,
+    opType: 'create_stop_order',
+    payload,
+    useDelegate
+  });
+  return postPacificaAction('/orders/stop/create', envelope);
+}
+
+export async function pacificaCancelStopOrder({
+  wallet,
+  market,
+  orderId,
+  clientOrderId,
+  useDelegate = true
+}) {
+  const { symbol } = resolvePacificaSymbolAndDivisor(market);
+  const payload = {
+    symbol,
+    ...pickOrderIdentifier(orderId, clientOrderId)
+  };
+  const envelope = await signAndBuildEnvelope({
+    wallet,
+    opType: 'cancel_stop_order',
+    payload,
+    useDelegate
+  });
+  return postPacificaAction('/orders/stop/cancel', envelope);
+}
+
+export async function pacificaCreateTwapOrder({
+  wallet,
+  market,
+  isLong,
+  sizeBase,
+  durationSec = 300,
+  slippageBps = 100,
+  reduceOnly = false,
+  useDelegate = true,
+  builderCode = '',
+  builderFeeRate = ''
+}) {
+  const { market: m, symbol, div, lotSize } = resolvePacificaSymbolAndDivisor(market);
+  const rawSize = Number(sizeBase || 0) / div;
+  const amountStr = formatPacificaStep(rawSize, lotSize, true);
+  if (!Number(amountStr) || Number(amountStr) <= 0) {
+    throw new Error(`Order size is below ${m.symbol} minimum lot size.`);
+  }
+  const cleanDur = Math.max(30, Math.round(Number(durationSec || 300)));
+  const slipPct = Number(Math.max(0.1, Math.min(25, Number(slippageBps || 100) / 100)).toFixed(2));
+  const payload = {
+    symbol,
+    amount: amountStr,
+    side: isLong ? 'bid' : 'ask',
+    reduce_only: Boolean(reduceOnly),
+    slippage_percent: String(slipPct),
+    duration_in_seconds: cleanDur,
+    client_order_id: makeClientOrderId(),
+    ...normalizeBuilderParams(builderCode, builderFeeRate)
+  };
+  const envelope = await signAndBuildEnvelope({
+    wallet,
+    opType: 'create_twap_order',
+    payload,
+    useDelegate
+  });
+  return postPacificaAction('/orders/twap/create', envelope);
+}
+
+export async function pacificaCancelTwapOrder({
+  wallet,
+  market,
+  orderId,
+  clientOrderId,
+  useDelegate = true
+}) {
+  const { symbol } = resolvePacificaSymbolAndDivisor(market);
+  const payload = {
+    symbol,
+    ...pickOrderIdentifier(orderId, clientOrderId)
+  };
+  const envelope = await signAndBuildEnvelope({
+    wallet,
+    opType: 'cancel_twap_order',
+    payload,
+    useDelegate
+  });
+  return postPacificaAction('/orders/twap/cancel', envelope);
+}
+
+export async function pacificaEditOrder({
+  wallet,
+  market,
+  orderId,
+  clientOrderId,
+  price,
+  sizeBase = null,
+  useDelegate = true
+}) {
+  const { symbol, div, tickSize, lotSize } = resolvePacificaSymbolAndDivisor(market);
+  const rawPrice = Number(price || 0) * div;
+  const priceStr = formatPacificaStep(rawPrice, tickSize, false);
+  if (!Number(priceStr) || Number(priceStr) <= 0) {
+    throw new Error('Enter a valid positive price.');
+  }
+  const rawAmount = sizeBase && Number(sizeBase) > 0 ? Number(sizeBase) / div : 0;
+  const amountStr = rawAmount > 0 ? formatPacificaStep(rawAmount, lotSize, true) : '';
+  const payload = {
+    symbol,
+    price: priceStr,
+    ...(amountStr && Number(amountStr) > 0 ? { amount: amountStr } : {}),
+    ...pickOrderIdentifier(orderId, clientOrderId)
+  };
+  const envelope = await signAndBuildEnvelope({
+    wallet,
+    opType: 'edit_order',
+    payload,
+    useDelegate
+  });
+  return postPacificaAction('/orders/edit', envelope);
+}
+
 export async function pacificaCancelOrder({
   wallet,
   market,
@@ -469,10 +720,7 @@ export async function pacificaCancelOrder({
   const { symbol } = resolvePacificaSymbolAndDivisor(market);
   const payload = {
     symbol,
-    ...(orderId !== undefined && orderId !== null && String(orderId) !== ''
-      ? { order_id: /^\d+$/.test(String(orderId)) ? Number(orderId) : String(orderId) }
-      : {}),
-    ...(clientOrderId ? { client_order_id: String(clientOrderId) } : {})
+    ...pickOrderIdentifier(orderId, clientOrderId)
   };
   const envelope = await signAndBuildEnvelope({
     wallet,

@@ -17,5 +17,8 @@
       "binding": "BITMAE_DB",
       "database_id": "14029a2a-b35b-4ef2-aea5-3705271ad18e"
     }
-  ]
+  ],
+  "triggers": {
+    "crons": ["*/15 * * * *"]
+  }
 }

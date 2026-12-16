@@ -1506,3 +1506,202 @@ export function findMarket(query) {
     ) || null
   );
 }
+
+const DYNAMIC_STOCK_SYMS = new Set([
+  'NVDA', 'TSLA', 'AAPL', 'GOOGL', 'META', 'AMZN', 'MSFT', 'COIN', 'MSTR',
+  'HOOD', 'PLTR', 'CRCL', 'MU', 'SNDK', 'SKHYNIX', 'SAMSUNG', 'SPCX',
+  'URNM', 'AMD', 'NFLX', 'INTC', 'ASML', 'TSM', 'ARM'
+]);
+const DYNAMIC_INDEX_SYMS = new Set(['SP500', 'QQQ', 'NI225', 'NDX', 'DJI', 'RUT', 'DRAM']);
+const DYNAMIC_COMMODITY_SYMS = new Set(['XAU', 'XAG', 'CL', 'NATGAS', 'COPPER', 'PLATINUM', 'PALLADIUM', 'PAXG']);
+const DYNAMIC_FOREX_SYMS = new Set(['EURUSD', 'USDJPY', 'GBPUSD', 'AUDUSD', 'USDCHF', 'USDCAD', 'EUR', 'JPY', 'GBP']);
+const DYNAMIC_MEME_SYMS = new Set([
+  'DOGE', 'PEPE', 'SHIB', 'BONK', 'WIF', 'PENGU', 'FARTCOIN', 'PUMP',
+  'PIPPIN', 'USELESS', 'POPCAT', 'MOODENG', 'PNUT', 'GOAT'
+]);
+const DYNAMIC_SOL_SYMS = new Set(['SOL', 'JUP', 'PYTH', 'JTO', 'RAY', 'KMNO', 'W', 'TNSR', 'HNT', 'JITOSOL']);
+
+function classifyDynamicCategory(sym) {
+  const s = String(sym || '').toUpperCase();
+  if (DYNAMIC_STOCK_SYMS.has(s)) return 'STOCKS';
+  if (DYNAMIC_INDEX_SYMS.has(s)) return 'INDICES';
+  if (DYNAMIC_COMMODITY_SYMS.has(s)) return 'COMMODITIES';
+  if (DYNAMIC_FOREX_SYMS.has(s)) return 'FOREX';
+  if (DYNAMIC_MEME_SYMS.has(s)) return 'MEMES';
+  if (DYNAMIC_SOL_SYMS.has(s)) return 'SOLANA';
+  return 'ALTS';
+}
+
+function decimalsFromStep(stepVal, fallback = 2) {
+  const str = String(stepVal ?? '').trim();
+  if (!str || !str.includes('.')) {
+    const n = Number(stepVal);
+    return Number.isFinite(n) && n >= 1 ? 0 : fallback;
+  }
+  const frac = str.split('.')[1].replace(/0+$/, '');
+  return Math.max(0, Math.min(8, frac.length));
+}
+
+export function createDynamicPacificaMarket(spec = {}, { marketId = 1000, priceEntry = null } = {}) {
+  const rawSym = String(spec?.symbol || '').trim();
+  if (!rawSym || rawSym.includes('-')) return null;
+  if (spec?.instrument_type && String(spec.instrument_type).toLowerCase() !== 'perpetual') {
+    return null;
+  }
+
+  const isKPrefix = /^k[A-Z0-9]+$/.test(rawSym);
+  const symbol = (isKPrefix ? rawSym.slice(1) : rawSym).toUpperCase();
+  const pacificaSymbol = isKPrefix ? rawSym : symbol;
+  const div = isKPrefix ? 1000 : 1;
+  const category = classifyDynamicCategory(symbol);
+  const maxLev = Math.min(50, Math.max(1, Number(spec?.max_leverage || 10)));
+  const imrBps = Math.round(10_000 / maxLev);
+  const mmrBps = Math.round(imrBps / 2);
+  const lotSize = Number(spec?.lot_size) > 0 ? Number(spec.lot_size) : 0.01;
+  const rawTick = Number(spec?.tick_size) > 0 ? Number(spec.tick_size) : 0.001;
+  const tickSize = Number(Math.max(1e-8, rawTick / div).toFixed(8));
+  const szDecimals = decimalsFromStep(spec?.lot_size, lotSize >= 1 ? 0 : 2);
+  const rawPx = Number(priceEntry?.mark || priceEntry?.mid || priceEntry?.oracle || 0);
+  const initialPrice = rawPx > 0 ? rawPx / div : 1.0;
+  const oiUsd = rawPx > 0 ? Number(priceEntry?.open_interest || 0) * rawPx : 500_000;
+  const volUsd = Number(priceEntry?.volume_24h || 0) || 1_000_000;
+
+  return {
+    id: `${symbol}-PERP`,
+    marketId,
+    marketKind: 0,
+    symbol,
+    pair: `${symbol}-PERP`,
+    category,
+    complianceCategory: defaultComplianceCategory(category),
+    name: `${symbol} Perpetual`,
+    pythFeedId: null,
+    pythBenchmarkSymbol: null,
+    okxInstId: null,
+    hlCoin: null,
+    yahooSymbol: null,
+    binanceSymbol: null,
+    pacificaSupported: true,
+    pacificaSymbol,
+    pacificaMaxLeverage: maxLev,
+    ...(div !== 1 ? { pacificaPriceDivisor: div, priceDivisor: div } : {}),
+    pacificaTickSize: rawTick,
+    pacificaLotSize: lotSize,
+    pacificaMinOrderUsd: Number(spec?.min_order_size || 10),
+    driftMarketIndex: marketId,
+    driftMaxLeverage: maxLev,
+    logo: null,
+    maxLeverage: maxLev,
+    imrBps,
+    mmrBps,
+    takerFeeBps: 4.5,
+    makerRebateBps: 1.5,
+    szDecimals,
+    tickSize,
+    initialPrice,
+    oiUsdSeed: oiUsd,
+    vol24hSeed: volUsd,
+    funding1hSeed: Number(priceEntry?.funding || 0.0001),
+    dynamicDiscovered: true
+  };
+}
+
+export function mergeDynamicPacificaMarkets(
+  baseMarkets = BITMAE_MARKETS,
+  pacificaSpecs = [],
+  pacificaPrices = []
+) {
+  const baseList = Array.isArray(baseMarkets) && baseMarkets.length > 0 ? baseMarkets : BITMAE_MARKETS;
+  const specs = Array.isArray(pacificaSpecs) ? pacificaSpecs : [];
+  const priceRows = Array.isArray(pacificaPrices) ? pacificaPrices : [];
+
+  const priceBySym = new Map();
+  for (const p of priceRows) {
+    const s = String(p?.symbol || '').trim();
+    if (s) priceBySym.set(s.toUpperCase(), p);
+  }
+
+  const specByUpperSym = new Map();
+  for (const s of specs) {
+    const raw = String(s?.symbol || '').trim();
+    if (!raw || raw.includes('-')) continue;
+    if (s?.instrument_type && String(s.instrument_type).toLowerCase() !== 'perpetual') continue;
+    specByUpperSym.set(raw.toUpperCase(), s);
+  }
+
+  const merged = baseList.map((m) => {
+    const pacSym = String(m.pacificaSymbol || '').toUpperCase();
+    const spec = m.pacificaSupported && pacSym ? specByUpperSym.get(pacSym) : null;
+    if (!spec) return m;
+    const liveLev = Number(spec.max_leverage);
+    const liveTick = Number(spec.tick_size);
+    const liveLot = Number(spec.lot_size);
+    const liveMinOrder = Number(spec.min_order_size);
+    return {
+      ...m,
+      ...(Number.isFinite(liveLev) && liveLev > 0
+        ? { pacificaMaxLeverage: liveLev, driftMaxLeverage: liveLev, maxLeverage: Math.min(50, liveLev) }
+        : {}),
+      ...(Number.isFinite(liveTick) && liveTick > 0 ? { pacificaTickSize: liveTick } : {}),
+      ...(Number.isFinite(liveLot) && liveLot > 0 ? { pacificaLotSize: liveLot } : {}),
+      ...(Number.isFinite(liveMinOrder) && liveMinOrder > 0 ? { pacificaMinOrderUsd: liveMinOrder } : {})
+    };
+  });
+
+  const seenIds = new Set(merged.map((m) => String(m.id || '').toUpperCase()));
+  const seenPacSyms = new Set(
+    merged.map((m) => String(m.pacificaSymbol || '').toUpperCase()).filter(Boolean)
+  );
+  const seenBaseSyms = new Set(merged.map((m) => String(m.symbol || '').toUpperCase()));
+
+  let nextId = 1000;
+  for (const [upperSym, spec] of specByUpperSym.entries()) {
+    const raw = String(spec.symbol || '').trim();
+    const baseSym = (/^k[A-Z0-9]+$/.test(raw) ? raw.slice(1) : raw).toUpperCase();
+    const candId = `${baseSym}-PERP`;
+    if (seenIds.has(candId) || seenPacSyms.has(upperSym) || seenBaseSyms.has(baseSym)) {
+      continue;
+    }
+    const dyn = createDynamicPacificaMarket(spec, {
+      marketId: nextId++,
+      priceEntry: priceBySym.get(upperSym) || null
+    });
+    if (dyn) {
+      merged.push(dyn);
+      seenIds.add(dyn.id);
+      seenPacSyms.add(upperSym);
+      seenBaseSyms.add(dyn.symbol);
+    }
+  }
+
+  return merged;
+}
+
+export function resolveDynamicMarket(query, mergedMarkets = null) {
+  const raw = String(query || '').trim();
+  if (!raw) return null;
+  const cleanUpper = raw.toUpperCase();
+
+  if (Array.isArray(mergedMarkets) && mergedMarkets.length > 0) {
+    const hit = mergedMarkets.find(
+      (m) =>
+        m.id === cleanUpper ||
+        m.symbol === cleanUpper ||
+        m.pair === cleanUpper ||
+        String(m.pacificaSymbol || '').toUpperCase() === cleanUpper
+    );
+    if (hit) return hit;
+  }
+
+  const staticHit = findMarket(raw);
+  if (staticHit) return staticHit;
+
+  const stripped = raw.replace(/-PERP$/i, '').replace(/\/USDC$/i, '').trim();
+  if (!stripped || stripped.includes('-') || !/^[a-zA-Z0-9]{1,16}$/.test(stripped)) {
+    return null;
+  }
+  return createDynamicPacificaMarket({
+    symbol: /^k[A-Z0-9]+$/.test(stripped) ? stripped : stripped.toUpperCase(),
+    instrument_type: 'perpetual'
+  });
+}

@@ -5,7 +5,7 @@ import {
   SPL_TOKEN_PROGRAM_ID,
   SYSTEM_PROGRAM_ID
 } from '../clusters.js';
-import { BITMAE_MARKETS, getPacificaMarketBySymbol } from '../markets.js';
+import { BITMAE_MARKETS, getPacificaMarketBySymbol, resolveDynamicMarket } from '../markets.js';
 import { MAINNET_USDC_MINT } from './jupiterPerps.js';
 
 export const PACIFICA_API_URL = 'https://api.pacifica.fi/api/v1';
@@ -18,8 +18,13 @@ export const PACIFICA_VAULT = '72R843XwZxqWhsJceARQQTTbYtWy6Zw9et2YV4FpRHTa';
 export const PACIFICA_ALLOWED_ACTIONS = new Set([
   '/orders/create_market',
   '/orders/create',
+  '/orders/edit',
   '/orders/cancel',
   '/orders/cancel_all',
+  '/orders/stop/create',
+  '/orders/stop/cancel',
+  '/orders/twap/create',
+  '/orders/twap/cancel',
   '/positions/tpsl',
   '/account/leverage',
   '/account/margin',
@@ -236,12 +241,14 @@ export async function fetchPacificaKlines(symbol, interval = '1h', limit = 300, 
 function classifyPacificaOrderType(ord) {
   const rawType = String(ord?.order_type || '').toLowerCase();
   if (rawType.includes('take_profit')) return 'TP';
-  if (rawType.includes('stop')) return 'SL';
+  if (rawType.includes('stop_loss')) return 'SL';
+  if (rawType.includes('stop_limit')) return 'STOP_LIMIT';
+  if (rawType.includes('stop')) return 'STOP';
   return 'LIMIT';
 }
 
 /**
- * Fetches live account equity, collateral, positions, open orders, and builder approvals from Pacifica.
+ * Fetches live account equity, collateral, positions, open orders, TWAPs, and builder approvals from Pacifica.
  */
 export async function fetchPacificaAccountSnapshot(accountAddress, opts = {}) {
   const cleanAddr = String(accountAddress || '').trim();
@@ -253,11 +260,12 @@ export async function fetchPacificaAccountSnapshot(accountAddress, opts = {}) {
   const qs = `account=${encodeURIComponent(cleanAddr)}`;
   const timeoutMs = opts.timeoutMs || 6000;
 
-  const [accRes, posRes, ordRes, bldRes] = await Promise.allSettled([
+  const [accRes, posRes, ordRes, bldRes, twapRes] = await Promise.allSettled([
     fetchJsonWithTimeout(`${baseUrl}/account?${qs}`, {}, timeoutMs),
     fetchJsonWithTimeout(`${baseUrl}/positions?${qs}`, {}, timeoutMs),
     fetchJsonWithTimeout(`${baseUrl}/orders?${qs}`, {}, timeoutMs),
-    fetchJsonWithTimeout(`${baseUrl}/account/builder_codes/approvals?${qs}`, {}, timeoutMs)
+    fetchJsonWithTimeout(`${baseUrl}/account/builder_codes/approvals?${qs}`, {}, timeoutMs),
+    fetchJsonWithTimeout(`${baseUrl}/orders/twap?${qs}`, {}, timeoutMs)
   ]);
 
   const accountMissing =
@@ -280,7 +288,7 @@ export async function fetchPacificaAccountSnapshot(accountAddress, opts = {}) {
   const positions = [];
   for (const pos of rawPositions) {
     const rawSym = String(pos?.symbol || '').trim();
-    const m = getPacificaMarketBySymbol(rawSym);
+    const m = getPacificaMarketBySymbol(rawSym) || resolveDynamicMarket(rawSym);
     const marketId = m?.id || `${rawSym.toUpperCase().replace(/^K/, '')}-PERP`;
     const div = Number(m?.pacificaPriceDivisor || 1);
     const rawAmount = Math.abs(Number(pos?.amount || 0));
@@ -323,7 +331,7 @@ export async function fetchPacificaAccountSnapshot(accountAddress, opts = {}) {
   const openOrders = [];
   for (const ord of rawOrders) {
     const rawSym = String(ord?.symbol || '').trim();
-    const m = getPacificaMarketBySymbol(rawSym);
+    const m = getPacificaMarketBySymbol(rawSym) || resolveDynamicMarket(rawSym);
     const marketId = m?.id || `${rawSym.toUpperCase().replace(/^K/, '')}-PERP`;
     const div = Number(m?.pacificaPriceDivisor || 1);
     const remainingRaw = Math.max(
@@ -333,6 +341,9 @@ export async function fetchPacificaAccountSnapshot(accountAddress, opts = {}) {
     const displaySize = (remainingRaw || Number(ord?.initial_amount || 0)) * div;
     const px = Number(ord?.price || 0);
     const stopPx = Number(ord?.stop_price || 0);
+    const rawType = String(ord?.order_type || 'limit').toLowerCase();
+    const isStopOrder =
+      rawType.includes('stop') && !rawType.includes('take_profit') && !rawType.includes('stop_loss');
 
     openOrders.push({
       id: String(ord?.order_id ?? ord?.client_order_id ?? `${rawSym}-${ord?.created_at}`),
@@ -344,11 +355,52 @@ export async function fetchPacificaAccountSnapshot(accountAddress, opts = {}) {
       side: String(ord?.side || '').toLowerCase() === 'bid' ? 'LONG' : 'SHORT',
       type: classifyPacificaOrderType(ord),
       rawOrderType: String(ord?.order_type || 'limit'),
+      isStopOrder,
+      isTwap: false,
       size: displaySize,
       price: px > 0 ? px / div : 0,
       triggerPrice: stopPx > 0 ? stopPx / div : 0,
       reduceOnly: Boolean(ord?.reduce_only),
       tif: String(ord?.tif || 'GTC').toUpperCase(),
+      status: 'OPEN',
+      createdAt: Number(ord?.created_at || Date.now())
+    });
+  }
+
+  const rawTwaps = twapRes.status === 'fulfilled' && Array.isArray(twapRes.value?.data)
+    ? twapRes.value.data
+    : [];
+  for (const ord of rawTwaps) {
+    const rawSym = String(ord?.symbol || '').trim();
+    const m = getPacificaMarketBySymbol(rawSym) || resolveDynamicMarket(rawSym);
+    const marketId = m?.id || `${rawSym.toUpperCase().replace(/^K/, '')}-PERP`;
+    const div = Number(m?.pacificaPriceDivisor || 1);
+    const initialAmt = Number(ord?.initial_amount || 0) * div;
+    const filledAmt = Number(ord?.filled_amount || 0) * div;
+    const remainingAmt = Math.max(0, initialAmt - filledAmt);
+
+    openOrders.push({
+      id: String(ord?.order_id ?? ord?.client_order_id ?? `twap-${rawSym}-${ord?.created_at}`),
+      orderId: ord?.order_id ?? null,
+      clientOrderId: ord?.client_order_id || null,
+      marketId,
+      pair: m?.pair || marketId,
+      pacificaSymbol: rawSym,
+      side: String(ord?.side || '').toLowerCase() === 'bid' ? 'LONG' : 'SHORT',
+      type: 'TWAP',
+      rawOrderType: 'twap',
+      isStopOrder: false,
+      isTwap: true,
+      size: remainingAmt || initialAmt,
+      initialSize: initialAmt,
+      filledSize: filledAmt,
+      plannedSlices: Number(ord?.planned_sub_order_count || 0),
+      executedSlices: Number(ord?.past_sub_order_count || 0),
+      expiration: Number(ord?.expiration || 0),
+      price: 0,
+      triggerPrice: 0,
+      reduceOnly: Boolean(ord?.reduce_only),
+      tif: 'TWAP',
       status: 'OPEN',
       createdAt: Number(ord?.created_at || Date.now())
     });
@@ -407,7 +459,7 @@ export async function fetchPacificaUserHistory(accountAddress, opts = {}) {
 
   const trades = rawTrades
     .map((r) => {
-      const m = getPacificaMarketBySymbol(r?.symbol);
+      const m = getPacificaMarketBySymbol(r?.symbol) || resolveDynamicMarket(r?.symbol);
       const div = Number(m?.pacificaPriceDivisor || 1);
       const rawSide = String(r?.side || '').toLowerCase();
       const isLong = rawSide.includes('long') || rawSide === 'bid';
@@ -436,7 +488,7 @@ export async function fetchPacificaUserHistory(accountAddress, opts = {}) {
 
   const fundingPayments = rawFunding
     .map((r) => {
-      const m = getPacificaMarketBySymbol(r?.symbol);
+      const m = getPacificaMarketBySymbol(r?.symbol) || resolveDynamicMarket(r?.symbol);
       const div = Number(m?.pacificaPriceDivisor || 1);
       return {
         id: String(r?.history_id ?? `${r?.symbol}-${r?.created_at}`),
@@ -509,7 +561,7 @@ export async function fetchPacificaBuilderHistory(builderCode, opts = {}) {
 
     const recentTrades = rawTrades
       .map((r) => {
-        const m = getPacificaMarketBySymbol(r?.symbol);
+        const m = getPacificaMarketBySymbol(r?.symbol) || resolveDynamicMarket(r?.symbol);
         const div = Number(m?.pacificaPriceDivisor || 1);
         const sizeBase = Math.abs(Number(r?.amount || 0)) * div;
         const price = Number(r?.price || 0) / div;

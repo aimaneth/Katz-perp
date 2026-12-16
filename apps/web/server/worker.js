@@ -64,6 +64,7 @@ import {
   handleWaitlistStatsGet,
   handleWaitlistVerifyCodePost
 } from './apiHandlers.js';
+import { runScheduledLeaderboardSync } from './platformStore.js';
 import { injectRouteSeoHtml } from './seoMeta.js';
 
 const EDGE_CACHEABLE_PATHS = new Set([
@@ -133,15 +134,15 @@ async function handleApiRequest(request, env) {
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/candles') {
-    const out = await handleCandlesGet(request.url, origin);
+    const out = await handleCandlesGet(request.url, origin, env);
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/book') {
-    const out = await handleBookGet(request.url, origin);
+    const out = await handleBookGet(request.url, origin, env);
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/trades') {
-    const out = await handleTradesGet(request.url, origin);
+    const out = await handleTradesGet(request.url, origin, env);
     return jsonResponse(out.body, out.status, out.headers);
   }
   if (pathname === '/api/venues') {
@@ -469,5 +470,14 @@ export default {
       return assetRes;
     }
     return new Response('Not found', { status: 404 });
+  },
+
+  async scheduled(controller, env, ctx) {
+    const task = runScheduledLeaderboardSync(env).catch(() => null);
+    if (typeof ctx?.waitUntil === 'function') {
+      ctx.waitUntil(task);
+      return;
+    }
+    return task;
   }
 };

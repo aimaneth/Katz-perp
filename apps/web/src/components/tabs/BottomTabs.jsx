@@ -17,6 +17,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
     prices,
     closePosition,
     reversePosition,
+    editOrder,
     cancelOrder,
     cancelAllOrders,
     updatePositionTpsl,
@@ -35,6 +36,10 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
   const [tpslTarget, setTpslTarget] = useState(null);
   const [tpInput, setTpInput] = useState('');
   const [slInput, setSlInput] = useState('');
+  const [editTarget, setEditTarget] = useState(null);
+  const [editPriceInput, setEditPriceInput] = useState('');
+  const [editSizeInput, setEditSizeInput] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
   const [pnlTarget, setPnlTarget] = useState(null);
   const [pnlDataUrl, setPnlDataUrl] = useState('');
 
@@ -335,28 +340,51 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
           ) : (
             <>
               <div className="md:hidden space-y-2">
-                {openOrders.map((o) => (
-                  <div key={`${o.id}-m`} className="bitmae-surface rounded-xl p-2.5 flex items-center justify-between gap-2 text-[11px]">
-                    <div className="space-y-0.5">
-                      <div className="font-bold text-white flex items-center gap-1.5">
-                        <MarketPairLabel market={o.pair || o.marketId} />
-                        <span className={o.isLong ? 'text-emerald-400' : 'text-rose-400'}>
-                          {o.isLong ? 'Bid' : 'Ask'} · {o.type || 'LIMIT'}
-                        </span>
+                {openOrders.map((o) => {
+                  const detailText = o.isTwap
+                    ? `${Number(o.filledSize || 0).toFixed(3)} / ${Number(o.initialSize || o.sizeBase || 0).toFixed(3)} · ${o.executedSlices || 0}/${o.plannedSlices || '?'} slices`
+                    : o.isStopOrder
+                      ? `Trig $${formatPrice(o.triggerPrice || 0)}${o.price > 0 ? ` → $${formatPrice(o.price)}` : ' (Mkt)'}`
+                      : `${Number(o.sizeBase || 0).toFixed(3)} @ $${formatPrice(o.triggerPrice || o.price || 0)} · ${String(o.tif || 'GTC').toUpperCase()}`;
+                  const canEdit = isMainnetDrift && o.type === 'LIMIT' && !o.isTwap && !o.isStopOrder;
+                  return (
+                    <div key={`${o.id}-m`} className="bitmae-surface rounded-xl p-2.5 flex items-center justify-between gap-2 text-[11px]">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="font-bold text-white flex items-center gap-1.5">
+                          <MarketPairLabel market={o.pair || o.marketId} />
+                          <span className={o.isLong ? 'text-emerald-400' : 'text-rose-400'}>
+                            {o.isLong ? 'Bid' : 'Ask'} · {o.type || 'LIMIT'}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-zinc-400 truncate">
+                          {detailText}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-zinc-400">
-                        {Number(o.sizeBase || 0).toFixed(3)} @ ${formatPrice(o.triggerPrice || o.price || 0)} · {String(o.tif || 'GTC').toUpperCase()}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditTarget(o);
+                              setEditPriceInput(o.price > 0 ? String(o.price) : '');
+                              setEditSizeInput(o.sizeBase > 0 ? String(o.sizeBase) : '');
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 font-semibold cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => cancelOrder(o)}
+                          className="px-2.5 py-1.5 rounded-lg bg-white/[0.08] text-zinc-200 font-semibold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => cancelOrder(o)}
-                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.08] text-zinc-200 font-semibold cursor-pointer shrink-0"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
               <div className="hidden md:block">
                 <table className="w-full text-left text-[11px]">
@@ -367,32 +395,56 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                       <th className="py-1.5 px-2">Side</th>
                       <th className="py-1.5 px-2">Size</th>
                       <th className="py-1.5 px-2">Price / Trigger</th>
-                      <th className="py-1.5 px-2">TIF</th>
+                      <th className="py-1.5 px-2">TIF / Progress</th>
                       <th className="py-1.5 px-2 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.04]">
-                    {openOrders.map((o) => (
-                      <tr key={o.id}>
-                        <td className="py-2 px-2 font-bold text-white"><MarketPairLabel market={o.pair || o.marketId} /></td>
-                        <td className="py-2 px-2 text-zinc-400">{o.type || 'LIMIT'}</td>
-                        <td className={`py-2 px-2 font-semibold ${o.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
-                          {o.isLong ? 'Bid' : 'Ask'}
-                        </td>
-                        <td className="py-2 px-2 text-zinc-200">{Number(o.sizeBase || 0).toFixed(3)}</td>
-                        <td className="py-2 px-2 text-zinc-200">${formatPrice(o.triggerPrice || o.price || 0)}</td>
-                        <td className="py-2 px-2 text-zinc-400">{String(o.tif || 'GTC').toUpperCase()}</td>
-                        <td className="py-2 px-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => cancelOrder(o)}
-                            className="px-2 py-1 rounded bg-white/[0.08] text-zinc-200 hover:text-white cursor-pointer"
-                          >
-                            Cancel
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {openOrders.map((o) => {
+                      const canEdit = isMainnetDrift && o.type === 'LIMIT' && !o.isTwap && !o.isStopOrder;
+                      const pxDisplay = o.isTwap
+                        ? 'Market Slices'
+                        : o.isStopOrder
+                          ? `Trig $${formatPrice(o.triggerPrice || 0)}${o.price > 0 ? ` → $${formatPrice(o.price)}` : ' (Mkt)'}`
+                          : `$${formatPrice(o.triggerPrice || o.price || 0)}`;
+                      const tifDisplay = o.isTwap
+                        ? `TWAP (${o.executedSlices || 0}/${o.plannedSlices || '?'})`
+                        : String(o.tif || 'GTC').toUpperCase();
+                      return (
+                        <tr key={o.id}>
+                          <td className="py-2 px-2 font-bold text-white"><MarketPairLabel market={o.pair || o.marketId} /></td>
+                          <td className="py-2 px-2 text-zinc-400">{o.type || 'LIMIT'}</td>
+                          <td className={`py-2 px-2 font-semibold ${o.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {o.isLong ? 'Bid' : 'Ask'}
+                          </td>
+                          <td className="py-2 px-2 text-zinc-200">{Number(o.sizeBase || 0).toFixed(3)}</td>
+                          <td className="py-2 px-2 text-zinc-200">{pxDisplay}</td>
+                          <td className="py-2 px-2 text-zinc-400">{tifDisplay}</td>
+                          <td className="py-2 px-2 text-right space-x-1.5 whitespace-nowrap">
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditTarget(o);
+                                  setEditPriceInput(o.price > 0 ? String(o.price) : '');
+                                  setEditSizeInput(o.sizeBase > 0 ? String(o.sizeBase) : '');
+                                }}
+                                className="px-2 py-1 rounded bg-white/[0.06] text-zinc-200 hover:text-white cursor-pointer"
+                              >
+                                Edit
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => cancelOrder(o)}
+                              className="px-2 py-1 rounded bg-white/[0.08] text-zinc-200 hover:text-white cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -613,6 +665,67 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
           )
         )}
       </div>
+
+      {/* Edit Limit Order Modal */}
+      {editTarget && (
+        <div className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => !savingEdit && setEditTarget(null)}>
+          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto bitmae-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-white text-sm">Edit Limit · {formatPairText(editTarget.pair || editTarget.marketId)}</span>
+              <button type="button" disabled={savingEdit} onClick={() => setEditTarget(null)} className="text-zinc-400 hover:text-white cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-[11px] text-zinc-400">
+              Cancels &amp; replaces this resting order with Post-Only (ALO) protection.
+            </p>
+            <div className="space-y-2">
+              <div className="space-y-1">
+                <label className="text-[10px] text-zinc-400">New Limit Price ($)</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={editPriceInput}
+                  onChange={(e) => setEditPriceInput(e.target.value)}
+                  placeholder="Limit Price ($)"
+                  className="w-full bitmae-input px-3 py-2 rounded-lg text-white text-xs tabular-nums"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[10px] text-zinc-400">Size (Base Units)</label>
+                <input
+                  type="number"
+                  step="any"
+                  value={editSizeInput}
+                  onChange={(e) => setEditSizeInput(e.target.value)}
+                  placeholder="Keep remaining size"
+                  className="w-full bitmae-input px-3 py-2 rounded-lg text-white text-xs tabular-nums"
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={savingEdit || !(Number(editPriceInput) > 0)}
+              onClick={async () => {
+                setSavingEdit(true);
+                try {
+                  const ok = await editOrder({
+                    order: editTarget,
+                    price: Number(editPriceInput),
+                    sizeBase: Number(editSizeInput) > 0 ? Number(editSizeInput) : null
+                  });
+                  if (ok) setEditTarget(null);
+                } finally {
+                  setSavingEdit(false);
+                }
+              }}
+              className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs cursor-pointer disabled:opacity-50"
+            >
+              {savingEdit ? 'Updating Order...' : 'Save Order Edit'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* TP/SL Editor Modal */}
       {tpslTarget && (

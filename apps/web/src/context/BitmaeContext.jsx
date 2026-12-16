@@ -28,11 +28,14 @@ import {
   fetchMainnetSwapQuote,
   fetchMainnetVenueSnapshots,
   fetchSolanaWalletBalances,
+  getPacificaMarketBySymbol,
   isDriftSupportedMarket,
   isJupiterSupportedMarket,
   isLiveDeployedProgram,
+  mergeDynamicPacificaMarkets,
   quotePropAmm,
   resolveActiveEngine,
+  resolveDynamicMarket,
   resolveSwapToken,
   subscribePythPrices
 } from '@bitmae/sdk';
@@ -234,13 +237,30 @@ export function BitmaeProvider({ children }) {
     } catch {}
   }, [theme]);
 
-  // Markets (initial 10 + permissionlessly deployed Slab markets)
-  const [markets, setMarkets] = useState(() => BITMAE_MARKETS);
+  // Markets (63 base + live dynamically discovered Mainnet perps + permissionless Devnet Slabs)
+  const [markets, setMarkets] = useState(() => {
+    if (typeof localStorage !== 'undefined') {
+      try {
+        const cached = JSON.parse(localStorage.getItem('bitmae_pacifica_specs_v1') || 'null');
+        if (Array.isArray(cached?.markets) && cached.markets.length > 0 && Date.now() - Number(cached.ts || 0) < 600_000) {
+          return mergeDynamicPacificaMarkets(BITMAE_MARKETS, cached.markets, cached.prices || []);
+        }
+      } catch {}
+    }
+    return BITMAE_MARKETS;
+  });
+  const marketsRef = useRef(markets);
+  marketsRef.current = markets;
   const [activeMarketId, setActiveMarketId] = useState('SOL-PERP');
   const activeMarket = useMemo(
     () => markets.find((m) => m.id === activeMarketId) || markets[0],
     [markets, activeMarketId]
   );
+  const activeMarketRef = useRef(activeMarket);
+  activeMarketRef.current = activeMarket;
+  const wsBookLiveAtRef = useRef(0);
+  const wsPricesLiveAtRef = useRef(0);
+  const pacificaWsRef = useRef(null);
 
   // Prices & Live Pyth Oracle State (hydrated via 5m SWR cache for instant cold paint)
   const [prices, setPrices] = useState(() => {
@@ -921,8 +941,11 @@ export function BitmaeProvider({ children }) {
   // Poll /api/prices -> direct browser Pyth L1 + OKX + HL fallback (pauses when tab hidden)
   useEffect(() => {
     let active = true;
-    const pullGlobalPrices = async () => {
+    const pullGlobalPrices = async (fromInterval = false) => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      if (fromInterval && isMainnetDrift && Date.now() - wsPricesLiveAtRef.current < 10_000) {
+        return;
+      }
       try {
         let updates = null;
         if (shouldTryApi('prices')) {
@@ -939,7 +962,7 @@ export function BitmaeProvider({ children }) {
           }
         }
         if (!updates) {
-          updates = await fetchGlobalTickerStats(BITMAE_MARKETS, {
+          updates = await fetchGlobalTickerStats(marketsRef.current, {
             solanaRpcUrl: getBrowserMainnetRpcUrl()
           }).catch(() => null);
         }
@@ -977,13 +1000,13 @@ export function BitmaeProvider({ children }) {
         // keep live stream state
       }
     };
-    pullGlobalPrices();
-    const timer = setInterval(pullGlobalPrices, 2500);
+    pullGlobalPrices(false);
+    const timer = setInterval(() => pullGlobalPrices(true), 2500);
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [shouldTryApi, markApiDown, markApiUp, getBrowserMainnetRpcUrl]);
+  }, [shouldTryApi, markApiDown, markApiUp, getBrowserMainnetRpcUrl, isMainnetDrift]);
 
   // Subscribe to Pyth Hermes real-time price & confidence feeds
   useEffect(() => {
@@ -1143,6 +1166,7 @@ export function BitmaeProvider({ children }) {
     let active = true;
     if (lastBookMarketIdRef.current !== activeMarket.id) {
       lastBookMarketIdRef.current = activeMarket.id;
+      wsBookLiveAtRef.current = 0;
       setRecentTrades([]);
       setLiveOrderBook({
         asks: [],
@@ -1156,8 +1180,11 @@ export function BitmaeProvider({ children }) {
       });
     }
 
-    const pullBookAndTrades = async () => {
+    const pullBookAndTrades = async (fromInterval = false) => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      if (fromInterval && isMainnetDrift && activeMarket.pacificaSymbol && Date.now() - wsBookLiveAtRef.current < 5500) {
+        return;
+      }
       try {
         const mid = prices[activeMarket.id]?.price || undefined;
         const midParam = mid ? `&midPrice=${encodeURIComponent(mid)}` : '';
@@ -1206,13 +1233,13 @@ export function BitmaeProvider({ children }) {
       }
     };
 
-    pullBookAndTrades();
-    const timer = setInterval(pullBookAndTrades, 1800);
+    pullBookAndTrades(false);
+    const timer = setInterval(() => pullBookAndTrades(true), 1800);
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [surfaceRoute, accessState.granted, activeView, activeMarket, shouldTryApi, markApiDown, markApiUp]);
+  }, [surfaceRoute, accessState.granted, activeView, activeMarket, isMainnetDrift, shouldTryApi, markApiDown, markApiUp]);
 
   // Poll real Mainnet balances, pool liquidity & on-chain positions (/api/mainnet/* -> direct browser fallback)
   const refreshMainnetState = useCallback(async () => {
@@ -1411,6 +1438,9 @@ export function BitmaeProvider({ children }) {
     getBrowserMainnetRpcUrl
   ]);
 
+  const refreshMainnetStateRef = useRef(refreshMainnetState);
+  refreshMainnetStateRef.current = refreshMainnetState;
+
   useEffect(() => {
     if (surfaceRoute !== 'app' || !accessState.granted) return undefined;
     refreshMainnetState();
@@ -1433,6 +1463,370 @@ export function BitmaeProvider({ children }) {
       }
     };
   }, [surfaceRoute, accessState.granted, refreshMainnetState]);
+
+  // Dynamic Perpetual Market Auto-Discovery (/api/mainnet/pacifica/info -> live 80+ markets)
+  useEffect(() => {
+    if (surfaceRoute !== 'app' || !accessState.granted || !shouldTryApi('mainnet')) return undefined;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/mainnet/pacifica/info').catch(() => null);
+        const ct = res?.headers?.get?.('content-type') || '';
+        if (!res?.ok || !ct.includes('application/json')) return;
+        const json = await res.json();
+        if (cancelled || !Array.isArray(json?.markets) || json.markets.length === 0) return;
+        const infoSpecs = json.markets;
+        const infoPrices = Array.isArray(json.prices) ? json.prices : [];
+
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(
+              'bitmae_pacifica_specs_v1',
+              JSON.stringify({ ts: Date.now(), markets: infoSpecs, prices: infoPrices })
+            );
+          }
+        } catch {}
+
+        const mergedMainnet = mergeDynamicPacificaMarkets(BITMAE_MARKETS, infoSpecs, infoPrices);
+        const baseIds = new Set(BITMAE_MARKETS.map((b) => b.id));
+        setMarkets((prev) => {
+          const customDeployed = prev.filter(
+            (m) => m.deployedOnChain || (!baseIds.has(m.id) && !m.dynamicDiscovered)
+          );
+          return [...mergedMainnet, ...customDeployed];
+        });
+
+        if (infoPrices.length > 0) {
+          const byPacSym = new Map();
+          for (const m of mergedMainnet) {
+            if (m.pacificaSymbol) byPacSym.set(String(m.pacificaSymbol).toUpperCase(), m);
+          }
+          const now = Date.now();
+          setPrices((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            for (const row of infoPrices) {
+              const sym = String(row?.symbol || '').trim().toUpperCase();
+              const m = byPacSym.get(sym);
+              if (!m) continue;
+              const div = Number(m.pacificaPriceDivisor || 1);
+              const mark = Number(row.mark || row.mid || 0) / div;
+              if (!Number.isFinite(mark) || mark <= 0) continue;
+              const cur = next[m.id] || {};
+              if (cur.price > 0) continue;
+              const oracle = Number(row.oracle || 0) / div;
+              const prevPx = Number(row.yesterday_price || 0) / div;
+              const chg = prevPx > 0 ? ((mark - prevPx) / prevPx) * 100 : null;
+              next[m.id] = {
+                ...cur,
+                price: mark,
+                oraclePrice: oracle > 0 ? oracle : mark,
+                oracleConf: mark * 0.00025,
+                confBps: 2.5,
+                change24h: Number.isFinite(chg) ? chg : cur.change24h ?? 0,
+                volume24h: Number.isFinite(Number(row.volume_24h)) ? Number(row.volume_24h) : cur.volume24h ?? m.vol24hSeed,
+                openInterestUsd: Number.isFinite(Number(row.open_interest)) ? Number(row.open_interest) * mark * div : cur.openInterestUsd ?? m.oiUsdSeed,
+                fundingRate1h: Number.isFinite(Number(row.funding)) ? Number(row.funding) : cur.fundingRate1h ?? 0,
+                publishTime: now,
+                loading: false,
+                priceSource: 'Mainnet Book'
+              };
+              changed = true;
+            }
+            return changed ? next : prev;
+          });
+        }
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [surfaceRoute, accessState.granted, shouldTryApi]);
+
+  // Live Cross-Margin WebSocket Streaming (`prices`, `book`, `trades`, `account_positions`, `account_info`, `account_order_updates`)
+  useEffect(() => {
+    if (surfaceRoute !== 'app' || !accessState.granted || !isMainnetDrift) {
+      if (pacificaWsRef.current) {
+        pacificaWsRef.current.close();
+        pacificaWsRef.current = null;
+      }
+      wsBookLiveAtRef.current = 0;
+      wsPricesLiveAtRef.current = 0;
+      return undefined;
+    }
+
+    let cancelled = false;
+    let client = null;
+    let orderRefreshTimer = null;
+
+    const findMarketByPacSym = (rawSym) => {
+      const clean = String(rawSym || '').trim().toUpperCase();
+      if (!clean) return null;
+      return (
+        marketsRef.current.find(
+          (m) => String(m.pacificaSymbol || '').toUpperCase() === clean || m.symbol === clean
+        ) ||
+        getPacificaMarketBySymbol(rawSym) ||
+        resolveDynamicMarket(rawSym, marketsRef.current)
+      );
+    };
+
+    import('../lib/pacificaWs')
+      .then(({ createPacificaWsClient }) => {
+        if (cancelled) return;
+        client = createPacificaWsClient({
+          onPrices: (rows) => {
+            const now = Date.now();
+            wsPricesLiveAtRef.current = now;
+            setPrices((prev) => {
+              let changed = false;
+              const next = { ...prev };
+              for (const r of rows) {
+                const m = findMarketByPacSym(r?.symbol);
+                if (!m) continue;
+                const div = Number(m.pacificaPriceDivisor || 1);
+                const mark = Number(r.mark || r.mid || 0) / div;
+                if (!Number.isFinite(mark) || mark <= 0) continue;
+                const cur = next[m.id] || {};
+                const oracle = Number(r.oracle || 0) / div;
+                const prevPx = Number(r.yesterday_price || 0) / div;
+                const chg = prevPx > 0 ? ((mark - prevPx) / prevPx) * 100 : null;
+                const funding = Number.isFinite(Number(r.funding)) ? Number(r.funding) : cur.fundingRate1h;
+                const oiUsd = Number.isFinite(Number(r.open_interest)) ? Number(r.open_interest) * mark * div : cur.openInterestUsd;
+                const volUsd = Number.isFinite(Number(r.volume_24h)) && Number(r.volume_24h) > 0
+                  ? Number(r.volume_24h)
+                  : cur.volume24h;
+                next[m.id] = {
+                  ...cur,
+                  price: mark,
+                  oraclePrice: oracle > 0 ? oracle : mark,
+                  oracleConf: cur.oracleConf || mark * 0.00025,
+                  confBps: cur.confBps || 2.5,
+                  ...(Number.isFinite(chg) ? { change24h: chg } : {}),
+                  ...(Number.isFinite(funding) ? { fundingRate1h: funding } : {}),
+                  ...(Number.isFinite(oiUsd) && oiUsd > 0 ? { openInterestUsd: oiUsd } : {}),
+                  ...(Number.isFinite(volUsd) && volUsd > 0 ? { volume24h: volUsd } : {}),
+                  publishTime: now,
+                  ageMs: 0,
+                  loading: false,
+                  priceSource: 'Live Stream'
+                };
+                changed = true;
+              }
+              return changed ? next : prev;
+            });
+          },
+          onBook: (data) => {
+            const curM = activeMarketRef.current;
+            if (!curM?.pacificaSymbol || activeViewRef.current !== 'trade') return;
+            if (String(data?.s || '').toUpperCase() !== String(curM.pacificaSymbol).toUpperCase()) return;
+            const rawBids = Array.isArray(data?.l?.[0]) ? data.l[0] : [];
+            const rawAsks = Array.isArray(data?.l?.[1]) ? data.l[1] : [];
+            if (rawBids.length === 0 && rawAsks.length === 0) return;
+
+            const div = Number(curM.pacificaPriceDivisor || 1);
+            const szDec = Math.max(0, Math.min(8, Number(curM.szDecimals ?? 2)));
+            const parsedAsks = rawAsks
+              .map((l) => ({ price: Number(l.p) / div, size: Number(l.a) * div, count: Number(l.n || 1) }))
+              .filter((x) => Number.isFinite(x.price) && x.price > 0 && Number.isFinite(x.size) && x.size > 0)
+              .sort((a, b) => a.price - b.price)
+              .slice(0, 16);
+            const parsedBids = rawBids
+              .map((l) => ({ price: Number(l.p) / div, size: Number(l.a) * div, count: Number(l.n || 1) }))
+              .filter((x) => Number.isFinite(x.price) && x.price > 0 && Number.isFinite(x.size) && x.size > 0)
+              .sort((a, b) => b.price - a.price)
+              .slice(0, 16);
+
+            if (parsedAsks.length === 0 && parsedBids.length === 0) return;
+
+            let askCum = 0;
+            const asksAsc = parsedAsks.map((lvl) => {
+              const sz = Number(lvl.size.toFixed(szDec));
+              askCum += sz;
+              return {
+                price: lvl.price,
+                size: sz,
+                sizeUsd: sz * lvl.price,
+                total: askCum,
+                totalUsd: askCum * lvl.price,
+                count: lvl.count,
+                isPropAmm: false
+              };
+            });
+            let bidCum = 0;
+            const bids = parsedBids.map((lvl) => {
+              const sz = Number(lvl.size.toFixed(szDec));
+              bidCum += sz;
+              return {
+                price: lvl.price,
+                size: sz,
+                sizeUsd: sz * lvl.price,
+                total: bidCum,
+                totalUsd: bidCum * lvl.price,
+                count: lvl.count,
+                isPropAmm: false
+              };
+            });
+
+            const bestAsk = asksAsc[0]?.price || 0;
+            const bestBid = bids[0]?.price || 0;
+            const mid = bestAsk > 0 && bestBid > 0 ? (bestAsk + bestBid) / 2 : bestAsk || bestBid || 0;
+            const spread = bestAsk > 0 && bestBid > 0 ? Math.max(0, bestAsk - bestBid) : 0;
+            const spreadPct = mid > 0 ? (spread / mid) * 100 : 0;
+            const totalBook = bidCum + askCum;
+            const bidRatioPct = totalBook > 0 ? Math.round((bidCum / totalBook) * 100) : 50;
+
+            wsBookLiveAtRef.current = Date.now();
+            setLiveOrderBook({
+              asks: asksAsc.slice().reverse(),
+              bids,
+              spread,
+              spreadPct,
+              bidRatioPct,
+              askRatioPct: 100 - bidRatioPct,
+              source: 'Live Stream',
+              live: asksAsc.length > 0 && bids.length > 0,
+              ts: Date.now(),
+              loading: false
+            });
+          },
+          onTrades: (rows) => {
+            const curM = activeMarketRef.current;
+            if (!curM?.pacificaSymbol || activeViewRef.current !== 'trade') return;
+            const targetSym = String(curM.pacificaSymbol).toUpperCase();
+            const div = Number(curM.pacificaPriceDivisor || 1);
+            const incoming = [];
+            for (const r of rows) {
+              if (String(r?.s || '').toUpperCase() !== targetSym) continue;
+              const px = Number(r?.p || 0) / div;
+              const sz = Number(r?.a || 0) * div;
+              if (!Number.isFinite(px) || px <= 0 || !Number.isFinite(sz) || sz <= 0) continue;
+              const dir = String(r?.d || '').toLowerCase();
+              const isSell = dir.includes('short') || dir === 'ask';
+              incoming.push({
+                id: String(r?.h ?? `${r?.t}-${px}-${sz}`),
+                price: px,
+                size: sz,
+                sizeUsd: px * sz,
+                side: isSell ? 'SELL' : 'BUY',
+                isBuyerMaker: isSell,
+                ts: Number(r?.t || Date.now()),
+                source: 'Live Stream'
+              });
+            }
+            if (incoming.length === 0) return;
+            setRecentTrades((prev) => {
+              const seen = new Set();
+              const merged = [];
+              for (const item of [...incoming.reverse(), ...prev]) {
+                if (seen.has(item.id)) continue;
+                seen.add(item.id);
+                merged.push(item);
+                if (merged.length >= 30) break;
+              }
+              return merged;
+            });
+          },
+          onAccountPositions: (rows) => {
+            const mapped = [];
+            for (const pos of rows) {
+              const rawSym = String(pos?.s || '').trim();
+              const m = findMarketByPacSym(rawSym);
+              const marketId = m?.id || `${rawSym.toUpperCase().replace(/^K/, '')}-PERP`;
+              const div = Number(m?.pacificaPriceDivisor || 1);
+              const rawAmt = Math.abs(Number(pos?.a || 0));
+              if (!Number.isFinite(rawAmt) || rawAmt <= 0) continue;
+              const entryPrice = Number(pos?.p || 0) > 0 ? Number(pos.p) / div : 0;
+              const liqPrice = Number(pos?.l || 0) > 0 ? Number(pos.l) / div : 0;
+              const isLong = String(pos?.d || '').toLowerCase() !== 'ask';
+              const sizeBase = rawAmt * div;
+              const notionalUsd = sizeBase * entryPrice;
+              const marginUsd = Number(pos?.m || 0) > 0
+                ? Number(pos.m)
+                : notionalUsd / Math.max(1, Number(m?.pacificaMaxLeverage || 10));
+              mapped.push({
+                id: `pac-${rawSym}-${isLong ? 'long' : 'short'}`,
+                marketId,
+                pair: m?.pair || marketId,
+                pacificaSymbol: rawSym,
+                side: isLong ? 'LONG' : 'SHORT',
+                size: sizeBase,
+                entryPrice,
+                markPrice: entryPrice,
+                liqPrice,
+                leverage: marginUsd > 0 ? Number((notionalUsd / marginUsd).toFixed(2)) : (m?.pacificaMaxLeverage || 10),
+                notionalUsd,
+                marginUsd,
+                unrealizedPnl: 0,
+                fundingPaidUsd: Number(pos?.f || 0),
+                isolated: Boolean(pos?.i),
+                openedAt: Number(pos?.t || Date.now())
+              });
+            }
+            setDriftAccount((prev) => ({
+              ...prev,
+              userExists: true,
+              positions: mapped,
+              fetchedAt: Date.now()
+            }));
+          },
+          onAccountInfo: (data) => {
+            const balanceUsd = Number(data?.b || 0);
+            const equity = Number(data?.ae ?? balanceUsd);
+            const availableToSpend = Number(data?.as ?? data?.aw ?? equity);
+            const availableToWithdraw = Number(data?.aw ?? availableToSpend);
+            const marginUsed = Number(data?.mu || 0);
+            const mmrUsd = Number(data?.cm || 0);
+            setDriftAccount((prev) => ({
+              ...prev,
+              userExists: true,
+              collateral: {
+                ...prev.collateral,
+                USDC: Math.max(0, Number(balanceUsd.toFixed(6)))
+              },
+              margin: {
+                ...prev.margin,
+                equity: Math.max(0, equity),
+                availableBalance: Math.max(0, availableToSpend),
+                availableToWithdraw: Math.max(0, availableToWithdraw),
+                initialMarginRequirement: Math.max(0, marginUsed),
+                maintenanceMarginRequirement: Math.max(0, mmrUsd),
+                unrealizedPnl: equity - balanceUsd,
+                marginRatio: equity > 0 ? Math.max(0, (equity - mmrUsd) / equity) : 1
+              },
+              fetchedAt: Date.now()
+            }));
+          },
+          onAccountOrderUpdate: () => {
+            if (orderRefreshTimer) clearTimeout(orderRefreshTimer);
+            orderRefreshTimer = setTimeout(() => {
+              refreshMainnetStateRef.current?.();
+            }, 400);
+          }
+        });
+        pacificaWsRef.current = client;
+        client.setMarketSymbol(activeViewRef.current === 'trade' ? activeMarketRef.current?.pacificaSymbol || '' : '');
+        if (wallet.isConnected && wallet.type === 'extension' && wallet.address) {
+          client.setAccount(wallet.address);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      if (orderRefreshTimer) clearTimeout(orderRefreshTimer);
+      if (client) client.close();
+      if (pacificaWsRef.current === client) pacificaWsRef.current = null;
+    };
+  }, [surfaceRoute, accessState.granted, isMainnetDrift]);
+
+  // Keep active WS symbol & wallet subscription synced cleanly without tearing down connection
+  useEffect(() => {
+    const client = pacificaWsRef.current;
+    if (!client) return;
+    client.setMarketSymbol(activeView === 'trade' ? activeMarket?.pacificaSymbol || '' : '');
+    client.setAccount(wallet.isConnected && wallet.type === 'extension' ? wallet.address : '');
+  }, [activeView, activeMarket?.pacificaSymbol, wallet.isConnected, wallet.type, wallet.address]);
 
   const trackMainnetConfirmation = useCallback(
     (signature, actionLabel = 'Order') => {
@@ -1795,11 +2189,17 @@ export function BitmaeProvider({ children }) {
   );
 
   const disconnectWallet = useCallback(() => {
+    const prevAddr = wallet.address;
     setWallet({ isConnected: false, address: '', name: '', type: '', signer: null });
     setSessionKey((s) => ({ ...s, active: false, signer: null }));
     setIsDelegatedEr(false);
+    if (prevAddr) {
+      import('../lib/pacificaEngine')
+        .then((m) => m.clearLocalPacificaAgentKey?.(prevAddr))
+        .catch(() => {});
+    }
     pushToast('Wallet Disconnected', '');
-  }, [pushToast]);
+  }, [wallet.address, pushToast]);
 
   const executeInstructionWithMode = useCallback(
     async ({ ix = null, ixs = null, cu, useEr = false, signerOverride = null }) => {
@@ -2683,6 +3083,9 @@ export function BitmaeProvider({ children }) {
       tif = 'Gtc',
       sizeBase,
       limitPrice = 0,
+      stopPrice = 0,
+      triggerPriceType = 'mark_price',
+      twapDurationSec = 300,
       leverage = activeMarketLeverage.leverage,
       isCross = activeMarketLeverage.isCross,
       reduceOnly = false,
@@ -2783,27 +3186,70 @@ export function BitmaeProvider({ children }) {
             syncedLevRef.current[market.id] = cleanLev;
           }
           const builderParams = resolveBuilderOrderParams(driftAccount.builderStatus, platformConfigRef.current);
-          const res = await pac.pacificaPlaceOrder({
-            wallet,
-            market,
-            isLong,
-            orderType,
-            sizeBase: cleanSize,
-            limitPrice: limitPrice ? Number(limitPrice) : mark,
-            reduceOnly,
-            tif,
-            slippageBps,
-            tpPrice: tpPrice ? Number(tpPrice) : 0,
-            slPrice: slPrice ? Number(slPrice) : 0,
-            useDelegate: mainnetDelegate.active,
-            ...builderParams
-          });
+          const normType = String(orderType || 'Market').toUpperCase();
+          let res;
+          let instructionName = 'PlaceMarketOrder';
+          let toastDesc = 'Filled on Mainnet Cross-Margin Book';
+
+          if (normType === 'STOP') {
+            res = await pac.pacificaCreateStopOrder({
+              wallet,
+              market,
+              isLong,
+              sizeBase: cleanSize,
+              stopPrice: Number(stopPrice || 0),
+              limitPrice: Number(limitPrice || 0),
+              triggerPriceType,
+              reduceOnly,
+              useDelegate: mainnetDelegate.active,
+              ...builderParams
+            });
+            instructionName = 'PlaceStopOrder';
+            toastDesc = limitPrice > 0
+              ? `Stop-Limit armed @ $${Number(stopPrice).toLocaleString()}`
+              : `Stop-Market armed @ $${Number(stopPrice).toLocaleString()}`;
+          } else if (normType === 'TWAP') {
+            res = await pac.pacificaCreateTwapOrder({
+              wallet,
+              market,
+              isLong,
+              sizeBase: cleanSize,
+              durationSec: Number(twapDurationSec || 300),
+              slippageBps,
+              reduceOnly,
+              useDelegate: mainnetDelegate.active,
+              ...builderParams
+            });
+            instructionName = 'PlaceTwapOrder';
+            toastDesc = `TWAP active over ${Math.max(1, Math.round(Number(twapDurationSec || 300) / 60))}m`;
+          } else {
+            res = await pac.pacificaPlaceOrder({
+              wallet,
+              market,
+              isLong,
+              orderType,
+              sizeBase: cleanSize,
+              limitPrice: limitPrice ? Number(limitPrice) : mark,
+              reduceOnly,
+              tif,
+              slippageBps,
+              tpPrice: tpPrice ? Number(tpPrice) : 0,
+              slPrice: slPrice ? Number(slPrice) : 0,
+              useDelegate: mainnetDelegate.active,
+              ...builderParams
+            });
+            if (normType === 'LIMIT') {
+              instructionName = 'PlaceLimitOrder';
+              toastDesc = 'Limit order resting on Cross-Margin Book';
+            }
+          }
+
           const latencyMs = Math.max(1, Math.round(performance.now() - t0));
-          const ordId = String(res?.data?.order_id || `ord-${Date.now()}`);
+          const ordId = String(res?.data?.order_id || res?.response?.order_id || `ord-${Date.now()}`);
           setExecutionLog((prev) => [
             {
               id: ordId,
-              instruction: orderType === 'Limit' ? 'PlaceLimitOrder' : 'PlaceMarketOrder',
+              instruction: instructionName,
               market: market.pair,
               side: isLong ? 'LONG' : 'SHORT',
               lane: 'Cross-Margin Book',
@@ -2820,7 +3266,7 @@ export function BitmaeProvider({ children }) {
           ]);
           pushToast(
             `${isLong ? 'Long' : 'Short'} ${formatPairText(market)} Submitted`,
-            orderType === 'Limit' ? 'Limit order resting on Cross-Margin Book' : 'Filled on Mainnet Cross-Margin Book',
+            toastDesc,
             'success'
           );
           mainnetHistoryFetchedRef.current = 0;
@@ -3247,17 +3693,24 @@ export function BitmaeProvider({ children }) {
         try {
           driftLoadedRef.current = true;
           const pac = await import('../lib/pacificaEngine');
-          await pac.pacificaCancelOrder({
+          const cancelParams = {
             wallet,
             market: m,
             orderId: order.orderId ?? order.id,
             clientOrderId: order.clientOrderId,
             useDelegate: mainnetDelegate.active
-          });
+          };
+          if (order.isTwap || order.type === 'TWAP') {
+            await pac.pacificaCancelTwapOrder(cancelParams);
+          } else if (order.isStopOrder || order.type === 'STOP' || order.type === 'STOP_LIMIT') {
+            await pac.pacificaCancelStopOrder(cancelParams);
+          } else {
+            await pac.pacificaCancelOrder(cancelParams);
+          }
           setExecutionLog((prev) => [
             {
               id: `cancel-${Date.now()}`,
-              instruction: 'CancelOrder',
+              instruction: order.isTwap ? 'CancelTwapOrder' : order.isStopOrder ? 'CancelStopOrder' : 'CancelOrder',
               market: m.pair,
               side: `#${order.id}`,
               lane: 'Cross-Margin Book',
@@ -3325,6 +3778,56 @@ export function BitmaeProvider({ children }) {
       }
     },
     [isMainnetDrift, getBrowserMainnetRpcUrl, refreshMainnetState, markets, activeMarket, wallet, sessionKey, executionLane, isDelegatedEr, networkStats.slot, networkStats.priorityMicroLamports, mainnetDelegate.active, executeInstructionWithMode, pushToast]
+  );
+
+  const editOrder = useCallback(
+    async ({ order, price, sizeBase = null }) => {
+      if (!order || !isMainnetDrift) return false;
+      if (!wallet.isConnected || wallet.type !== 'extension') {
+        setIsConnectModalOpen(true);
+        return false;
+      }
+      const m = markets.find((mk) => mk.id === order.marketId) || activeMarket;
+      try {
+        driftLoadedRef.current = true;
+        const pac = await import('../lib/pacificaEngine');
+        const res = await pac.pacificaEditOrder({
+          wallet,
+          market: m,
+          orderId: order.orderId ?? order.id,
+          clientOrderId: order.clientOrderId,
+          price: Number(price),
+          sizeBase: sizeBase ? Number(sizeBase) : null,
+          useDelegate: mainnetDelegate.active
+        });
+        const newId = String(res?.data?.order_id || res?.response?.order_id || order.id);
+        setExecutionLog((prev) => [
+          {
+            id: `edit-${Date.now()}`,
+            instruction: 'EditOrder',
+            market: m.pair,
+            side: `$${Number(price)}`,
+            lane: 'Cross-Margin Book',
+            mode: 'Post-Only Replace',
+            cu: 0,
+            slot: networkStats.slot,
+            latencyMs: 110,
+            bytes: 0,
+            signature: newId,
+            explorerUrl: '',
+            time: Date.now()
+          },
+          ...prev.slice(0, 49)
+        ]);
+        pushToast('Order Edited', `${m.pair} updated to $${price} (Post-Only)`, 'success');
+        await refreshMainnetState();
+        return true;
+      } catch (err) {
+        pushToast('Edit Order Failed', formatUserError(err), 'error');
+        return false;
+      }
+    },
+    [isMainnetDrift, wallet, markets, activeMarket, mainnetDelegate.active, networkStats.slot, refreshMainnetState, pushToast]
   );
 
   const cancelAllOrders = useCallback(async () => {
@@ -3781,8 +4284,9 @@ export function BitmaeProvider({ children }) {
         ...o,
         isLong: o.side === 'LONG',
         sizeBase: Number(o.size || 0),
-        tif: o.postOnly ? 'ALO' : o.type === 'TP' || o.type === 'SL' ? o.type : 'GTC',
-        price: Number(o.price || o.triggerPrice || 0)
+        tif: o.tif || (o.postOnly ? 'ALO' : o.type === 'TP' || o.type === 'SL' ? o.type : 'GTC'),
+        price: Number(o.price || 0),
+        triggerPrice: Number(o.triggerPrice || 0)
       }));
     }
     if (isMainnetJupiter) return [];
@@ -3905,6 +4409,7 @@ export function BitmaeProvider({ children }) {
       updateMarketLeverage,
       updateMarketMarginMode,
       placeOrder,
+      editOrder,
       cancelOrder,
       cancelAllOrders,
       closePosition,
@@ -4023,6 +4528,7 @@ export function BitmaeProvider({ children }) {
       updateMarketLeverage,
       updateMarketMarginMode,
       placeOrder,
+      editOrder,
       cancelOrder,
       cancelAllOrders,
       closePosition,

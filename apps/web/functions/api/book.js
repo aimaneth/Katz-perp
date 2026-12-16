@@ -1,7 +1,7 @@
 import { handleBookGet } from '../../server/apiHandlers.js';
 
 export async function onRequest(context) {
-  const { request } = context;
+  const { request, env } = context;
   const origin = new URL(request.url).origin;
   if (request.method === 'OPTIONS') {
     return new Response(null, {
@@ -13,6 +13,6 @@ export async function onRequest(context) {
       }
     });
   }
-  const out = await handleBookGet(request.url, origin);
+  const out = await handleBookGet(request.url, origin, env);
   return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
 }

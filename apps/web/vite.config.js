@@ -63,6 +63,16 @@ export default defineConfig({
           ) {
             return 'solana-vendor';
           }
+          if (
+            id.includes('node_modules/react/') ||
+            id.includes('node_modules/react-dom/') ||
+            id.includes('node_modules/scheduler/')
+          ) {
+            return 'react-vendor';
+          }
+          if (id.includes('packages/bitmae-sdk') || id.includes('node_modules/@bitmae/sdk')) {
+            return 'sdk-vendor';
+          }
           if (id.includes('lightweight-charts')) {
             return 'charts-vendor';
           }

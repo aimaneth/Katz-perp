@@ -138,21 +138,21 @@ export function bitmaeApiVitePlugin() {
         }
 
         if (urlPath === '/api/candles') {
-          const out = await handleCandlesGet(req.url, origin);
+          const out = await handleCandlesGet(req.url, origin, resolvedEnv);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
         }
 
         if (urlPath === '/api/book') {
-          const out = await handleBookGet(req.url, origin);
+          const out = await handleBookGet(req.url, origin, resolvedEnv);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;
         }
 
         if (urlPath === '/api/trades') {
-          const out = await handleTradesGet(req.url, origin);
+          const out = await handleTradesGet(req.url, origin, resolvedEnv);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;

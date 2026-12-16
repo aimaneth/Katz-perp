@@ -1,6 +1,7 @@
 import {
   base58ToBytes,
   fetchPacificaAccountSnapshot,
+  fetchPacificaBuilderHistory,
   fetchPacificaUserHistory,
   findMarket,
   findSpotToken,
@@ -3624,4 +3625,102 @@ export async function adminManageInviteAccess(env = {}, { actor = '', action = '
   }
 
   throw makeHttpError(`Unsupported invite access action: ${cleanAction || 'unknown'}`, 400);
+}
+
+/**
+ * Periodically syncs stale leaderboard traders and active builder-attributed wallets into D1.
+ */
+export async function runScheduledLeaderboardSync(
+  env = {},
+  { maxWallets = 12, staleMs = 900_000 } = {}
+) {
+  const safeMax = Math.max(1, Math.min(30, Number(maxWallets || 12)));
+  const safeStaleMs = Math.max(0, Number(staleMs ?? 900_000));
+  const cutoff = Date.now() - safeStaleMs;
+  const candidates = [];
+  const seen = new Set();
+
+  const addCandidate = (w) => {
+    const clean = String(w || '').trim();
+    if (!clean || seen.has(clean) || !isValidSolanaPubkey(clean)) return;
+    seen.add(clean);
+    candidates.push(clean);
+  };
+
+  try {
+    const cfg = await getPlatformConfig(env);
+    if (cfg?.builderCode) {
+      const builderHist = await fetchPacificaBuilderHistory(cfg.builderCode, {
+        limit: 100,
+        apiUrl: env?.PACIFICA_API_URL,
+        apiKey: env?.PACIFICA_API_KEY,
+        timeoutMs: 4000
+      }).catch(() => null);
+      for (const tr of builderHist?.recentTrades || []) {
+        addCandidate(tr?.account);
+        if (candidates.length >= safeMax) break;
+      }
+    }
+
+    if (candidates.length < safeMax) {
+      const db = getDb(env);
+      if (db) {
+        await ensureD1Schema(db);
+        const traderRes = await db
+          .prepare('SELECT wallet FROM trader_stats WHERE last_synced_at <= ? ORDER BY last_synced_at ASC LIMIT ?')
+          .bind(cutoff, safeMax)
+          .all();
+        for (const r of traderRes?.results || []) {
+          addCandidate(r?.wallet);
+          if (candidates.length >= safeMax) break;
+        }
+        if (candidates.length < safeMax) {
+          const refRes = await db.prepare('SELECT referee_wallet FROM referrals LIMIT ?').bind(safeMax).all();
+          for (const r of refRes?.results || []) {
+            addCandidate(r?.referee_wallet);
+            if (candidates.length >= safeMax) break;
+          }
+        }
+      } else {
+        const staleMem = Array.from(memoryStore.traders.values())
+          .filter((r) => Number(r?.last_synced_at || 0) <= cutoff)
+          .sort((a, b) => Number(a?.last_synced_at || 0) - Number(b?.last_synced_at || 0));
+        for (const r of staleMem) {
+          addCandidate(r?.wallet);
+          if (candidates.length >= safeMax) break;
+        }
+        if (candidates.length < safeMax) {
+          for (const r of memoryStore.referrals.values()) {
+            addCandidate(r?.referee_wallet);
+            if (candidates.length >= safeMax) break;
+          }
+        }
+      }
+    }
+
+    let syncedCount = 0;
+    for (const w of candidates.slice(0, safeMax)) {
+      try {
+        await syncTraderStats(env, { wallet: w });
+        syncedCount++;
+      } catch {
+        // Isolate per-wallet failures so one upstream glitch doesn't abort the cron run
+      }
+    }
+
+    return {
+      ok: true,
+      syncedCount,
+      checkedWallets: candidates.length,
+      skipped: candidates.length === 0
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      syncedCount: 0,
+      checkedWallets: candidates.length,
+      skipped: true,
+      error: String(err?.message || err)
+    };
+  }
 }
