@@ -3449,3 +3449,45 @@ test('24. Scaled order ladder, Spot swap history + cost basis, CSV export & GET 
     globalThis.fetch = origFetch;
   }
 });
+
+test('25. Waitlist CSV export formats all fields cleanly and neutralizes spreadsheet formulas', async () => {
+  const { buildWaitlistCsv } = await import('../src/lib/csvExport.js');
+  const csv = buildWaitlistCsv([
+    {
+      position: 1,
+      email: 'desk@fund.xyz',
+      twitterHandle: '@desk_trader',
+      wallet: 'E371iq7MxaV4k6byr731JgWK1nQu6Cu7Dfv5ZMUD5GjE',
+      role: 'Market Maker',
+      monthlyVolumeBand: '$100M',
+      primaryVenue: 'Hyperliquid',
+      priorityScore: 220,
+      referralsCount: 4,
+      referralCode: 'BM-DESK01',
+      referredByCode: 'BM-ROOT',
+      status: 'approved',
+      assignedInviteCode: 'BITMAE-PRIME-001',
+      createdAt: 1_700_000_000_000
+    },
+    {
+      position: 2,
+      email: 'test@example.com',
+      twitterHandle: '=HYPERLINK("bad")',
+      wallet: '',
+      role: 'Trader',
+      monthlyVolumeBand: '$100K',
+      primaryVenue: 'Other',
+      priorityScore: 40,
+      referralsCount: 0,
+      referralCode: 'BM-TEST02',
+      referredByCode: '',
+      status: 'queued',
+      assignedInviteCode: '',
+      createdAt: 1_700_000_100_000
+    }
+  ]);
+
+  assert.match(csv, /^Position,Email,Twitter_Handle,Wallet,Role,Monthly_Volume_Band/);
+  assert.match(csv, /1,desk@fund\.xyz,'@desk_trader,E371iq7MxaV4k6byr731JgWK1nQu6Cu7Dfv5ZMUD5GjE,Market Maker,\$100M,Hyperliquid,220,4,BM-DESK01,BM-ROOT,approved,BITMAE-PRIME-001/);
+  assert.match(csv, /'=HYPERLINK/);
+});

@@ -96,6 +96,42 @@ export function buildSpotSwapsCsv(swaps = []) {
   return toCsvLines(headers, rows);
 }
 
+export function buildWaitlistCsv(applicants = []) {
+  const headers = [
+    'Position',
+    'Email',
+    'Twitter_Handle',
+    'Wallet',
+    'Role',
+    'Monthly_Volume_Band',
+    'Primary_Venue',
+    'Priority_Score',
+    'Referrals_Count',
+    'Referral_Code',
+    'Referred_By',
+    'Status',
+    'Assigned_Invite_Code',
+    'Joined_UTC'
+  ];
+  const rows = (Array.isArray(applicants) ? applicants : []).filter(Boolean).map((a, idx) => [
+    Number(a.position ?? idx + 1),
+    String(a.email || ''),
+    String(a.twitterHandle || ''),
+    String(a.wallet || ''),
+    String(a.role || ''),
+    String(a.monthlyVolumeBand || ''),
+    String(a.primaryVenue || ''),
+    Number(a.priorityScore || 0),
+    Number(a.referralsCount || 0),
+    String(a.referralCode || ''),
+    String(a.referredByCode || ''),
+    String(a.status || ''),
+    String(a.assignedInviteCode || ''),
+    a.createdAt ? new Date(Number(a.createdAt)).toISOString() : ''
+  ]);
+  return toCsvLines(headers, rows);
+}
+
 export function downloadCsvFile(csvText, filename = 'bitmae-export.csv') {
   if (!csvText || typeof document === 'undefined' || typeof Blob === 'undefined') return false;
   const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });

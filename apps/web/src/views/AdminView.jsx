@@ -10,6 +10,7 @@ import {
   saveCompliancePolicySigned
 } from '../lib/platformApi';
 import { signAndSendWithWallet } from '../lib/walletStandard';
+import { buildWaitlistCsv, downloadCsvFile } from '../lib/csvExport';
 import { formatCompactUsd } from '../lib/format';
 import { formatUserError } from '../lib/errors';
 import {
@@ -19,6 +20,7 @@ import {
   Coins,
   Copy,
   Database,
+  Download,
   ExternalLink,
   KeyRound,
   LayoutDashboard,
@@ -28,6 +30,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   Settings,
   ShieldCheck,
   Unlock,
@@ -80,6 +83,8 @@ export const AdminView = () => {
   const [newInviteMaxUses, setNewInviteMaxUses] = useState('5');
   const [newInviteNote, setNewInviteNote] = useState('');
   const [busyWaitlistAction, setBusyWaitlistAction] = useState('');
+  const [waitlistSearch, setWaitlistSearch] = useState('');
+  const [waitlistStatusFilter, setWaitlistStatusFilter] = useState('all');
 
   // Fee & Revenue Governance state
   const [builderCode, setBuilderCode] = useState(platformConfig.builderCode || '');
@@ -383,6 +388,37 @@ export const AdminView = () => {
     () => (waitlistData?.applicants || []).filter((a) => a.status === 'queued').length,
     [waitlistData]
   );
+
+  const waitlistStatusCounts = useMemo(() => {
+    const list = waitlistData?.applicants || [];
+    let queued = 0;
+    let approved = 0;
+    let rejected = 0;
+    for (const a of list) {
+      if (a.status === 'approved') approved++;
+      else if (a.status === 'rejected') rejected++;
+      else queued++;
+    }
+    return { all: list.length, queued, approved, rejected };
+  }, [waitlistData]);
+
+  const filteredApplicants = useMemo(() => {
+    const list = waitlistData?.applicants || [];
+    const q = waitlistSearch.trim().toLowerCase();
+    return list.filter((a) => {
+      if (waitlistStatusFilter !== 'all' && a.status !== waitlistStatusFilter) return false;
+      if (!q) return true;
+      return (
+        String(a.email || '').toLowerCase().includes(q) ||
+        String(a.twitterHandle || '').toLowerCase().includes(q) ||
+        String(a.wallet || '').toLowerCase().includes(q) ||
+        String(a.role || '').toLowerCase().includes(q) ||
+        String(a.primaryVenue || '').toLowerCase().includes(q) ||
+        String(a.referralCode || '').toLowerCase().includes(q) ||
+        String(a.assignedInviteCode || '').toLowerCase().includes(q)
+      );
+    });
+  }, [waitlistData, waitlistSearch, waitlistStatusFilter]);
 
   const copyText = async (label, value) => {
     if (!value) return;
@@ -1309,9 +1345,9 @@ export const AdminView = () => {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Issue Invite Code + Codes Inventory */}
-              <div className="lg:col-span-5 space-y-3">
-                <div className="bitmae-surface rounded-xl p-4 space-y-3">
+              {/* Issue Invite Code */}
+              <div className="lg:col-span-5">
+                <div className="bitmae-surface rounded-xl p-4 space-y-3 h-full">
                   <div className="text-xs font-bold text-white flex items-center gap-1.5">
                     <Plus className="w-3.5 h-3.5 text-zinc-300" />
                     <span>Create Invite Code</span>
@@ -1380,14 +1416,17 @@ export const AdminView = () => {
                     {busyWaitlistAction === 'create_code' ? 'Sign in Wallet...' : 'Generate & Sign Code'}
                   </button>
                 </div>
+              </div>
 
-                <div className="bitmae-surface rounded-xl p-4 space-y-2.5 max-h-80 overflow-y-auto thin-scrollbar">
+              {/* Codes Inventory */}
+              <div className="lg:col-span-7">
+                <div className="bitmae-surface rounded-xl p-4 space-y-2.5 max-h-60 overflow-y-auto thin-scrollbar h-full">
                   <div className="flex items-center justify-between text-[11px] font-mono uppercase text-zinc-400">
                     <span>Invite Codes ({waitlistData?.codes?.length || 0})</span>
                     <span>{waitlistData?.stats?.redeemedCount || 0} Redeemed</span>
                   </div>
                   {(waitlistData?.codes || []).length === 0 ? (
-                    <div className="text-xs text-zinc-500 py-4 text-center">No invite codes created yet.</div>
+                    <div className="text-xs text-zinc-500 py-6 text-center">No invite codes created yet.</div>
                   ) : (
                     (waitlistData?.codes || []).map((c) => (
                       <div key={c.code} className="bitmae-input rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-xs">
@@ -1433,50 +1472,284 @@ export const AdminView = () => {
                   )}
                 </div>
               </div>
+            </div>
 
-              {/* Ranked Waitlist Applicants */}
-              <div className="lg:col-span-7 bitmae-surface rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2 font-bold text-white">
-                    <Users className="w-3.5 h-3.5 text-zinc-300" />
-                    <span>Priority Waitlist Queue ({waitlistData?.stats?.totalApplicants || 0})</span>
-                  </div>
+            {/* Full Ranked Waitlist Applicants Table */}
+            <div className="bitmae-surface rounded-xl p-4 space-y-3.5 tabular-nums">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs">
+                  <Users className="w-4 h-4 text-zinc-300" />
+                  <span className="font-bold text-white">
+                    Waitlist Submissions ({waitlistData?.stats?.totalApplicants || waitlistStatusCounts.all})
+                  </span>
                   <span className="text-[11px] font-mono text-zinc-400">
-                    {waitlistData?.stats?.approvedCount || 0} Approved
+                    · {waitlistData?.stats?.approvedCount || waitlistStatusCounts.approved} Approved
                   </span>
                 </div>
 
-                <div className="space-y-2 max-h-[420px] overflow-y-auto thin-scrollbar pr-1">
-                  {(waitlistData?.applicants || []).length === 0 ? (
-                    <div className="text-xs text-zinc-500 py-10 text-center">
-                      No waitlist applications recorded yet.
-                    </div>
-                  ) : (
-                    (waitlistData?.applicants || []).map((app) => (
-                      <div key={app.id} className="bitmae-input rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-                        <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono text-[11px] text-zinc-400">#{app.position}</span>
-                            <span className="font-semibold text-white truncate">{app.email}</span>
-                            <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] text-zinc-300">
-                              {app.role}
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded bg-white/[0.08] text-[10px] font-mono text-zinc-200">
-                              {app.monthlyVolumeBand}
-                            </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={filteredApplicants.length === 0}
+                    onClick={() => {
+                      const csv = buildWaitlistCsv(filteredApplicants);
+                      downloadCsvFile(csv, `bitmae-waitlist-${new Date().toISOString().slice(0, 10)}.csv`);
+                      pushToast(
+                        'Waitlist CSV Exported',
+                        `${filteredApplicants.length} applicant${filteredApplicants.length === 1 ? '' : 's'} exported`,
+                        'success'
+                      );
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-zinc-100 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Export CSV ({filteredApplicants.length})</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Filter & Search Toolbar */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                  {[
+                    { id: 'all', label: `All (${waitlistStatusCounts.all})` },
+                    { id: 'queued', label: `Queued (${waitlistStatusCounts.queued})` },
+                    { id: 'approved', label: `Approved (${waitlistStatusCounts.approved})` },
+                    { id: 'rejected', label: `Rejected (${waitlistStatusCounts.rejected})` }
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setWaitlistStatusFilter(f.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap cursor-pointer ${
+                        waitlistStatusFilter === f.id
+                          ? 'bg-zinc-100 text-zinc-950'
+                          : 'bg-white/[0.05] text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative sm:w-64">
+                  <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={waitlistSearch}
+                    onChange={(e) => setWaitlistSearch(e.target.value)}
+                    placeholder="Search email, @handle, wallet, code..."
+                    className="w-full bitmae-input pl-8 pr-3 py-1.5 rounded-xl text-[11px] text-white placeholder-zinc-500"
+                  />
+                </div>
+              </div>
+
+              {filteredApplicants.length === 0 ? (
+                <div className="text-xs text-zinc-500 py-10 text-center">
+                  {(waitlistData?.applicants || []).length === 0
+                    ? 'No waitlist applications recorded yet.'
+                    : 'No applicants match the current filter.'}
+                </div>
+              ) : (
+                <>
+                  {/* Desktop Table */}
+                  <div className="hidden md:block overflow-x-auto thin-scrollbar max-h-[520px]">
+                    <table className="w-full text-left text-[11px] border-collapse">
+                      <thead>
+                        <tr className="text-[10px] uppercase tracking-wider text-zinc-500 border-b border-white/[0.06]">
+                          <th className="py-2 px-2 font-semibold">#</th>
+                          <th className="py-2 px-2 font-semibold">Email / Social</th>
+                          <th className="py-2 px-2 font-semibold">Wallet</th>
+                          <th className="py-2 px-2 font-semibold">Profile / Vol</th>
+                          <th className="py-2 px-2 font-semibold">Venue</th>
+                          <th className="py-2 px-2 font-semibold text-right">Score / Refs</th>
+                          <th className="py-2 px-2 font-semibold">Status / Code</th>
+                          <th className="py-2 px-2 font-semibold">Joined</th>
+                          <th className="py-2 px-2 font-semibold text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/[0.04]">
+                        {filteredApplicants.map((app) => (
+                          <tr key={app.id} className="hover:bg-white/[0.025] transition-colors">
+                            <td className="py-2.5 px-2 font-mono text-zinc-400">#{app.position}</td>
+                            <td className="py-2.5 px-2 max-w-[210px]">
+                              <div className="font-semibold text-white truncate" title={app.email}>
+                                {app.email}
+                              </div>
+                              {app.twitterHandle && (
+                                <div className="text-[10px] text-zinc-400 truncate">{app.twitterHandle}</div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2 font-mono text-zinc-300">
+                              {app.wallet ? (
+                                <button
+                                  type="button"
+                                  onClick={() => copyText('Wallet Copied', app.wallet)}
+                                  className="inline-flex items-center gap-1 hover:text-white cursor-pointer"
+                                  title={app.wallet}
+                                >
+                                  <span>{app.wallet.slice(0, 5)}...{app.wallet.slice(-4)}</span>
+                                  <Copy className="w-2.5 h-2.5 text-zinc-500" />
+                                </button>
+                              ) : (
+                                <span className="text-zinc-600">—</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2">
+                              <div className="text-zinc-200 font-semibold">{app.role}</div>
+                              <div className="text-[10px] font-mono text-zinc-400">{app.monthlyVolumeBand}</div>
+                            </td>
+                            <td className="py-2.5 px-2 text-zinc-300">{app.primaryVenue}</td>
+                            <td className="py-2.5 px-2 text-right font-mono">
+                              <div className="font-bold text-white">{app.priorityScore}</div>
+                              <div className="text-[10px] text-zinc-400">
+                                {app.referralsCount} ref{app.referralsCount === 1 ? '' : 's'}
+                                {app.referredByCode ? ` · via ${app.referredByCode}` : ''}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2">
+                              <span
+                                className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-mono uppercase ${
+                                  app.status === 'approved'
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : app.status === 'rejected'
+                                      ? 'bg-rose-500/15 text-rose-300'
+                                      : 'bg-white/[0.08] text-zinc-200'
+                                }`}
+                              >
+                                {app.status}
+                              </span>
+                              {app.assignedInviteCode && (
+                                <div className="text-[10px] font-mono text-zinc-300 mt-0.5">{app.assignedInviteCode}</div>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-2 text-[10px] font-mono text-zinc-400 whitespace-nowrap">
+                              {app.createdAt ? new Date(app.createdAt).toLocaleDateString() : '—'}
+                            </td>
+                            <td className="py-2.5 px-2 text-right">
+                              <div className="inline-flex items-center justify-end gap-1">
+                                {(app.status === 'queued' || app.status === 'rejected') && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={busyWaitlistAction === `approve:${app.id}`}
+                                      onClick={() =>
+                                        runSignedWaitlistAction({
+                                          action: 'approve_applicant',
+                                          payload: { id: app.id, tierLabel: 'PRIME' },
+                                          busyKey: `approve:${app.id}`,
+                                          okTitle: 'Applicant Approved',
+                                          getOkMsg: (res) =>
+                                            `${app.email} -> ${res.inviteCode?.code}${
+                                              res.emailDelivery?.sent
+                                                ? ` · emailed via ${res.emailDelivery.provider}`
+                                                : ' · copy code (email not configured)'
+                                            }`,
+                                          errTitle: 'Approve Failed'
+                                        })
+                                      }
+                                      className="px-2 py-1 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-[10px] font-bold cursor-pointer"
+                                    >
+                                      {busyWaitlistAction === `approve:${app.id}` ? '...' : 'Approve'}
+                                    </button>
+                                    {app.status === 'queued' && (
+                                      <button
+                                        type="button"
+                                        disabled={busyWaitlistAction === `reject:${app.id}`}
+                                        onClick={() =>
+                                          runSignedWaitlistAction({
+                                            action: 'reject_applicant',
+                                            payload: { id: app.id },
+                                            busyKey: `reject:${app.id}`,
+                                            okTitle: 'Applicant Rejected',
+                                            getOkMsg: app.email
+                                          })
+                                        }
+                                        className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-400 hover:text-zinc-200 text-[10px] font-semibold cursor-pointer"
+                                      >
+                                        {busyWaitlistAction === `reject:${app.id}` ? '...' : 'Reject'}
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                                {app.assignedInviteCode && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => copyText('Code Copied', app.assignedInviteCode)}
+                                      className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
+                                      title="Copy assigned code"
+                                    >
+                                      <Copy className="w-3 h-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busyWaitlistAction === `mail:${app.id}`}
+                                      onClick={() =>
+                                        runSignedWaitlistAction({
+                                          action: 'resend_invite_email',
+                                          payload: { id: app.id },
+                                          busyKey: `mail:${app.id}`,
+                                          okTitle: 'Invite Email Processed',
+                                          getOkMsg: (res) =>
+                                            res.emailDelivery?.sent
+                                              ? `Sent ${app.assignedInviteCode} to ${app.email} (${res.emailDelivery.provider})`
+                                              : res.emailDelivery?.error || 'Email provider not configured'
+                                        })
+                                      }
+                                      className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer disabled:opacity-50"
+                                      title="Send / Resend approval email"
+                                    >
+                                      <Mail className="w-3 h-3" />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile Cards */}
+                  <div className="md:hidden space-y-2 max-h-[460px] overflow-y-auto thin-scrollbar pr-1">
+                    {filteredApplicants.map((app) => (
+                      <div key={app.id} className="bitmae-input rounded-xl px-3.5 py-2.5 flex flex-col gap-2 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono text-[11px] text-zinc-400">#{app.position}</span>
+                              <span className="font-semibold text-white truncate">{app.email}</span>
+                            </div>
+                            <div className="text-[10px] text-zinc-400 flex flex-wrap gap-x-2">
+                              {app.twitterHandle && <span>{app.twitterHandle}</span>}
+                              <span>{app.role}</span>
+                              <span className="font-mono text-zinc-200">{app.monthlyVolumeBand}</span>
+                              <span>· {app.primaryVenue}</span>
+                            </div>
                           </div>
-                          <div className="text-[10px] font-mono text-zinc-500 flex flex-wrap gap-x-2">
-                            <span>Score {app.priorityScore}</span>
-                            <span>· {app.primaryVenue}</span>
-                            <span>· Refs {app.referralsCount}</span>
-                            {app.wallet && <span>· {app.wallet.slice(0, 6)}...</span>}
-                            {app.assignedInviteCode && <span className="text-zinc-300">· Code {app.assignedInviteCode}</span>}
-                          </div>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono uppercase shrink-0 ${
+                              app.status === 'approved'
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : app.status === 'rejected'
+                                  ? 'bg-rose-500/15 text-rose-300'
+                                  : 'bg-white/[0.08] text-zinc-200'
+                            }`}
+                          >
+                            {app.status}
+                          </span>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {app.status === 'queued' || app.status === 'rejected' ? (
-                            <>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-zinc-400">
+                          <div>
+                            Score {app.priorityScore} · Refs {app.referralsCount}
+                            {app.wallet ? ` · ${app.wallet.slice(0, 5)}...${app.wallet.slice(-4)}` : ''}
+                            {app.assignedInviteCode ? ` · ${app.assignedInviteCode}` : ''}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {(app.status === 'queued' || app.status === 'rejected') && (
                               <button
                                 type="button"
                                 disabled={busyWaitlistAction === `approve:${app.id}`}
@@ -1495,72 +1768,28 @@ export const AdminView = () => {
                                     errTitle: 'Approve Failed'
                                   })
                                 }
-                                className="px-2.5 py-1 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-bold cursor-pointer"
+                                className="px-2.5 py-1 rounded-lg bg-zinc-100 text-zinc-950 font-bold cursor-pointer"
                               >
-                                {busyWaitlistAction === `approve:${app.id}` ? 'Signing...' : 'Approve + Code'}
+                                {busyWaitlistAction === `approve:${app.id}` ? '...' : 'Approve'}
                               </button>
-                              {app.status === 'queued' && (
-                                <button
-                                  type="button"
-                                  disabled={busyWaitlistAction === `reject:${app.id}`}
-                                  onClick={() =>
-                                    runSignedWaitlistAction({
-                                      action: 'reject_applicant',
-                                      payload: { id: app.id },
-                                      busyKey: `reject:${app.id}`,
-                                      okTitle: 'Applicant Rejected',
-                                      getOkMsg: app.email
-                                    })
-                                  }
-                                  className="px-2 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-400 hover:text-zinc-200 text-[10px] font-semibold cursor-pointer"
-                                >
-                                  {busyWaitlistAction === `reject:${app.id}` ? '...' : 'Reject'}
-                                </button>
-                              )}
-                            </>
-                          ) : (
-                            <span className="px-2 py-1 rounded-lg bg-white/[0.06] text-[10px] font-mono uppercase text-zinc-200">
-                              {app.status}
-                            </span>
-                          )}
-                          {app.assignedInviteCode && (
-                            <>
+                            )}
+                            {app.assignedInviteCode && (
                               <button
                                 type="button"
                                 onClick={() => copyText('Code Copied', app.assignedInviteCode)}
-                                className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer"
+                                className="p-1.5 rounded-lg bg-white/[0.06] text-zinc-300 cursor-pointer"
                                 title="Copy assigned code"
                               >
                                 <Copy className="w-3 h-3" />
                               </button>
-                              <button
-                                type="button"
-                                disabled={busyWaitlistAction === `mail:${app.id}`}
-                                onClick={() =>
-                                  runSignedWaitlistAction({
-                                    action: 'resend_invite_email',
-                                    payload: { id: app.id },
-                                    busyKey: `mail:${app.id}`,
-                                    okTitle: 'Invite Email Processed',
-                                    getOkMsg: (res) =>
-                                      res.emailDelivery?.sent
-                                        ? `Sent ${app.assignedInviteCode} to ${app.email} (${res.emailDelivery.provider})`
-                                        : res.emailDelivery?.error || 'Email provider not configured'
-                                  })
-                                }
-                                className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-300 cursor-pointer disabled:opacity-50"
-                                title="Send / Resend approval email"
-                              >
-                                <Mail className="w-3 h-3" />
-                              </button>
-                            </>
-                          )}
+                            )}
+                          </div>
                         </div>
                       </div>
-                    ))
-                  )}
-                </div>
-              </div>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}

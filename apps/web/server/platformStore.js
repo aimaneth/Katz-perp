@@ -3424,9 +3424,9 @@ export async function getAdminWaitlistOverview(env = {}) {
   if (db) {
     await ensureD1Schema(db);
     const [appRes, codeRes, redRes] = await Promise.all([
-      db.prepare('SELECT * FROM waitlist_entries ORDER BY priority_score DESC, created_at ASC LIMIT 150').all(),
-      db.prepare('SELECT * FROM invite_codes ORDER BY created_at DESC LIMIT 150').all(),
-      db.prepare('SELECT id, code, wallet, email, redeemed_at FROM invite_redemptions ORDER BY redeemed_at DESC LIMIT 50').all()
+      db.prepare('SELECT * FROM waitlist_entries ORDER BY priority_score DESC, created_at ASC LIMIT 500').all(),
+      db.prepare('SELECT * FROM invite_codes ORDER BY created_at DESC LIMIT 300').all(),
+      db.prepare('SELECT id, code, wallet, email, redeemed_at FROM invite_redemptions ORDER BY redeemed_at DESC LIMIT 100').all()
     ]);
     return {
       ok: true,
@@ -3454,9 +3454,9 @@ export async function getAdminWaitlistOverview(env = {}) {
     ok: true,
     gate,
     stats,
-    applicants: sortedApplicants.slice(0, 150).map((r, i) => formatWaitlistRow(r, i + 1)),
-    codes: sortedCodes.slice(0, 150).map(formatInviteCodeRow),
-    recentRedemptions: sortedRedemptions.slice(0, 50).map((r) => ({
+    applicants: sortedApplicants.slice(0, 500).map((r, i) => formatWaitlistRow(r, i + 1)),
+    codes: sortedCodes.slice(0, 300).map(formatInviteCodeRow),
+    recentRedemptions: sortedRedemptions.slice(0, 100).map((r) => ({
       id: r.id,
       code: r.code,
       wallet: r.wallet || '',
