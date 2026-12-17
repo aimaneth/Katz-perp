@@ -63,7 +63,7 @@ const PASS_CARDS = [
     badge: 'DIAMOND // $5M+ VOL',
     title: 'Platinum · Diamond',
     subtitle: '0 bps Perp · 0 bps Swap · 3.0x Points',
-    perk: 'Zero platform builder/swap fees, multi-wallet sync & priority pass.',
+    perk: 'Zero platform builder/swap fees, multi wallet sync & priority pass.',
     presetRole: 'Institutional',
     presetVol: '$100M',
     cardClass: 'bitmae-holo-pass-platinum',
@@ -90,7 +90,7 @@ const PRIMARY_VENUES = [
   'Coinbase',
   'dYdX',
   'Hyperliquid',
-  'On-Chain CLOB',
+  'Onchain CLOB',
   'Solana DEX',
   'Other'
 ];
@@ -100,15 +100,15 @@ const TERMINAL_PREVIEWS = {
     id: 'perps',
     label: 'Perps',
     src: '/previews/terminal-perps.png',
-    alt: 'Bitmae Solana Mainnet Perpetuals Terminal — SOL/USDC chart, live orderbook, and cross-margin controls',
-    caption: 'SOL/USDC · 80+ Cross-Margin Perpetuals'
+    alt: 'Bitmae Solana Mainnet Perpetuals Terminal, SOL/USDC chart, live orderbook, and cross margin controls',
+    caption: 'SOL/USDC · 80+ Cross Margin Perpetuals'
   },
   spot: {
     id: 'spot',
     label: 'Spot & Stocks',
     src: '/previews/terminal-spot.png',
-    alt: 'Bitmae Solana Spot and Tokenized Stocks Terminal — NVDAx/USDC live chart, feed, and swap controls',
-    caption: 'NVDAx/USDC · Wallet-Native Spot, Limit & DCA'
+    alt: 'Bitmae Solana Spot and Tokenized Stocks Terminal, NVDAx/USDC live chart, feed, and swap controls',
+    caption: 'NVDAx/USDC · Wallet Native Spot, Limit & DCA'
   }
 };
 
@@ -380,7 +380,7 @@ export const LandingView = () => {
             </h1>
 
             <p className="text-sm sm:text-base lg:text-lg text-zinc-400 max-w-2xl mx-auto leading-relaxed">
-              80+ USDC cross-margin perpetual markets, 100+ curated spot &amp; tokenized stocks,
+              80+ USDC cross margin perpetual markets, 100+ curated spot &amp; tokenized stocks,
               limit orders, and recurring DCA across Solana.
             </p>
 
@@ -424,7 +424,7 @@ export const LandingView = () => {
               <span>
                 {waitlistStats.totalApplicants > 0
                   ? `${waitlistStats.totalApplicants.toLocaleString()} Queued Applicants`
-                  : 'Sub-Second Oracle Feeds'}
+                  : 'Subsecond Oracle Feeds'}
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-4">
@@ -547,14 +547,14 @@ export const LandingView = () => {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 xl:gap-16 items-center">
             <div className="lg:col-span-5 space-y-4">
               <span className="text-[11px] font-mono uppercase tracking-[0.2em] text-zinc-500">
-                01 // Multi-Asset Execution
+                01 // Multi Asset Execution
               </span>
               <h3 className="text-2xl sm:text-4xl xl:text-5xl font-extrabold tracking-tight text-white">
                 {markets.length >= 80 ? `${markets.length}+` : '80+'} perpetuals. 100+ spot tokens.
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
                 Trade crypto, tokenized stocks, indices, commodities, and FX under one USDC
-                cross-margin engine—or swap 100+ curated spot &amp; SPL tokens, place trigger limits,
+                cross margin engine, or swap 100+ curated spot &amp; SPL tokens, place trigger limits,
                 and automate recurring DCA directly from your connected wallet.
               </p>
               <div className="grid grid-cols-2 gap-3 pt-2">
@@ -562,7 +562,7 @@ export const LandingView = () => {
                   <div className="text-lg font-bold font-mono tabular-nums text-white">
                     {markets.length >= 80 ? `${markets.length}+` : '80+'} Markets
                   </div>
-                  <div className="text-[11px] text-zinc-500">Cross-Margin Perps</div>
+                  <div className="text-[11px] text-zinc-500">Cross Margin Perps</div>
                 </div>
                 <div className="bitmae-recessed rounded-xl p-3.5">
                   <div className="text-lg font-bold font-mono tabular-nums text-white">100+ Spot</div>
@@ -592,9 +592,9 @@ export const LandingView = () => {
                 Volume compresses fees down to zero.
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
-                Every filled perpetual and spot order feeds Bitmae&apos;s live 5-tier leaderboard
-                engine—cutting platform builder and swap fees while multiplying season points up to
-                3.0x under one multi-wallet SIWS account.
+                Every filled perpetual and spot order feeds Bitmae&apos;s live 5 tier leaderboard
+                engine, cutting platform builder and swap fees while multiplying season points up to
+                3.0x under one multi wallet SIWS account.
               </p>
               <div className="grid grid-cols-2 gap-3 pt-2">
                 <div className="bitmae-recessed rounded-xl p-3.5">
@@ -616,23 +616,23 @@ export const LandingView = () => {
             {[
               {
                 icon: Layers,
-                title: 'USDC Cross-Margin Perps',
+                title: 'USDC Cross Margin Perps',
                 body: 'Deposit USDC ($10 min) once to margin crypto, tokenized stocks, commodities, and FX up to 50x.'
               },
               {
                 icon: Zap,
                 title: 'Spot Swaps, Limit & DCA',
-                body: 'Self-custodial wallet swaps, on-chain trigger limit orders, and automated recurring DCA schedules.'
+                body: 'Self custody wallet swaps, onchain trigger limit orders, and automated recurring DCA schedules.'
               },
               {
                 icon: MessageSquare,
                 title: 'Verified Feed & Ranks',
-                body: 'Share thesis threads with live position verification alongside real-time volume and PnL leaderboards.'
+                body: 'Share thesis threads with live position verification alongside real time volume and PnL leaderboards.'
               },
               {
                 icon: Bot,
                 title: 'SIWS Account & MCP',
-                body: '7-day SIWS authentication, secondary wallet linking, Solana Blinks, and AI MCP server endpoints.'
+                body: '7 day SIWS authentication, secondary wallet linking, Solana Blinks, and AI MCP server endpoints.'
               }
             ].map((item) => {
               const Icon = item.icon;
@@ -1110,18 +1110,18 @@ export const LandingView = () => {
             {[
               {
                 q: 'What is Bitmae (bitmae.xyz)?',
-                a: 'Bitmae is a self-custodial Solana trading terminal combining 80+ USDC cross-margin perpetual markets with 100+ curated Spot & Tokenized Stocks, wallet-native swaps, trigger limit orders, recurring DCA, verified trade threads, live leaderboards, price alerts, and AI MCP tools.'
+                a: 'Bitmae is a self custody Solana trading terminal combining 80+ USDC cross margin perpetual markets with 100+ curated Spot & Tokenized Stocks, wallet native swaps, trigger limit orders, recurring DCA, verified trade threads, live leaderboards, price alerts, and AI MCP tools.'
               },
               {
                 q: 'Does Bitmae support both perpetual futures and spot?',
-                a: 'Yes. Trade 80+ USDC cross-margin perpetual contracts up to 50x leverage across crypto, stocks, indices, commodities, and FX alongside 100+ curated spot & tokenized stocks, limit orders, and DCA across any SPL mint.'
+                a: 'Yes. Trade 80+ USDC cross margin perpetual contracts up to 50x leverage across crypto, stocks, indices, commodities, and FX alongside 100+ curated spot & tokenized stocks, limit orders, and DCA across any SPL mint.'
               },
               {
                 q: 'How do volume fee tiers and referrals work?',
                 a: 'Fees scale automatically across five tiers from Bronze ($0+, 5 bps perp / 20 bps swap, 1.0x points) to Diamond ($5M+ 30d volume, 0 bps perp / 0 bps swap, 3.0x points), with 20% referrer kickbacks and 10% invitee discounts.'
               },
               {
-                q: 'Is Bitmae self-custodial and AI-agent compatible?',
+                q: 'Is Bitmae self custody and AI agent compatible?',
                 a: 'Yes. Spot orders execute directly from your wallet, Perp execution uses your delegated USDC margin account, and our Streamable HTTP MCP server enforces session limits with zero withdrawal capabilities.'
               }
             ].map((item) => (
@@ -1221,7 +1221,7 @@ export const LandingView = () => {
                 <span>Solana Mainnet</span>
               </div>
               <div className="text-zinc-500">
-                {waitlistStats.gateEnabled === false ? 'Public Gate Open' : 'Invite-Only Gate'}
+                {waitlistStats.gateEnabled === false ? 'Public Gate Open' : 'Invite Only Gate'}
               </div>
             </div>
           </div>

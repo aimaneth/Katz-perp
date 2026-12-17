@@ -259,9 +259,9 @@ export const HoloMarketsMatrix = ({ perpCount = 80, spotCount = 100 }) => {
 
   const spotModules = [
     { label: 'Instant SPL Routing', tag: 'Any Mint', dots: 9 },
-    { label: 'Trigger Limit Orders', tag: 'On-Chain', dots: 8 },
+    { label: 'Trigger Limit Orders', tag: 'Onchain', dots: 8 },
     { label: 'Recurring DCA Plans', tag: 'Automated', dots: 7 },
-    { label: 'Token-2022 Equities', tag: 'Spot xStocks', dots: 6 }
+    { label: 'Token 2022 Equities', tag: 'Spot xStocks', dots: 6 }
   ];
 
   return (
@@ -277,7 +277,7 @@ export const HoloMarketsMatrix = ({ perpCount = 80, spotCount = 100 }) => {
         {/* Perps Matrix */}
         <div className="bitmae-holo-card rounded-xl p-4 space-y-3" onPointerMove={handleHoloPointerMove}>
           <div className="flex items-center justify-between text-[11px]">
-            <span className="font-bold text-white tracking-wide">Cross-Margin Perps</span>
+            <span className="font-bold text-white tracking-wide">Cross Margin Perps</span>
             <span className="text-zinc-300 font-mono tabular-nums">USDC Margin</span>
           </div>
           <div className="space-y-2.5 pt-1">
@@ -308,8 +308,8 @@ export const HoloMarketsMatrix = ({ perpCount = 80, spotCount = 100 }) => {
         {/* Wallet Spot Matrix */}
         <div className="bitmae-recessed rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="font-bold text-white tracking-wide">Wallet-Native Spot</span>
-            <span className="text-zinc-400 font-mono tabular-nums">Self-Custody</span>
+            <span className="font-bold text-white tracking-wide">Wallet Native Spot</span>
+            <span className="text-zinc-400 font-mono tabular-nums">Self Custody</span>
           </div>
           <div className="space-y-2.5 pt-1">
             {spotModules.map((m) => (
@@ -330,7 +330,7 @@ export const HoloMarketsMatrix = ({ perpCount = 80, spotCount = 100 }) => {
             ))}
           </div>
           <p className="text-[11px] text-zinc-500 leading-relaxed pt-1">
-            Executes straight from your Solana wallet—zero lockup or bridge steps needed.
+            Executes straight from your Solana wallet, zero lockup or bridge steps needed.
           </p>
         </div>
       </div>
@@ -429,7 +429,7 @@ export const HoloFeeTierMatrix = ({
             </div>
             <div className="bitmae-holo-card rounded-lg p-3 space-y-0.5" onPointerMove={handleHoloPointerMove}>
               <div className="text-base font-bold font-mono tabular-nums text-white">DeFi</div>
-              <div className="text-[10px] text-zinc-400">Multi-Wallet Account</div>
+              <div className="text-[10px] text-zinc-400">Multi Wallet Account</div>
             </div>
           </div>
         </div>
@@ -446,7 +446,7 @@ export const HoloPortfolioDiagram = ({ activeStep = 0 }) => {
     {
       step: '01',
       title: 'Connect & Authenticate',
-      subtitle: 'Wallet Standard · 7-Day SIWS · Multi-Wallet Linking',
+      subtitle: 'Wallet Standard · 7 Day SIWS · Multi Wallet Linking',
       icon: Wallet,
       metric: 'Zero Popup Friction'
     },
@@ -462,7 +462,7 @@ export const HoloPortfolioDiagram = ({ activeStep = 0 }) => {
       title: 'Earn Tiers & Share',
       subtitle: '5 → 0 bps Volume Fees · Verified Feed · Ranks · MCP',
       icon: Trophy,
-      metric: '100% Self-Custody'
+      metric: '100% Self Custody'
     }
   ];
 
