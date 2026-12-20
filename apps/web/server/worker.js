@@ -17,6 +17,8 @@ import {
   handleAdminConfigPost,
   handleAdminFeeAtasGet,
   handleAdminInviteCodePost,
+  handleAdminNotificationsGet,
+  handleAdminNotificationsPost,
   handleAdminOverviewGet,
   handleAdminWaitlistGet,
   handleBookGet,
@@ -41,6 +43,7 @@ import {
   handleMainnetSwapTxPost,
   handleMainnetSwiftOrderPost,
   handleMainnetTradesGet,
+  handleNotificationsGet,
   handlePricesGet,
   handlePublicConfigGet,
   handleReferralsBindPost,
@@ -65,7 +68,7 @@ import {
   handleWaitlistStatsGet,
   handleWaitlistVerifyCodePost
 } from './apiHandlers.js';
-import { runScheduledLeaderboardSync } from './platformStore.js';
+import { runScheduledLeaderboardSync, syncPacificaCatalogDiff } from './platformStore.js';
 import { injectRouteSeoHtml } from './seoMeta.js';
 
 const EDGE_CACHEABLE_PATHS = new Set([
@@ -379,6 +382,18 @@ async function handleApiRequest(request, env) {
     const out = await handleAdminInviteCodePost(await request.json().catch(() => ({})), env, headers, origin);
     return jsonResponse(out.body, out.status, out.headers);
   }
+  if (pathname === '/api/notifications') {
+    const out = await handleNotificationsGet(request.url, origin, env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/admin/notifications' && request.method === 'GET') {
+    const out = await handleAdminNotificationsGet(request.url, origin, env);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
+  if (pathname === '/api/admin/notifications' && request.method === 'POST') {
+    const out = await handleAdminNotificationsPost(await request.json().catch(() => ({})), env, headers, origin);
+    return jsonResponse(out.body, out.status, out.headers);
+  }
   if (pathname === '/api/waitlist/stats') {
     const out = await handleWaitlistStatsGet(env);
     return jsonResponse(out.body, out.status, out.headers);
@@ -478,7 +493,10 @@ export default {
   },
 
   async scheduled(controller, env, ctx) {
-    const task = runScheduledLeaderboardSync(env).catch(() => null);
+    const task = Promise.allSettled([
+      runScheduledLeaderboardSync(env),
+      syncPacificaCatalogDiff(env)
+    ]).catch(() => null);
     if (typeof ctx?.waitUntil === 'function') {
       ctx.waitUntil(task);
       return;

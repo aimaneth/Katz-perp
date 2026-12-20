@@ -2,6 +2,7 @@ import {
   base58ToBytes,
   fetchPacificaAccountSnapshot,
   fetchPacificaBuilderHistory,
+  fetchPacificaInfo,
   fetchPacificaUserHistory,
   findMarket,
   findSpotToken,
@@ -233,7 +234,38 @@ const SCHEMA_STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS used_auth_nonces (
     sig_hash TEXT PRIMARY KEY,
     expires_at INTEGER NOT NULL
-  )`
+  )`,
+  `CREATE TABLE IF NOT EXISTS market_catalog_state (
+    symbol TEXT PRIMARY KEY,
+    market_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    max_leverage REAL NOT NULL DEFAULT 0,
+    tick_size REAL NOT NULL DEFAULT 0,
+    lot_size REAL NOT NULL DEFAULT 0,
+    min_order_size REAL NOT NULL DEFAULT 0,
+    missed_polls INTEGER NOT NULL DEFAULT 0,
+    is_seed INTEGER NOT NULL DEFAULT 0,
+    first_seen_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    delisted_at INTEGER,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS platform_notifications (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'info',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    market_id TEXT NOT NULL DEFAULT '',
+    symbol TEXT NOT NULL DEFAULT '',
+    action_url TEXT NOT NULL DEFAULT '',
+    show_banner INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT NOT NULL DEFAULT 'system',
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_platform_notifications_created ON platform_notifications (active, created_at DESC)`
 ];
 
 const initializedDbs = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
@@ -258,7 +290,9 @@ const memoryStore = {
   inviteRedemptions: new Map(),
   accessGateConfig: null,
   spotSwaps: new Map(),
-  usedAuthNonces: new Map()
+  usedAuthNonces: new Map(),
+  marketCatalogState: new Map(),
+  platformNotifications: new Map()
 };
 
 export function resetMemoryPlatformStore() {
@@ -282,6 +316,8 @@ export function resetMemoryPlatformStore() {
   memoryStore.accessGateConfig = null;
   memoryStore.spotSwaps.clear();
   memoryStore.usedAuthNonces.clear();
+  memoryStore.marketCatalogState.clear();
+  memoryStore.platformNotifications.clear();
 }
 
 function makeHttpError(message, status = 400) {
@@ -3068,6 +3104,15 @@ export async function joinWaitlist(env = {}, payload = {}) {
 
     const created = await db.prepare('SELECT * FROM waitlist_entries WHERE id = ?').bind(id).first();
     const rank = await computeWaitlistRank(db, created);
+    notifyAdminWebhook(env, {
+      event: 'waitlist',
+      title: `New Waitlist Signup (#${rank.position})`,
+      body: `${email}${twitterHandle ? ` · ${twitterHandle}` : ''} · ${role} (${volSpec.band})`,
+      fields: [
+        { name: 'Venue', value: primaryVenue || '—', inline: true },
+        { name: 'Score', value: String(created.priority_score || 0), inline: true }
+      ]
+    }).catch(() => {});
     return {
       ok: true,
       alreadyRegistered: false,
@@ -3795,4 +3840,709 @@ export async function runScheduledLeaderboardSync(
       error: String(err?.message || err)
     };
   }
+}
+
+/* ============================================================================
+   AUTO MARKET LISTING / DELISTING TRACKER, NOTIFICATIONS & ADMIN WEBHOOKS
+   ============================================================================ */
+
+export const NEW_LISTING_WINDOW_MS = 7 * 86_400_000;
+const VALID_NOTIF_SEVERITIES = new Set(['info', 'success', 'warning', 'critical']);
+
+function escapeTelegramHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function discordEmbedColor(event) {
+  switch (String(event || '').toLowerCase()) {
+    case 'listing':
+    case 'success':
+      return 0x10b981;
+    case 'delisting':
+    case 'warning':
+      return 0xf59e0b;
+    case 'critical':
+    case 'error':
+      return 0xf43f5e;
+    default:
+      return 0xa1a1aa;
+  }
+}
+
+export async function notifyAdminWebhook(
+  env = {},
+  { event = 'info', title = '', body = '', fields = [], fetchImpl = fetch } = {}
+) {
+  const tgToken = String(env?.TELEGRAM_BOT_TOKEN || '').trim();
+  const tgChatId = String(env?.TELEGRAM_ADMIN_CHAT_ID || '').trim();
+  const discordUrl = String(env?.DISCORD_WEBHOOK_URL || '').trim();
+
+  const telegram = { configured: Boolean(tgToken && tgChatId), sent: false, status: 0, error: '' };
+  const discord = { configured: Boolean(discordUrl), sent: false, status: 0, error: '' };
+
+  if (!telegram.configured && !discord.configured) {
+    return { ok: true, configured: false, telegram, discord };
+  }
+
+  const safeFields = (Array.isArray(fields) ? fields : [])
+    .filter((f) => f && f.name)
+    .slice(0, 10)
+    .map((f) => ({ name: String(f.name).slice(0, 80), value: String(f.value ?? '—').slice(0, 500), inline: Boolean(f.inline) }));
+
+  const tasks = [];
+
+  if (telegram.configured) {
+    const lines = [`<b>${escapeTelegramHtml(title || 'Bitmae Alert')}</b>`];
+    if (body) lines.push(escapeTelegramHtml(body));
+    for (const f of safeFields) {
+      lines.push(`<b>${escapeTelegramHtml(f.name)}:</b> ${escapeTelegramHtml(f.value)}`);
+    }
+    const text = lines.join('\n');
+    tasks.push((async () => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 4000) : null;
+      try {
+        const res = await fetchImpl(`https://api.telegram.org/bot${encodeURIComponent(tgToken)}/sendMessage`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: tgChatId,
+            text,
+            parse_mode: 'HTML',
+            disable_web_page_preview: true
+          }),
+          ...(controller ? { signal: controller.signal } : {})
+        });
+        telegram.status = res?.status || 0;
+        telegram.sent = Boolean(res?.ok);
+        if (!res?.ok) telegram.error = `HTTP ${res?.status || 0}`;
+      } catch (err) {
+        telegram.error = String(err?.message || err);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    })());
+  }
+
+  if (discord.configured) {
+    tasks.push((async () => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 4000) : null;
+      try {
+        const res = await fetchImpl(discordUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            embeds: [
+              {
+                title: String(title || 'Bitmae Alert').slice(0, 240),
+                description: String(body || '').slice(0, 2000),
+                color: discordEmbedColor(event),
+                fields: safeFields,
+                timestamp: new Date().toISOString()
+              }
+            ]
+          }),
+          ...(controller ? { signal: controller.signal } : {})
+        });
+        discord.status = res?.status || 0;
+        discord.sent = Boolean(res?.ok);
+        if (!res?.ok) discord.error = `HTTP ${res?.status || 0}`;
+      } catch (err) {
+        discord.error = String(err?.message || err);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    })());
+  }
+
+  await Promise.allSettled(tasks);
+  return {
+    ok: telegram.sent || discord.sent,
+    configured: true,
+    telegram,
+    discord
+  };
+}
+
+function normalizePacificaCatalogSymbol(rawSym) {
+  const raw = String(rawSym || '').trim();
+  if (!raw || raw.includes('-')) return null;
+  const upperSym = raw.toUpperCase();
+  const baseSym = (/^k[A-Z0-9]+$/.test(raw) ? raw.slice(1) : raw).toUpperCase();
+  return {
+    symbol: upperSym,
+    baseSymbol: baseSym,
+    marketId: `${baseSym}-PERP`
+  };
+}
+
+function formatCatalogStateRow(row, now = Date.now()) {
+  const firstSeenAt = Number(row.first_seen_at || 0);
+  const isSeed = Boolean(Number(row.is_seed || 0));
+  const status = row.status === 'delisted' ? 'delisted' : 'active';
+  const isNew = status === 'active' && !isSeed && firstSeenAt > 0 && now - firstSeenAt <= NEW_LISTING_WINDOW_MS;
+  return {
+    symbol: String(row.symbol || '').toUpperCase(),
+    marketId: String(row.market_id || ''),
+    status,
+    maxLeverage: Number(row.max_leverage || 0),
+    tickSize: Number(row.tick_size || 0),
+    lotSize: Number(row.lot_size || 0),
+    minOrderSize: Number(row.min_order_size || 0),
+    missedPolls: Number(row.missed_polls || 0),
+    isSeed,
+    isNew,
+    firstSeenAt,
+    listedAt: firstSeenAt,
+    lastSeenAt: Number(row.last_seen_at || 0),
+    delistedAt: row.delisted_at ? Number(row.delisted_at) : null,
+    updatedAt: Number(row.updated_at || 0)
+  };
+}
+
+function formatNotificationRow(row) {
+  return {
+    id: String(row.id || ''),
+    kind: String(row.kind || 'announcement'),
+    severity: VALID_NOTIF_SEVERITIES.has(String(row.severity || '').toLowerCase())
+      ? String(row.severity).toLowerCase()
+      : 'info',
+    title: String(row.title || ''),
+    body: String(row.body || ''),
+    marketId: String(row.market_id || ''),
+    symbol: String(row.symbol || ''),
+    actionUrl: String(row.action_url || ''),
+    showBanner: Boolean(Number(row.show_banner || 0)),
+    active: Boolean(Number(row.active ?? 1)),
+    createdBy: String(row.created_by || 'system'),
+    createdAt: Number(row.created_at || 0),
+    expiresAt: row.expires_at ? Number(row.expires_at) : null
+  };
+}
+
+async function insertPlatformNotification(db, row) {
+  if (db) {
+    await db
+      .prepare(
+        `INSERT INTO platform_notifications
+          (id, kind, severity, title, body, market_id, symbol, action_url, show_banner, active, created_by, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        row.id,
+        row.kind,
+        row.severity,
+        row.title,
+        row.body,
+        row.market_id,
+        row.symbol,
+        row.action_url,
+        row.show_banner ? 1 : 0,
+        row.active ? 1 : 0,
+        row.created_by,
+        row.created_at,
+        row.expires_at ?? null
+      )
+      .run();
+  } else {
+    memoryStore.platformNotifications.set(row.id, { ...row });
+  }
+  return formatNotificationRow(row);
+}
+
+export async function getMarketCatalogState(env = {}, { now = Date.now() } = {}) {
+  const db = getDb(env);
+  let rawRows = [];
+  if (db) {
+    await ensureD1Schema(db);
+    const res = await db.prepare('SELECT * FROM market_catalog_state ORDER BY symbol ASC').all();
+    rawRows = Array.isArray(res?.results) ? res.results : [];
+  } else {
+    rawRows = Array.from(memoryStore.marketCatalogState.values()).sort((a, b) =>
+      String(a.symbol || '').localeCompare(String(b.symbol || ''))
+    );
+  }
+
+  const bySymbol = {};
+  const newSymbols = [];
+  const delistedSymbols = [];
+  let activeCount = 0;
+  let delistedCount = 0;
+
+  const rows = rawRows.map((r) => {
+    const formatted = formatCatalogStateRow(r, now);
+    bySymbol[formatted.symbol] = {
+      status: formatted.status,
+      isNew: formatted.isNew,
+      listedAt: formatted.listedAt,
+      delistedAt: formatted.delistedAt,
+      maxLeverage: formatted.maxLeverage
+    };
+    if (formatted.status === 'delisted') {
+      delistedCount++;
+      delistedSymbols.push(formatted.symbol);
+    } else {
+      activeCount++;
+      if (formatted.isNew) newSymbols.push(formatted.symbol);
+    }
+    return formatted;
+  });
+
+  return {
+    ok: true,
+    activeCount,
+    delistedCount,
+    newSymbols,
+    delistedSymbols,
+    bySymbol,
+    rows
+  };
+}
+
+export async function syncPacificaCatalogDiff(
+  env = {},
+  { specs = null, now = Date.now(), minCatalogSize = 10, delistConfirmPolls = 2, fetchImpl = fetch } = {}
+) {
+  let rawSpecs = specs;
+  if (!Array.isArray(rawSpecs)) {
+    try {
+      rawSpecs = await fetchPacificaInfo({ apiUrl: env?.PACIFICA_API_URL, timeoutMs: 4500 });
+    } catch (err) {
+      return {
+        ok: false,
+        skipped: true,
+        reason: 'fetch_failed',
+        error: String(err?.message || err),
+        liveCount: 0
+      };
+    }
+  }
+
+  const liveMap = new Map();
+  for (const s of rawSpecs) {
+    if (s?.instrument_type && String(s.instrument_type).toLowerCase() !== 'perpetual') continue;
+    const norm = normalizePacificaCatalogSymbol(s?.symbol);
+    if (!norm) continue;
+    liveMap.set(norm.symbol, {
+      ...norm,
+      maxLeverage: Number(s?.max_leverage || 0),
+      tickSize: Number(s?.tick_size || 0),
+      lotSize: Number(s?.lot_size || 0),
+      minOrderSize: Number(s?.min_order_size || 0)
+    });
+  }
+
+  if (liveMap.size < Math.max(1, Number(minCatalogSize || 10))) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: 'insufficient_catalog_size',
+      liveCount: liveMap.size
+    };
+  }
+
+  const db = getDb(env);
+  if (db) await ensureD1Schema(db);
+
+  const existingMap = new Map();
+  if (db) {
+    const res = await db.prepare('SELECT * FROM market_catalog_state').all();
+    for (const r of res?.results || []) {
+      existingMap.set(String(r.symbol || '').toUpperCase(), r);
+    }
+  } else {
+    for (const [k, v] of memoryStore.marketCatalogState.entries()) {
+      existingMap.set(String(k).toUpperCase(), v);
+    }
+  }
+
+  const upsertRow = async (row) => {
+    if (db) {
+      await db
+        .prepare(
+          `INSERT INTO market_catalog_state
+            (symbol, market_id, status, max_leverage, tick_size, lot_size, min_order_size, missed_polls, is_seed, first_seen_at, last_seen_at, delisted_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(symbol) DO UPDATE SET
+            market_id = excluded.market_id,
+            status = excluded.status,
+            max_leverage = excluded.max_leverage,
+            tick_size = excluded.tick_size,
+            lot_size = excluded.lot_size,
+            min_order_size = excluded.min_order_size,
+            missed_polls = excluded.missed_polls,
+            is_seed = excluded.is_seed,
+            first_seen_at = excluded.first_seen_at,
+            last_seen_at = excluded.last_seen_at,
+            delisted_at = excluded.delisted_at,
+            updated_at = excluded.updated_at`
+        )
+        .bind(
+          row.symbol,
+          row.market_id,
+          row.status,
+          row.max_leverage,
+          row.tick_size,
+          row.lot_size,
+          row.min_order_size,
+          row.missed_polls,
+          row.is_seed,
+          row.first_seen_at,
+          row.last_seen_at,
+          row.delisted_at ?? null,
+          row.updated_at
+        )
+        .run();
+    } else {
+      memoryStore.marketCatalogState.set(row.symbol, { ...row });
+    }
+  };
+
+  // Initial seed: record baseline without spamming notifications
+  if (existingMap.size === 0) {
+    for (const item of liveMap.values()) {
+      await upsertRow({
+        symbol: item.symbol,
+        market_id: item.marketId,
+        status: 'active',
+        max_leverage: item.maxLeverage,
+        tick_size: item.tickSize,
+        lot_size: item.lotSize,
+        min_order_size: item.minOrderSize,
+        missed_polls: 0,
+        is_seed: 1,
+        first_seen_at: now,
+        last_seen_at: now,
+        delisted_at: null,
+        updated_at: now
+      });
+    }
+    const catalogState = await getMarketCatalogState(env, { now });
+    return {
+      ok: true,
+      seeded: true,
+      activeCount: catalogState.activeCount,
+      listed: [],
+      delisted: [],
+      specChanges: [],
+      catalogState
+    };
+  }
+
+  const listed = [];
+  const delisted = [];
+  const specChanges = [];
+  const confirmThreshold = Math.max(1, Number(delistConfirmPolls || 2));
+
+  // Check active live specs for new listings, relistings, and leverage updates
+  for (const item of liveMap.values()) {
+    const prev = existingMap.get(item.symbol);
+    if (!prev || prev.status === 'delisted') {
+      await upsertRow({
+        symbol: item.symbol,
+        market_id: item.marketId,
+        status: 'active',
+        max_leverage: item.maxLeverage,
+        tick_size: item.tickSize,
+        lot_size: item.lotSize,
+        min_order_size: item.minOrderSize,
+        missed_polls: 0,
+        is_seed: 0,
+        first_seen_at: now,
+        last_seen_at: now,
+        delisted_at: null,
+        updated_at: now
+      });
+      const levText = item.maxLeverage > 0 ? `${item.maxLeverage}x` : '20x';
+      const notif = await insertPlatformNotification(db, {
+        id: `notif_list_${item.symbol}_${now}`,
+        kind: 'listing',
+        severity: 'success',
+        title: `New Market Listed: ${item.baseSymbol}/USDC`,
+        body: `${item.baseSymbol}/USDC perpetual is now live up to ${levText} leverage.`,
+        market_id: item.marketId,
+        symbol: item.symbol,
+        action_url: `/trade/${item.marketId}`,
+        show_banner: 0,
+        active: 1,
+        created_by: 'system',
+        created_at: now,
+        expires_at: null
+      });
+      listed.push({ symbol: item.symbol, marketId: item.marketId, maxLeverage: item.maxLeverage, notification: notif });
+      continue;
+    }
+
+    const prevLev = Number(prev.max_leverage || 0);
+    const levChanged = prevLev > 0 && item.maxLeverage > 0 && prevLev !== item.maxLeverage;
+    await upsertRow({
+      symbol: item.symbol,
+      market_id: item.marketId,
+      status: 'active',
+      max_leverage: item.maxLeverage > 0 ? item.maxLeverage : prevLev,
+      tick_size: item.tickSize > 0 ? item.tickSize : Number(prev.tick_size || 0),
+      lot_size: item.lotSize > 0 ? item.lotSize : Number(prev.lot_size || 0),
+      min_order_size: item.minOrderSize > 0 ? item.minOrderSize : Number(prev.min_order_size || 0),
+      missed_polls: 0,
+      is_seed: Number(prev.is_seed || 0),
+      first_seen_at: Number(prev.first_seen_at || now),
+      last_seen_at: now,
+      delisted_at: null,
+      updated_at: now
+    });
+    if (levChanged) {
+      const notif = await insertPlatformNotification(db, {
+        id: `notif_spec_${item.symbol}_${now}`,
+        kind: 'spec_change',
+        severity: 'info',
+        title: `${item.baseSymbol}/USDC Leverage Updated`,
+        body: `Max leverage updated from ${prevLev}x to ${item.maxLeverage}x.`,
+        market_id: item.marketId,
+        symbol: item.symbol,
+        action_url: `/trade/${item.marketId}`,
+        show_banner: 0,
+        active: 1,
+        created_by: 'system',
+        created_at: now,
+        expires_at: null
+      });
+      specChanges.push({
+        symbol: item.symbol,
+        marketId: item.marketId,
+        fromLeverage: prevLev,
+        toLeverage: item.maxLeverage,
+        notification: notif
+      });
+    }
+  }
+
+  // Check active rows missing from live specs (2-strike confirmation to avoid false delists)
+  for (const prev of existingMap.values()) {
+    const sym = String(prev.symbol || '').toUpperCase();
+    if (!sym || prev.status !== 'active' || liveMap.has(sym)) continue;
+    const nextMissed = Number(prev.missed_polls || 0) + 1;
+    const norm = normalizePacificaCatalogSymbol(sym) || { symbol: sym, baseSymbol: sym, marketId: prev.market_id || `${sym}-PERP` };
+    if (nextMissed >= confirmThreshold) {
+      await upsertRow({
+        symbol: sym,
+        market_id: norm.marketId,
+        status: 'delisted',
+        max_leverage: Number(prev.max_leverage || 0),
+        tick_size: Number(prev.tick_size || 0),
+        lot_size: Number(prev.lot_size || 0),
+        min_order_size: Number(prev.min_order_size || 0),
+        missed_polls: nextMissed,
+        is_seed: Number(prev.is_seed || 0),
+        first_seen_at: Number(prev.first_seen_at || now),
+        last_seen_at: Number(prev.last_seen_at || now),
+        delisted_at: now,
+        updated_at: now
+      });
+      const notif = await insertPlatformNotification(db, {
+        id: `notif_delist_${sym}_${now}`,
+        kind: 'delisting',
+        severity: 'warning',
+        title: `Market Delisted: ${norm.baseSymbol}/USDC`,
+        body: `${norm.baseSymbol}/USDC perpetual has been delisted from active order routing. Please close any remaining open positions.`,
+        market_id: norm.marketId,
+        symbol: sym,
+        action_url: `/trade/${norm.marketId}`,
+        show_banner: 0,
+        active: 1,
+        created_by: 'system',
+        created_at: now,
+        expires_at: null
+      });
+      delisted.push({ symbol: sym, marketId: norm.marketId, notification: notif });
+    } else {
+      await upsertRow({
+        symbol: sym,
+        market_id: norm.marketId,
+        status: 'active',
+        max_leverage: Number(prev.max_leverage || 0),
+        tick_size: Number(prev.tick_size || 0),
+        lot_size: Number(prev.lot_size || 0),
+        min_order_size: Number(prev.min_order_size || 0),
+        missed_polls: nextMissed,
+        is_seed: Number(prev.is_seed || 0),
+        first_seen_at: Number(prev.first_seen_at || now),
+        last_seen_at: Number(prev.last_seen_at || now),
+        delisted_at: null,
+        updated_at: now
+      });
+    }
+  }
+
+  if (listed.length > 0 || delisted.length > 0) {
+    const parts = [];
+    if (listed.length > 0) parts.push(`Listed (${listed.length}): ${listed.map((x) => x.symbol).join(', ')}`);
+    if (delisted.length > 0) parts.push(`Delisted (${delisted.length}): ${delisted.map((x) => x.symbol).join(', ')}`);
+    await notifyAdminWebhook(env, {
+      event: delisted.length > 0 ? 'delisting' : 'listing',
+      title: `Bitmae Market Catalog Update`,
+      body: parts.join('\n'),
+      fields: [
+        { name: 'Active Markets', value: String(liveMap.size), inline: true },
+        { name: 'New', value: String(listed.length), inline: true },
+        { name: 'Delisted', value: String(delisted.length), inline: true }
+      ],
+      fetchImpl
+    }).catch(() => {});
+  }
+
+  const catalogState = await getMarketCatalogState(env, { now });
+  return {
+    ok: true,
+    seeded: false,
+    activeCount: catalogState.activeCount,
+    listed,
+    delisted,
+    specChanges,
+    catalogState
+  };
+}
+
+export async function listPlatformNotifications(
+  env = {},
+  { limit = 40, includeInactive = false, now = Date.now() } = {}
+) {
+  const safeLimit = Math.max(1, Math.min(200, Number(limit || 40)));
+  const db = getDb(env);
+  let rawRows = [];
+  if (db) {
+    await ensureD1Schema(db);
+    const sql = includeInactive
+      ? 'SELECT * FROM platform_notifications ORDER BY created_at DESC LIMIT ?'
+      : 'SELECT * FROM platform_notifications WHERE active = 1 AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC LIMIT ?';
+    const res = includeInactive
+      ? await db.prepare(sql).bind(safeLimit).all()
+      : await db.prepare(sql).bind(now, safeLimit).all();
+    rawRows = Array.isArray(res?.results) ? res.results : [];
+  } else {
+    rawRows = Array.from(memoryStore.platformNotifications.values())
+      .filter((r) => {
+        if (includeInactive) return true;
+        if (!Number(r.active ?? 1)) return false;
+        if (r.expires_at && Number(r.expires_at) <= now) return false;
+        return true;
+      })
+      .sort((a, b) => Number(b.created_at || 0) - Number(a.created_at || 0))
+      .slice(0, safeLimit);
+  }
+
+  const notifications = rawRows.map(formatNotificationRow);
+  const activeBanner =
+    notifications.find((n) => n.active && n.showBanner && (!n.expiresAt || n.expiresAt > now)) || null;
+  const catalogState = await getMarketCatalogState(env, { now });
+
+  return {
+    ok: true,
+    notifications,
+    activeBanner,
+    newSymbols: catalogState.newSymbols,
+    delistedSymbols: catalogState.delistedSymbols,
+    catalogSummary: {
+      activeCount: catalogState.activeCount,
+      delistedCount: catalogState.delistedCount
+    }
+  };
+}
+
+export async function adminManageNotifications(
+  env = {},
+  { actor = '', action = '', payload = {}, now = Date.now(), fetchImpl = fetch } = {}
+) {
+  const db = getDb(env);
+  if (db) await ensureD1Schema(db);
+
+  if (action === 'create_announcement') {
+    const title = String(payload?.title || '').trim().slice(0, 140);
+    const body = String(payload?.body || '').trim().slice(0, 600);
+    if (!title || !body) throw makeHttpError('Announcement title and message are required.', 400);
+    const rawSev = String(payload?.severity || 'info').toLowerCase();
+    const severity = VALID_NOTIF_SEVERITIES.has(rawSev) ? rawSev : 'info';
+    const marketId = String(payload?.marketId || '').trim().toUpperCase().slice(0, 32);
+    const symbol = marketId ? marketId.replace(/-PERP$/i, '') : String(payload?.symbol || '').trim().toUpperCase().slice(0, 24);
+    const actionUrl = String(payload?.actionUrl || (marketId ? `/trade/${marketId}` : '')).trim().slice(0, 160);
+    const showBanner = Boolean(payload?.showBanner);
+    const expHours = Number(payload?.expiresInHours || 0);
+    const expiresAt = Number.isFinite(expHours) && expHours > 0 ? now + Math.round(expHours * 3_600_000) : null;
+
+    const notif = await insertPlatformNotification(db, {
+      id: `notif_ann_${makeUuid().slice(0, 12)}`,
+      kind: 'announcement',
+      severity,
+      title,
+      body,
+      market_id: marketId,
+      symbol,
+      action_url: actionUrl,
+      show_banner: showBanner ? 1 : 0,
+      active: 1,
+      created_by: String(actor || 'admin'),
+      created_at: now,
+      expires_at: expiresAt
+    });
+
+    let webhook = null;
+    if (payload?.sendWebhook) {
+      webhook = await notifyAdminWebhook(env, {
+        event: severity,
+        title,
+        body,
+        fields: [
+          ...(marketId ? [{ name: 'Market', value: marketId, inline: true }] : []),
+          { name: 'Banner', value: showBanner ? 'Pinned' : 'Inbox Only', inline: true }
+        ],
+        fetchImpl
+      }).catch(() => null);
+    }
+
+    return { ok: true, notification: notif, webhook };
+  }
+
+  if (action === 'toggle_notification') {
+    const id = String(payload?.id || '').trim();
+    if (!id) throw makeHttpError('Notification ID is required.', 400);
+    const activeVal = payload?.active ? 1 : 0;
+    if (db) {
+      const existing = await db.prepare('SELECT * FROM platform_notifications WHERE id = ?').bind(id).first();
+      if (!existing) throw makeHttpError('Notification not found.', 404);
+      await db.prepare('UPDATE platform_notifications SET active = ? WHERE id = ?').bind(activeVal, id).run();
+      const updated = await db.prepare('SELECT * FROM platform_notifications WHERE id = ?').bind(id).first();
+      return { ok: true, notification: formatNotificationRow(updated) };
+    }
+    const existing = memoryStore.platformNotifications.get(id);
+    if (!existing) throw makeHttpError('Notification not found.', 404);
+    const updated = { ...existing, active: activeVal };
+    memoryStore.platformNotifications.set(id, updated);
+    return { ok: true, notification: formatNotificationRow(updated) };
+  }
+
+  if (action === 'sync_catalog') {
+    const out = await syncPacificaCatalogDiff(env, {
+      specs: Array.isArray(payload?.specs) ? payload.specs : null,
+      now,
+      delistConfirmPolls: Number(payload?.delistConfirmPolls || 2),
+      fetchImpl
+    });
+    return out;
+  }
+
+  if (action === 'test_webhook') {
+    const webhook = await notifyAdminWebhook(env, {
+      event: 'info',
+      title: 'Bitmae Alert Webhook Connected',
+      body: 'Test notification triggered from Bitmae Admin console.',
+      fields: [{ name: 'Admin', value: String(actor || 'admin'), inline: true }],
+      fetchImpl
+    });
+    return { ok: true, webhook };
+  }
+
+  throw makeHttpError(`Unsupported notification admin action: ${action}`, 400);
 }

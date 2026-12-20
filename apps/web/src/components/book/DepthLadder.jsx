@@ -1,7 +1,8 @@
-import React, { useState, memo, useMemo } from 'react';
+import React, { useState, useEffect, useRef, memo, useMemo } from 'react';
 import { useBitmae } from '../../context/BitmaeContext';
-import { formatPrice } from '../../lib/format';
-import { ChevronDown } from 'lucide-react';
+import { formatPrice, formatUsd } from '../../lib/format';
+import { computeOrderBookStats } from '../../lib/tradingHelpers';
+import { ArrowDown, ArrowUp, ChevronDown } from 'lucide-react';
 
 function DepthModeIcon({ mode }) {
   return (
@@ -29,6 +30,7 @@ function DepthModeIcon({ mode }) {
 export const DepthLadder = memo(({ fullWidth = false, edgeToEdge = false, forcedTab = null, onPricePick = null }) => {
   const {
     activeMarket,
+    prices,
     orderBook,
     recentTrades,
     groupingMultiplier,
@@ -39,10 +41,29 @@ export const DepthLadder = memo(({ fullWidth = false, edgeToEdge = false, forced
   const [tab, setTab] = useState(forcedTab || 'book');
   const [unitMode, setUnitMode] = useState('USD');
   const [depthMode, setDepthMode] = useState('both');
+  const [hoveredRow, setHoveredRow] = useState(null);
+  const [priceDir, setPriceDir] = useState('flat');
+  const prevPriceRef = useRef(0);
   const activeTab = forcedTab || tab;
   const isUsd = unitMode === 'USD';
   const szDec = Math.min(4, Math.max(2, activeMarket?.szDecimals ?? 2));
   const symbol = activeMarket?.symbol || 'SOL';
+  const liveMarkPx = Number(prices?.[activeMarket?.id]?.price || (activeMarket?.marketKind === 1 ? activeMarket?.initialPrice : 0));
+
+  useEffect(() => {
+    prevPriceRef.current = 0;
+    setPriceDir('flat');
+    setHoveredRow(null);
+  }, [activeMarket?.id]);
+
+  useEffect(() => {
+    if (!(liveMarkPx > 0)) return;
+    const prev = prevPriceRef.current;
+    if (prev > 0 && liveMarkPx !== prev) {
+      setPriceDir(liveMarkPx > prev ? 'up' : 'down');
+    }
+    prevPriceRef.current = liveMarkPx;
+  }, [liveMarkPx]);
 
   const asks = useMemo(() => {
     if (depthMode === 'bids') return [];
@@ -64,6 +85,11 @@ export const DepthLadder = memo(({ fullWidth = false, edgeToEdge = false, forced
     }
     return m;
   }, [asks, bids, isUsd]);
+
+  const bookStats = useMemo(
+    () => computeOrderBookStats(asks, bids, hoveredRow),
+    [asks, bids, hoveredRow]
+  );
 
   const pickPrice = (px) => {
     if (px > 0) {
@@ -161,16 +187,23 @@ export const DepthLadder = memo(({ fullWidth = false, edgeToEdge = false, forced
               </div>
             ) : (
               <>
-                <div className="flex flex-col justify-end space-y-[1px]">
-                  {asks.map((a) => {
+                <div
+                  className="flex flex-col justify-end space-y-[1px]"
+                  onMouseLeave={() => setHoveredRow(null)}
+                >
+                  {asks.map((a, idx) => {
                     const depthVal = isUsd ? a.totalUsd : a.total;
                     const widthPct = Math.min(100, (depthVal / maxTotal) * 100);
+                    const isHoverIncluded = hoveredRow?.side === 'ask' && idx >= hoveredRow.index;
                     return (
                       <button
                         key={`ask-${a.price}`}
                         type="button"
+                        onMouseEnter={() => setHoveredRow({ side: 'ask', index: idx })}
                         onClick={() => pickPrice(a.price)}
-                        className="relative h-[20px] px-1.5 grid grid-cols-3 items-center text-[11px] hover:bg-white/[0.04] rounded cursor-pointer text-left"
+                        className={`relative h-[20px] px-1.5 grid grid-cols-3 items-center text-[11px] rounded cursor-pointer text-left transition-colors ${
+                          isHoverIncluded ? 'bg-rose-500/[0.08]' : 'hover:bg-white/[0.04]'
+                        }`}
                       >
                         <span
                           className="absolute inset-y-0 right-0 bg-rose-500/[0.11] rounded-r pointer-events-none"
@@ -188,23 +221,50 @@ export const DepthLadder = memo(({ fullWidth = false, edgeToEdge = false, forced
                   })}
                 </div>
 
-                <div className="my-1 px-2 py-1 rounded bg-white/[0.025] flex items-center justify-between text-[11px]">
-                  <span className="text-zinc-500">Spread</span>
-                  <span className="text-zinc-200 font-semibold">
-                    {formatPrice(orderBook?.spread || 0)} ({(orderBook?.spreadPct || 0).toFixed(3)}%)
-                  </span>
+                <div className="my-1 px-2 py-1.5 rounded bg-white/[0.03] flex items-center justify-between gap-2 text-[11px] min-w-0">
+                  <div className="flex items-center gap-1 min-w-0 shrink-0">
+                    <span
+                      className={`text-sm font-extrabold leading-none ${
+                        priceDir === 'up'
+                          ? 'text-emerald-400'
+                          : priceDir === 'down'
+                            ? 'text-rose-400'
+                            : 'text-white'
+                      }`}
+                    >
+                      {liveMarkPx > 0 ? formatPrice(liveMarkPx) : '—'}
+                    </span>
+                    {priceDir === 'up' && <ArrowUp className="w-3 h-3 text-emerald-400 shrink-0" />}
+                    {priceDir === 'down' && <ArrowDown className="w-3 h-3 text-rose-400 shrink-0" />}
+                  </div>
+                  {bookStats.hoverSummary ? (
+                    <span className="text-[10px] text-zinc-300 font-semibold truncate text-right">
+                      Avg ${formatPrice(bookStats.hoverSummary.avgPrice)} · Cum {formatUsd(bookStats.hoverSummary.sumUsd, 0)}
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-zinc-400 font-medium truncate text-right">
+                      Spread {formatPrice(orderBook?.spread || 0)} ({(orderBook?.spreadPct || 0).toFixed(3)}%)
+                    </span>
+                  )}
                 </div>
 
-                <div className="flex flex-col space-y-[1px]">
-                  {bids.map((b) => {
+                <div
+                  className="flex flex-col space-y-[1px]"
+                  onMouseLeave={() => setHoveredRow(null)}
+                >
+                  {bids.map((b, idx) => {
                     const depthVal = isUsd ? b.totalUsd : b.total;
                     const widthPct = Math.min(100, (depthVal / maxTotal) * 100);
+                    const isHoverIncluded = hoveredRow?.side === 'bid' && idx <= hoveredRow.index;
                     return (
                       <button
                         key={`bid-${b.price}`}
                         type="button"
+                        onMouseEnter={() => setHoveredRow({ side: 'bid', index: idx })}
                         onClick={() => pickPrice(b.price)}
-                        className="relative h-[20px] px-1.5 grid grid-cols-3 items-center text-[11px] hover:bg-white/[0.04] rounded cursor-pointer text-left"
+                        className={`relative h-[20px] px-1.5 grid grid-cols-3 items-center text-[11px] rounded cursor-pointer text-left transition-colors ${
+                          isHoverIncluded ? 'bg-emerald-500/[0.08]' : 'hover:bg-white/[0.04]'
+                        }`}
                       >
                         <span
                           className="absolute inset-y-0 right-0 bg-emerald-500/[0.11] rounded-r pointer-events-none"
@@ -224,6 +284,23 @@ export const DepthLadder = memo(({ fullWidth = false, edgeToEdge = false, forced
               </>
             )}
           </div>
+
+          {asks.length > 0 || bids.length > 0 ? (
+            <div className="shrink-0 px-2.5 py-1.5 bg-white/[0.015] flex items-center gap-2 text-[10px] font-bold tabular-nums">
+              <span className="text-emerald-400 shrink-0">B {bookStats.bidPct.toFixed(0)}%</span>
+              <div className="flex-1 h-1 rounded-full overflow-hidden flex bg-white/[0.06]">
+                <span
+                  className="h-full bg-emerald-400/80 transition-all duration-300"
+                  style={{ width: `${bookStats.bidPct}%` }}
+                />
+                <span
+                  className="h-full bg-rose-400/80 transition-all duration-300"
+                  style={{ width: `${bookStats.askPct}%` }}
+                />
+              </div>
+              <span className="text-rose-400 shrink-0">{bookStats.askPct.toFixed(0)}% S</span>
+            </div>
+          ) : null}
         </>
       ) : (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden tabular-nums">

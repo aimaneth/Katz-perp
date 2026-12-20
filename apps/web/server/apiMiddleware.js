@@ -17,6 +17,8 @@ import {
   handleAdminConfigPost,
   handleAdminFeeAtasGet,
   handleAdminInviteCodePost,
+  handleAdminNotificationsGet,
+  handleAdminNotificationsPost,
   handleAdminOverviewGet,
   handleAdminWaitlistGet,
   handleBookGet,
@@ -41,6 +43,7 @@ import {
   handleMainnetSwapTxPost,
   handleMainnetSwiftOrderPost,
   handleMainnetTradesGet,
+  handleNotificationsGet,
   handlePricesGet,
   handlePublicConfigGet,
   handleReferralsBindPost,
@@ -539,6 +542,27 @@ export function bitmaeApiVitePlugin() {
 
         if (urlPath === '/api/admin/invite-code' && req.method === 'POST') {
           const out = await handleAdminInviteCodePost(await readNodeBody(req), resolvedEnv, req.headers);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/notifications') {
+          const out = await handleNotificationsGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/admin/notifications' && req.method === 'GET') {
+          const out = await handleAdminNotificationsGet(req.url, origin, resolvedEnv);
+          res.writeHead(out.status, out.headers);
+          res.end(JSON.stringify(out.body));
+          return;
+        }
+
+        if (urlPath === '/api/admin/notifications' && req.method === 'POST') {
+          const out = await handleAdminNotificationsPost(await readNodeBody(req), resolvedEnv, req.headers);
           res.writeHead(out.status, out.headers);
           res.end(JSON.stringify(out.body));
           return;

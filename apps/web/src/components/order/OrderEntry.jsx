@@ -8,8 +8,9 @@ import {
   quotePropAmm
 } from '@bitmae/sdk';
 import { useBitmae } from '../../context/BitmaeContext';
-import { formatCompactUsd, formatPairText, formatPrice, formatUsd } from '../../lib/format';
+import { formatCompactUsd, formatPairText, formatPrice, formatSignedUsd, formatUsd } from '../../lib/format';
 import { buildScaledOrderLadder } from '../../lib/orderLadder';
+import { buildLeveragePresets, calcPriceFromRoePct, estimateTpslOutcome } from '../../lib/tradingHelpers';
 import { SlidersHorizontal, Zap } from 'lucide-react';
 
 export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = true, onClose = null }) => {
@@ -90,6 +91,12 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
     : isMainnetJupiter && isJupMarket
       ? (activeMarket?.jupiterMaxLeverage || 100)
       : (activeMarket?.maxLeverage || 50);
+
+  const levPresets = useMemo(() => buildLeveragePresets(maxLev), [maxLev]);
+  const userFeeTier = platformConfig?.userFeeProfile?.tier || 'Bronze';
+  const effectiveBuilderBps = Number(
+    platformConfig?.userFeeProfile?.effectiveBuilderFeeBps ?? platformConfig?.baseBuilderFeeBps ?? 5
+  );
 
   useEffect(() => {
     if (isSheet) setIsLong(initialSide);
@@ -449,6 +456,27 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
               onChange={(e) => setDraftLev(Number(e.target.value))}
               className="w-full accent-zinc-200 cursor-pointer"
             />
+            <div className="flex flex-wrap gap-1 tabular-nums">
+              {levPresets.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setDraftLev(preset)}
+                  className={`flex-1 min-w-[36px] py-1 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                    draftLev === preset
+                      ? 'bg-zinc-100 text-zinc-950'
+                      : 'bitmae-surface text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {preset}x
+                </button>
+              ))}
+            </div>
+            {draftLev >= 20 && (
+              <p className="text-[10px] text-amber-300 leading-snug">
+                High leverage tightens liquidation buffer.
+              </p>
+            )}
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -980,23 +1008,103 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
         )}
 
         {!isMainnetJupiter && showTpSl && (orderType === 'Market' || orderType === 'Limit') && (
-          <div className="grid grid-cols-2 gap-2">
-            <input
-              type="number"
-              step="any"
-              value={tpInput}
-              onChange={(e) => setTpInput(e.target.value)}
-              placeholder="Take Profit $"
-              className="bitmae-input px-2.5 py-2 rounded-lg text-xs text-white placeholder-zinc-500 tabular-nums"
-            />
-            <input
-              type="number"
-              step="any"
-              value={slInput}
-              onChange={(e) => setSlInput(e.target.value)}
-              placeholder="Stop Loss $"
-              className="bitmae-input px-2.5 py-2 rounded-lg text-xs text-white placeholder-zinc-500 tabular-nums"
-            />
+          <div className="bitmae-surface rounded-xl p-2.5 space-y-2 text-[11px] tabular-nums">
+            {(() => {
+              const effLev = Math.min(maxLev, lev);
+              const tpOut = estimateTpslOutcome({
+                entryPrice: refPrice,
+                targetPrice: Number(tpInput || 0),
+                sizeBase,
+                leverage: effLev,
+                isLong
+              });
+              const slOut = estimateTpslOutcome({
+                entryPrice: refPrice,
+                targetPrice: Number(slInput || 0),
+                sizeBase,
+                leverage: effLev,
+                isLong
+              });
+              return (
+                <>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-semibold text-zinc-400">Take Profit</span>
+                      <div className="flex items-center gap-1">
+                        {[25, 50, 100].map((roe) => (
+                          <button
+                            key={roe}
+                            type="button"
+                            onClick={() => {
+                              const px = calcPriceFromRoePct({ entryPrice: refPrice, roePct: roe, leverage: effLev, isLong });
+                              if (px > 0) setTpInput(String(px));
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-emerald-500/20 text-[9px] font-bold text-emerald-400 cursor-pointer"
+                          >
+                            +{roe}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <input
+                      type="number"
+                      step="any"
+                      value={tpInput}
+                      onChange={(e) => setTpInput(e.target.value)}
+                      placeholder="Take Profit $"
+                      className="w-full bitmae-input px-2.5 py-1.5 rounded-lg text-xs text-white placeholder-zinc-500 tabular-nums"
+                    />
+                    {tpOut && (
+                      <div className="flex items-center justify-between text-[10px] px-0.5">
+                        <span className="text-zinc-500">Est. Profit</span>
+                        <span className={tpOut.pnlUsd >= 0 && tpOut.roePct >= 0 ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>
+                          {sizeBase > 0 ? `${formatSignedUsd(tpOut.pnlUsd)} ` : ''}
+                          ({tpOut.roePct >= 0 ? '+' : ''}{tpOut.roePct.toFixed(1)}% ROE)
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1 pt-1 border-t border-white/[0.05]">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-semibold text-zinc-400">Stop Loss</span>
+                      <div className="flex items-center gap-1">
+                        {[-10, -25, -50].map((roe) => (
+                          <button
+                            key={roe}
+                            type="button"
+                            onClick={() => {
+                              const px = calcPriceFromRoePct({ entryPrice: refPrice, roePct: roe, leverage: effLev, isLong });
+                              if (px > 0) setSlInput(String(px));
+                            }}
+                            className="px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-rose-500/20 text-[9px] font-bold text-rose-400 cursor-pointer"
+                          >
+                            {roe}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <input
+                      type="number"
+                      step="any"
+                      value={slInput}
+                      onChange={(e) => setSlInput(e.target.value)}
+                      placeholder="Stop Loss $"
+                      className="w-full bitmae-input px-2.5 py-1.5 rounded-lg text-xs text-white placeholder-zinc-500 tabular-nums"
+                    />
+                    {slOut && (
+                      <div className="flex items-center justify-between text-[10px] px-0.5">
+                        <span className="text-zinc-500">Est. Loss</span>
+                        <span className={slOut.roePct >= 0 ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>
+                          {sizeBase > 0 ? `${formatSignedUsd(slOut.pnlUsd)} ` : ''}
+                          ({slOut.roePct >= 0 ? '+' : ''}{slOut.roePct.toFixed(1)}% ROE)
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         )}
 
@@ -1080,10 +1188,21 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
           </div>
         )}
 
+        {activeMarket?.isDelisted && isMainnetDrift && (
+          <div className="px-2.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-200 leading-snug">
+            <span className="font-bold text-amber-300">Market Delisted: </span>
+            This perpetual market has been delisted from active order routing. New positions are disabled; use Reduce-Only or the Positions tab to close any remaining exposure.
+          </div>
+        )}
+
         {/* Primary Submit Button */}
         <button
           type="submit"
-          disabled={submitting || (isMainnetDrift && !reduceOnly && sizeUsd > 0 && sizeUsd < 10)}
+          disabled={
+            submitting ||
+            (isMainnetDrift && !reduceOnly && sizeUsd > 0 && sizeUsd < 10) ||
+            (isMainnetDrift && activeMarket?.isDelisted && !reduceOnly)
+          }
           className={`w-full py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-50 ${
             !wallet.isConnected
               ? 'bg-zinc-100 text-zinc-950 hover:bg-white'
@@ -1141,8 +1260,10 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
                 </span>
               </div>
               <div className="flex justify-between">
-                <span>Taker / Maker Est.</span>
-                <span className="text-zinc-200 font-semibold">0.04% / 0.015%</span>
+                <span>Fee Tier ({userFeeTier})</span>
+                <span className="text-zinc-200 font-semibold">
+                  0.04% / 0.015% + {effectiveBuilderBps.toFixed(1)} bps
+                </span>
               </div>
             </>
           ) : (
@@ -1162,6 +1283,92 @@ export const OrderEntry = ({ isSheet = false, embedded = false, initialSide = tr
             </>
           )}
         </div>
+
+        {/* Desktop Account Margin Card */}
+        {!isSheet && !isMainnetJupiter && (
+          <div className="bitmae-surface rounded-xl p-2.5 space-y-2 text-[11px] tabular-nums">
+            {(() => {
+              const eq = Number(portfolioStats.equity || 0);
+              const used = Number(portfolioStats.totalMarginUsed || 0);
+              const avail = Number(portfolioStats.availableBalance || 0);
+              const uPnl = Number(portfolioStats.unrealizedPnl || 0);
+              const usagePct = eq > 0 ? Math.min(100, Math.max(0, (used / eq) * 100)) : 0;
+              const status =
+                usagePct >= 80
+                  ? { label: 'High Risk', cls: 'bg-rose-500/15 text-rose-400', bar: 'bg-rose-400' }
+                  : usagePct >= 50
+                    ? { label: 'Watch', cls: 'bg-amber-500/15 text-amber-300', bar: 'bg-amber-400' }
+                    : { label: 'Safe', cls: 'bg-emerald-500/15 text-emerald-400', bar: 'bg-emerald-400' };
+              return (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-zinc-200">Margin Account</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide ${status.cls}`}>
+                      {status.label}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1 text-[11px]">
+                    <div className="flex justify-between text-zinc-400">
+                      <span>Account Equity</span>
+                      <span className="font-semibold text-zinc-100">{formatUsd(eq)}</span>
+                    </div>
+                    <div className="flex justify-between text-zinc-400">
+                      <span>Available Margin</span>
+                      <span className="font-semibold text-zinc-100">{formatUsd(avail)}</span>
+                    </div>
+                    <div className="flex justify-between text-zinc-400">
+                      <span>Unrealized PnL</span>
+                      <span className={`font-semibold ${uPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {formatSignedUsd(uPnl)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[10px] text-zinc-500">
+                      <span>Margin Usage</span>
+                      <span className="text-zinc-300 font-semibold">{usagePct.toFixed(1)}%</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${status.bar}`}
+                        style={{ width: `${usagePct}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  {wallet.isConnected ? (
+                    <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => openDepositModal('deposit')}
+                        className="py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-[11px] cursor-pointer transition-colors"
+                      >
+                        Deposit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openDepositModal('withdraw')}
+                        className="py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-zinc-200 font-bold text-[11px] cursor-pointer transition-colors"
+                      >
+                        Withdraw
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setIsConnectModalOpen(true)}
+                      className="w-full py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-zinc-100 font-bold text-[11px] cursor-pointer transition-colors"
+                    >
+                      Connect Wallet
+                    </button>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+        )}
 
         {/* Execution Benchmark Comparison (Devnet Beta only) */}
         {!isMainnetEngine && venueCompare && (

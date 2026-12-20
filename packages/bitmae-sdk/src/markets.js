@@ -1609,11 +1609,18 @@ export function createDynamicPacificaMarket(spec = {}, { marketId = 1000, priceE
 export function mergeDynamicPacificaMarkets(
   baseMarkets = BITMAE_MARKETS,
   pacificaSpecs = [],
-  pacificaPrices = []
+  pacificaPrices = [],
+  catalogMeta = null
 ) {
   const baseList = Array.isArray(baseMarkets) && baseMarkets.length > 0 ? baseMarkets : BITMAE_MARKETS;
   const specs = Array.isArray(pacificaSpecs) ? pacificaSpecs : [];
   const priceRows = Array.isArray(pacificaPrices) ? pacificaPrices : [];
+
+  const getMeta = (upperSym) => {
+    if (!catalogMeta || !upperSym) return null;
+    if (catalogMeta instanceof Map) return catalogMeta.get(upperSym) || null;
+    return catalogMeta[upperSym] || null;
+  };
 
   const priceBySym = new Map();
   for (const p of priceRows) {
@@ -1629,10 +1636,25 @@ export function mergeDynamicPacificaMarkets(
     specByUpperSym.set(raw.toUpperCase(), s);
   }
 
+  const hasLiveCatalog = specByUpperSym.size >= 10;
+
   const merged = baseList.map((m) => {
     const pacSym = String(m.pacificaSymbol || '').toUpperCase();
     const spec = m.pacificaSupported && pacSym ? specByUpperSym.get(pacSym) : null;
-    if (!spec) return m;
+    const meta = getMeta(pacSym);
+    if (!spec) {
+      if (m.pacificaSupported && pacSym && (hasLiveCatalog || meta?.status === 'delisted')) {
+        return {
+          ...m,
+          pacificaSupported: false,
+          driftSupported: false,
+          isDelisted: true,
+          marketStatus: 'delisted',
+          delistedAt: meta?.delistedAt || null
+        };
+      }
+      return m;
+    }
     const liveLev = Number(spec.max_leverage);
     const liveTick = Number(spec.tick_size);
     const liveLot = Number(spec.lot_size);
@@ -1644,7 +1666,11 @@ export function mergeDynamicPacificaMarkets(
         : {}),
       ...(Number.isFinite(liveTick) && liveTick > 0 ? { pacificaTickSize: liveTick } : {}),
       ...(Number.isFinite(liveLot) && liveLot > 0 ? { pacificaLotSize: liveLot } : {}),
-      ...(Number.isFinite(liveMinOrder) && liveMinOrder > 0 ? { pacificaMinOrderUsd: liveMinOrder } : {})
+      ...(Number.isFinite(liveMinOrder) && liveMinOrder > 0 ? { pacificaMinOrderUsd: liveMinOrder } : {}),
+      isDelisted: false,
+      marketStatus: 'active',
+      isNew: Boolean(meta?.isNew),
+      listedAt: meta?.listedAt || null
     };
   });
 
@@ -1667,7 +1693,14 @@ export function mergeDynamicPacificaMarkets(
       priceEntry: priceBySym.get(upperSym) || null
     });
     if (dyn) {
-      merged.push(dyn);
+      const meta = getMeta(upperSym);
+      merged.push({
+        ...dyn,
+        isDelisted: false,
+        marketStatus: 'active',
+        isNew: Boolean(meta?.isNew),
+        listedAt: meta?.listedAt || null
+      });
       seenIds.add(dyn.id);
       seenPacSyms.add(upperSym);
       seenBaseSyms.add(dyn.symbol);

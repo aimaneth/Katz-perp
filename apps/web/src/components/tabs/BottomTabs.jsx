@@ -1,12 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useBitmae } from '../../context/BitmaeContext';
 import { formatPairText, formatPrice, formatSignedUsd, formatUsd, truncatePubkey } from '../../lib/format';
 import { MarketPairLabel } from '../ui/MarketPairLabel';
 import { copyPnlCardImage, downloadPnlCardPng, renderPnlShareCard } from '../../lib/pnlCard';
+import { buildFundingCsv, buildPerpTradesCsv, downloadCsvFile } from '../../lib/csvExport';
+import { calcPriceFromRoePct, estimateTpslOutcome } from '../../lib/tradingHelpers';
 import { Copy, Download, ExternalLink, Image as ImageIcon, Share2, X } from 'lucide-react';
 
 export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
   const {
+    activeMarketId,
+    platformConfig,
     livePositions,
     openOrders,
     tradeHistory,
@@ -34,6 +38,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
   } = useBitmae();
 
   const [tab, setTab] = useState('positions');
+  const [currentMarketOnly, setCurrentMarketOnly] = useState(false);
   const [tpslTarget, setTpslTarget] = useState(null);
   const [tpInput, setTpInput] = useState('');
   const [slInput, setSlInput] = useState('');
@@ -82,8 +87,26 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
     setPnlDataUrl(imgUrl);
   };
 
+  const isAdmin = Boolean(platformConfig?.isAdmin);
   const solPx = Number(prices['SOL-PERP']?.price || 0);
   const jitoPx = solPx * 1.08;
+
+  const visiblePositions = useMemo(
+    () => (currentMarketOnly ? livePositions.filter((p) => p.marketId === activeMarketId) : livePositions),
+    [currentMarketOnly, livePositions, activeMarketId]
+  );
+  const visibleOrders = useMemo(
+    () => (currentMarketOnly ? openOrders.filter((o) => o.marketId === activeMarketId) : openOrders),
+    [currentMarketOnly, openOrders, activeMarketId]
+  );
+  const visibleHistory = useMemo(
+    () => (currentMarketOnly ? tradeHistory.filter((tr) => tr.marketId === activeMarketId) : tradeHistory),
+    [currentMarketOnly, tradeHistory, activeMarketId]
+  );
+  const visibleFunding = useMemo(() => {
+    const list = Array.isArray(mainnetFundingHistory) ? mainnetFundingHistory : [];
+    return currentMarketOnly ? list.filter((fp) => fp.marketId === activeMarketId) : list;
+  }, [currentMarketOnly, mainnetFundingHistory, activeMarketId]);
 
   useEffect(() => {
     if (isMainnetJupiter && tab === 'orders') {
@@ -91,21 +114,31 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
     }
   }, [isMainnetJupiter, tab]);
 
+  useEffect(() => {
+    if (!isAdmin && tab === 'onchain') {
+      setTab('positions');
+    }
+  }, [isAdmin, tab]);
+
   const tabs = isMainnetJupiter
     ? [
-        { id: 'positions', label: `Positions (${livePositions.length})` },
+        { id: 'positions', label: `Positions (${visiblePositions.length})` },
         { id: 'collateral', label: 'Wallet Balances' },
         { id: 'history', label: 'Trade History' },
-        { id: 'onchain', label: `On-Chain Log (${executionLog.length})` }
+        ...(isAdmin ? [{ id: 'onchain', label: `On-Chain Log (${executionLog.length})` }] : [])
       ]
     : [
-        { id: 'positions', label: `Positions (${livePositions.length})` },
-        { id: 'orders', label: `Open Orders (${openOrders.length})` },
+        { id: 'positions', label: `Positions (${visiblePositions.length})` },
+        { id: 'orders', label: `Open Orders (${visibleOrders.length})` },
         { id: 'collateral', label: isMainnetDrift ? 'Cross-Margin Collateral' : 'Collateral' },
         { id: 'history', label: 'Trade History' },
         ...(isMainnetDrift ? [{ id: 'funding', label: 'Funding' }] : []),
-        { id: 'onchain', label: `On-Chain Log (${executionLog.length})` }
+        ...(isAdmin ? [{ id: 'onchain', label: `On-Chain Log (${executionLog.length})` }] : [])
       ];
+
+  const canFilterMarket = tab === 'positions' || tab === 'orders' || tab === 'history' || tab === 'funding';
+  const showExportHistory = tab === 'history' && visibleHistory.length > 0;
+  const showExportFunding = tab === 'funding' && visibleFunding.length > 0;
 
   return (
     <div
@@ -130,56 +163,103 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
           ))}
         </div>
 
-        {tab === 'positions' && livePositions.length > 0 && (
-          <button
-            type="button"
-            disabled={closingAll}
-            onClick={async () => {
-              if (!confirmCloseAll) {
-                setConfirmCloseAll(true);
-                return;
-              }
-              setConfirmCloseAll(false);
-              setClosingAll(true);
-              try {
-                await closeAllPositions?.();
-              } finally {
-                setClosingAll(false);
-              }
-            }}
-            className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer shrink-0 transition-colors ${
-              confirmCloseAll
-                ? 'bg-rose-500 text-white'
-                : 'bg-white/[0.06] hover:bg-rose-500/20 text-zinc-200 hover:text-rose-200'
-            }`}
-          >
-            {closingAll ? 'Closing...' : confirmCloseAll ? `Confirm Close All (${livePositions.length})` : 'Close All'}
-          </button>
-        )}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canFilterMarket && (
+            <button
+              type="button"
+              onClick={() => setCurrentMarketOnly((v) => !v)}
+              className={`px-2 py-1 rounded text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                currentMarketOnly
+                  ? 'bg-white/[0.12] text-white'
+                  : 'bg-white/[0.04] text-zinc-400 hover:text-zinc-200'
+              }`}
+              title="Filter rows to active trading pair"
+            >
+              Current Pair
+            </button>
+          )}
 
-        {tab === 'orders' && openOrders.length > 0 && (
-          <button
-            type="button"
-            onClick={cancelAllOrders}
-            className="px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-zinc-200 cursor-pointer shrink-0"
-          >
-            Cancel All
-          </button>
-        )}
+          {showExportHistory && (
+            <button
+              type="button"
+              onClick={() => {
+                const ok = downloadCsvFile(buildPerpTradesCsv(visibleHistory), 'bitmae-perp-trades.csv');
+                if (ok) pushToast('CSV Exported', `Saved ${visibleHistory.length} trade rows.`, 'success');
+              }}
+              className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-zinc-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3 h-3" />
+              <span className="hidden sm:inline">Export CSV</span>
+            </button>
+          )}
+
+          {showExportFunding && (
+            <button
+              type="button"
+              onClick={() => {
+                const ok = downloadCsvFile(buildFundingCsv(visibleFunding), 'bitmae-funding.csv');
+                if (ok) pushToast('CSV Exported', `Saved ${visibleFunding.length} funding rows.`, 'success');
+              }}
+              className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-zinc-200 inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3 h-3" />
+              <span className="hidden sm:inline">Export CSV</span>
+            </button>
+          )}
+
+          {tab === 'positions' && livePositions.length > 0 && (
+            <button
+              type="button"
+              disabled={closingAll}
+              onClick={async () => {
+                if (!confirmCloseAll) {
+                  setConfirmCloseAll(true);
+                  return;
+                }
+                setConfirmCloseAll(false);
+                setClosingAll(true);
+                try {
+                  await closeAllPositions?.();
+                } finally {
+                  setClosingAll(false);
+                }
+              }}
+              className={`px-2.5 py-1 rounded text-[11px] font-bold cursor-pointer shrink-0 transition-colors ${
+                confirmCloseAll
+                  ? 'bg-rose-500 text-white'
+                  : 'bg-white/[0.06] hover:bg-rose-500/20 text-zinc-200 hover:text-rose-200'
+              }`}
+            >
+              {closingAll ? 'Closing...' : confirmCloseAll ? `Confirm Close All (${livePositions.length})` : 'Close All'}
+            </button>
+          )}
+
+          {tab === 'orders' && openOrders.length > 0 && (
+            <button
+              type="button"
+              onClick={cancelAllOrders}
+              className="px-2.5 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-zinc-200 cursor-pointer shrink-0"
+            >
+              Cancel All
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Tab Body */}
       <div className="flex-1 min-h-0 overflow-auto thin-scrollbar p-2.5 tabular-nums">
         {tab === 'positions' && (
-          livePositions.length === 0 ? (
+          visiblePositions.length === 0 ? (
             <div className="h-full flex items-center justify-center text-zinc-500 text-xs">
-              No open positions. Place a Long or Short order to open a position.
+              {currentMarketOnly && livePositions.length > 0
+                ? 'No open positions on current pair.'
+                : 'No open positions. Place a Long or Short order to open a position.'}
             </div>
           ) : (
             <>
               {/* Mobile Compact Cards */}
               <div className="md:hidden space-y-2">
-                {livePositions.map((pos) => (
+                {visiblePositions.map((pos) => (
                   <div
                     key={pos.positionId || `${pos.marketId}-${pos.isLong ? 'L' : 'S'}-m`}
                     className="bitmae-surface rounded-xl p-2.5 space-y-2 text-[11px]"
@@ -281,7 +361,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.04]">
-                    {livePositions.map((pos) => (
+                    {visiblePositions.map((pos) => (
                       <tr key={pos.positionId || `${pos.marketId}-${pos.isLong ? 'L' : 'S'}`} className="hover:bg-white/[0.02]">
                         <td className="py-2 px-2">
                           <button
@@ -392,14 +472,16 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
         )}
 
         {tab === 'orders' && (
-          openOrders.length === 0 ? (
+          visibleOrders.length === 0 ? (
             <div className="h-full flex items-center justify-center text-zinc-500 text-xs">
-              No resting orders.
+              {currentMarketOnly && openOrders.length > 0
+                ? 'No resting orders on current pair.'
+                : 'No resting orders.'}
             </div>
           ) : (
             <>
               <div className="md:hidden space-y-2">
-                {openOrders.map((o) => {
+                {visibleOrders.map((o) => {
                   const detailText = o.isTwap
                     ? `${Number(o.filledSize || 0).toFixed(3)} / ${Number(o.initialSize || o.sizeBase || 0).toFixed(3)} · ${o.executedSlices || 0}/${o.plannedSlices || '?'} slices`
                     : o.isStopOrder
@@ -459,7 +541,7 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.04]">
-                    {openOrders.map((o) => {
+                    {visibleOrders.map((o) => {
                       const canEdit = isMainnetDrift && o.type === 'LIMIT' && !o.isTwap && !o.isStopOrder;
                       const pxDisplay = o.isTwap
                         ? 'Market Slices'
@@ -512,157 +594,298 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
         )}
 
         {tab === 'collateral' && (
-          <div className="space-y-2">
-            <table className="w-full text-left text-[11px]">
-              <thead>
-                <tr className="text-zinc-500 font-medium">
-                  <th className="py-1.5 px-2">Asset</th>
-                  <th className="py-1.5 px-2">{isMainnetJupiter ? 'Wallet Balance' : isMainnetDrift ? 'Deposited' : 'Balance'}</th>
-                  {isMainnetDrift && <th className="py-1.5 px-2">Wallet Spot</th>}
-                  <th className="py-1.5 px-2">{isMainnetJupiter ? 'Mark Price' : 'Oracle Value'}</th>
-                  {!isMainnetJupiter && <th className="py-1.5 px-2">Risk Weight</th>}
-                  <th className="py-1.5 px-2">{isMainnetJupiter ? 'USD Value' : 'Margin Power'}</th>
-                  <th className="py-1.5 px-2 text-right">Manage</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.04]">
-                {[
-                  { sym: 'USDC', bal: collateral.usdc, spot: mainnetBalances.usdc, unitPx: 1, raw: collateral.usdc, w: '100%', weighted: collateralValuation.usdcUsd },
-                  { sym: 'SOL', bal: collateral.sol, spot: mainnetBalances.sol, unitPx: solPx, raw: collateral.sol * solPx, w: '85%', weighted: collateralValuation.solWeightedUsd },
-                  { sym: 'jitoSOL', bal: collateral.jitosol, spot: mainnetBalances.jitosol, unitPx: jitoPx, raw: collateral.jitosol * jitoPx, w: '80%', weighted: collateralValuation.jitosolWeightedUsd }
-                ].map((c) => (
-                  <tr key={c.sym}>
-                    <td className="py-2 px-2 font-bold text-white">{c.sym}</td>
-                    <td className="py-2 px-2 text-zinc-200">{c.bal.toFixed(isMainnetJupiter || isMainnetDrift ? 4 : 2)}</td>
-                    {isMainnetDrift && <td className="py-2 px-2 text-zinc-400">{c.spot.toFixed(4)}</td>}
-                    <td className="py-2 px-2 text-zinc-300">
-                      {isMainnetJupiter ? (c.unitPx > 0 ? `$${formatPrice(c.unitPx)}` : '—') : formatUsd(c.raw)}
-                    </td>
-                    {!isMainnetJupiter && <td className="py-2 px-2 text-zinc-400">{c.w}</td>}
-                    <td className="py-2 px-2 font-semibold text-zinc-100">
-                      {formatUsd(isMainnetJupiter ? c.raw : c.weighted)}
-                    </td>
-                    <td className="py-2 px-2 text-right">
-                      <button
-                        type="button"
-                        onClick={() => (isMainnetJupiter ? refreshMainnetState() : openDepositModal('deposit'))}
-                        className="px-2 py-1 rounded bg-white/[0.07] hover:bg-white/[0.14] text-zinc-200 cursor-pointer"
-                      >
-                        {isMainnetJupiter ? 'Refresh Wallet' : isMainnetDrift ? 'Deposit / Swap' : 'Deposit / Withdraw'}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          (() => {
+            const colRows = [
+              { sym: 'USDC', bal: collateral.usdc, spot: mainnetBalances.usdc, unitPx: 1, raw: collateral.usdc, w: '100%', weighted: collateralValuation.usdcUsd },
+              { sym: 'SOL', bal: collateral.sol, spot: mainnetBalances.sol, unitPx: solPx, raw: collateral.sol * solPx, w: '85%', weighted: collateralValuation.solWeightedUsd },
+              { sym: 'jitoSOL', bal: collateral.jitosol, spot: mainnetBalances.jitosol, unitPx: jitoPx, raw: collateral.jitosol * jitoPx, w: '80%', weighted: collateralValuation.jitosolWeightedUsd }
+            ];
+            return (
+              <div className="space-y-2">
+                {/* Mobile Cards */}
+                <div className="md:hidden space-y-2">
+                  {colRows.map((c) => (
+                    <div key={`${c.sym}-m`} className="bitmae-surface rounded-xl p-2.5 flex items-center justify-between gap-2 text-[11px]">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-bold text-white">{c.sym}</span>
+                          {!isMainnetJupiter && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-400 font-semibold">
+                              {c.w}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-zinc-400">
+                          {isMainnetJupiter ? 'Wallet' : isMainnetDrift ? 'Deposited' : 'Balance'}:{' '}
+                          <span className="text-zinc-200 font-semibold">{c.bal.toFixed(isMainnetJupiter || isMainnetDrift ? 4 : 2)}</span>
+                          {isMainnetDrift && (
+                            <span className="text-zinc-500"> · Spot {c.spot.toFixed(4)}</span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="text-right">
+                          <div className="font-bold text-zinc-100">{formatUsd(isMainnetJupiter ? c.raw : c.weighted)}</div>
+                          <div className="text-[10px] text-zinc-500">{isMainnetJupiter ? 'USD Value' : 'Margin Power'}</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => (isMainnetJupiter ? refreshMainnetState() : openDepositModal('deposit'))}
+                          className="px-2 py-1.5 rounded-lg bg-white/[0.08] text-zinc-200 font-semibold cursor-pointer"
+                        >
+                          Manage
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Table */}
+                <div className="hidden md:block">
+                  <table className="w-full text-left text-[11px]">
+                    <thead>
+                      <tr className="text-zinc-500 font-medium">
+                        <th className="py-1.5 px-2">Asset</th>
+                        <th className="py-1.5 px-2">{isMainnetJupiter ? 'Wallet Balance' : isMainnetDrift ? 'Deposited' : 'Balance'}</th>
+                        {isMainnetDrift && <th className="py-1.5 px-2">Wallet Spot</th>}
+                        <th className="py-1.5 px-2">{isMainnetJupiter ? 'Mark Price' : 'Oracle Value'}</th>
+                        {!isMainnetJupiter && <th className="py-1.5 px-2">Risk Weight</th>}
+                        <th className="py-1.5 px-2">{isMainnetJupiter ? 'USD Value' : 'Margin Power'}</th>
+                        <th className="py-1.5 px-2 text-right">Manage</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.04]">
+                      {colRows.map((c) => (
+                        <tr key={c.sym}>
+                          <td className="py-2 px-2 font-bold text-white">{c.sym}</td>
+                          <td className="py-2 px-2 text-zinc-200">{c.bal.toFixed(isMainnetJupiter || isMainnetDrift ? 4 : 2)}</td>
+                          {isMainnetDrift && <td className="py-2 px-2 text-zinc-400">{c.spot.toFixed(4)}</td>}
+                          <td className="py-2 px-2 text-zinc-300">
+                            {isMainnetJupiter ? (c.unitPx > 0 ? `$${formatPrice(c.unitPx)}` : '—') : formatUsd(c.raw)}
+                          </td>
+                          {!isMainnetJupiter && <td className="py-2 px-2 text-zinc-400">{c.w}</td>}
+                          <td className="py-2 px-2 font-semibold text-zinc-100">
+                            {formatUsd(isMainnetJupiter ? c.raw : c.weighted)}
+                          </td>
+                          <td className="py-2 px-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => (isMainnetJupiter ? refreshMainnetState() : openDepositModal('deposit'))}
+                              className="px-2 py-1 rounded bg-white/[0.07] hover:bg-white/[0.14] text-zinc-200 cursor-pointer"
+                            >
+                              {isMainnetJupiter ? 'Refresh Wallet' : isMainnetDrift ? 'Deposit / Swap' : 'Deposit / Withdraw'}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()
         )}
 
         {tab === 'history' && (
-          tradeHistory.length === 0 ? (
-            <div className="h-full flex items-center justify-center text-zinc-500 text-xs">No fills yet.</div>
+          visibleHistory.length === 0 ? (
+            <div className="h-full flex items-center justify-center text-zinc-500 text-xs">
+              {currentMarketOnly && tradeHistory.length > 0 ? 'No fills for current pair.' : 'No fills yet.'}
+            </div>
           ) : (
-            <table className="w-full text-left text-[11px]">
-              <thead>
-                <tr className="text-zinc-500 font-medium">
-                  <th className="py-1.5 px-2">Time</th>
-                  <th className="py-1.5 px-2">Market</th>
-                  <th className="py-1.5 px-2">Side</th>
-                  <th className="py-1.5 px-2">Size</th>
-                  <th className="py-1.5 px-2">Exec Price</th>
-                  <th className="py-1.5 px-2">Fee</th>
-                  <th className="py-1.5 px-2">Lane</th>
-                  <th className="py-1.5 px-2 text-right">Tx</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.04]">
-                {tradeHistory.map((tr) => (
-                  <tr key={tr.id} className="hover:bg-white/[0.02]">
-                    <td className="py-1.5 px-2 text-zinc-500">
-                      {tr.ts ? new Date(tr.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
-                    </td>
-                    <td className="py-1.5 px-2 font-bold text-white"><MarketPairLabel market={tr.pair || tr.marketId} /></td>
-                    <td className={`py-1.5 px-2 font-semibold ${tr.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {tr.isLong ? 'Long' : 'Short'}
-                    </td>
-                    <td className="py-1.5 px-2 text-zinc-200">{Number(tr.sizeBase || 0).toFixed(3)}</td>
-                    <td className="py-1.5 px-2 text-zinc-200">${formatPrice(Number(tr.price || 0))}</td>
-                    <td className="py-1.5 px-2 text-zinc-400">{formatUsd(Number(tr.feeUsd || 0))}</td>
-                    <td className="py-1.5 px-2 text-zinc-400">{tr.lane || tr.role || 'Mainnet'}</td>
-                    <td className="py-1.5 px-2 text-right">
-                      {tr.explorerUrl ? (
+            <>
+              {/* Mobile Cards */}
+              <div className="md:hidden space-y-2">
+                {visibleHistory.map((tr) => (
+                  <div key={`${tr.id}-m`} className="bitmae-surface rounded-xl p-2.5 space-y-1.5 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-bold text-white"><MarketPairLabel market={tr.pair || tr.marketId} /></span>
+                        <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${tr.isLong ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'}`}>
+                          {tr.isLong ? 'LONG' : 'SHORT'}
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-zinc-500 shrink-0">
+                        {tr.ts ? new Date(tr.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+                      <div>
+                        <span className="block text-zinc-500">Exec Price</span>
+                        <span className="text-zinc-200 font-semibold">${formatPrice(Number(tr.price || 0))}</span>
+                      </div>
+                      <div>
+                        <span className="block text-zinc-500">Size</span>
+                        <span className="text-zinc-200 font-semibold">{Number(tr.sizeBase || 0).toFixed(3)}</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="block text-zinc-500">Fee</span>
+                        <span className="text-zinc-300 font-semibold">{formatUsd(Number(tr.feeUsd || 0))}</span>
+                      </div>
+                    </div>
+                    {tr.explorerUrl && (
+                      <div className="flex justify-end pt-0.5">
                         <a
                           href={tr.explorerUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-zinc-300 hover:text-white"
+                          className="inline-flex items-center gap-1 text-[10px] text-zinc-300 hover:text-white"
                         >
                           <span>{truncatePubkey(tr.txSig, 4, 4)}</span>
-                          <ExternalLink className="w-3 h-3" />
+                          <ExternalLink className="w-2.5 h-2.5" />
                         </a>
-                      ) : (
-                        <span className="text-zinc-500">—</span>
-                      )}
-                    </td>
-                  </tr>
+                      </div>
+                    )}
+                  </div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block">
+                <table className="w-full text-left text-[11px]">
+                  <thead>
+                    <tr className="text-zinc-500 font-medium">
+                      <th className="py-1.5 px-2">Time</th>
+                      <th className="py-1.5 px-2">Market</th>
+                      <th className="py-1.5 px-2">Side</th>
+                      <th className="py-1.5 px-2">Size</th>
+                      <th className="py-1.5 px-2">Exec Price</th>
+                      <th className="py-1.5 px-2">Fee</th>
+                      <th className="py-1.5 px-2">Lane</th>
+                      <th className="py-1.5 px-2 text-right">Tx</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.04]">
+                    {visibleHistory.map((tr) => (
+                      <tr key={tr.id} className="hover:bg-white/[0.02]">
+                        <td className="py-1.5 px-2 text-zinc-500">
+                          {tr.ts ? new Date(tr.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                        </td>
+                        <td className="py-1.5 px-2 font-bold text-white"><MarketPairLabel market={tr.pair || tr.marketId} /></td>
+                        <td className={`py-1.5 px-2 font-semibold ${tr.isLong ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {tr.isLong ? 'Long' : 'Short'}
+                        </td>
+                        <td className="py-1.5 px-2 text-zinc-200">{Number(tr.sizeBase || 0).toFixed(3)}</td>
+                        <td className="py-1.5 px-2 text-zinc-200">${formatPrice(Number(tr.price || 0))}</td>
+                        <td className="py-1.5 px-2 text-zinc-400">{formatUsd(Number(tr.feeUsd || 0))}</td>
+                        <td className="py-1.5 px-2 text-zinc-400">{tr.lane || tr.role || 'Mainnet'}</td>
+                        <td className="py-1.5 px-2 text-right">
+                          {tr.explorerUrl ? (
+                            <a
+                              href={tr.explorerUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-zinc-300 hover:text-white"
+                            >
+                              <span>{truncatePubkey(tr.txSig, 4, 4)}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : (
+                            <span className="text-zinc-500">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )
         )}
 
         {tab === 'funding' && (
-          !mainnetFundingHistory || mainnetFundingHistory.length === 0 ? (
+          visibleFunding.length === 0 ? (
             <div className="h-full flex items-center justify-center text-zinc-500 text-xs">
-              No funding payments recorded yet.
+              {currentMarketOnly && mainnetFundingHistory?.length > 0
+                ? 'No funding payments for current pair.'
+                : 'No funding payments recorded yet.'}
             </div>
           ) : (
-            <table className="w-full text-left text-[11px]">
-              <thead>
-                <tr className="text-zinc-500 font-medium">
-                  <th className="py-1.5 px-2">Time</th>
-                  <th className="py-1.5 px-2">Market</th>
-                  <th className="py-1.5 px-2">Payment (USD)</th>
-                  <th className="py-1.5 px-2">Rate</th>
-                  <th className="py-1.5 px-2 text-right">Tx</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.04]">
-                {mainnetFundingHistory.map((fp) => (
-                  <tr key={fp.id} className="hover:bg-white/[0.02]">
-                    <td className="py-1.5 px-2 text-zinc-500">
-                      {fp.ts ? new Date(fp.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
-                    </td>
-                    <td className="py-1.5 px-2 font-bold text-white"><MarketPairLabel market={fp.pair || fp.marketId} /></td>
-                    <td className={`py-1.5 px-2 font-semibold ${fp.fundingPaymentUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {formatSignedUsd(fp.fundingPaymentUsd)}
-                    </td>
-                    <td className="py-1.5 px-2 text-zinc-400">
-                      {Number.isFinite(fp.marketFundingRate) ? `${(fp.marketFundingRate * 100).toFixed(4)}%` : '—'}
-                    </td>
-                    <td className="py-1.5 px-2 text-right">
-                      {fp.explorerUrl ? (
+            <>
+              {/* Mobile Cards */}
+              <div className="md:hidden space-y-2">
+                {visibleFunding.map((fp) => (
+                  <div key={`${fp.id}-m`} className="bitmae-surface rounded-xl p-2.5 space-y-1 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white"><MarketPairLabel market={fp.pair || fp.marketId} /></span>
+                      <span className={`font-bold ${fp.fundingPaymentUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {formatSignedUsd(fp.fundingPaymentUsd)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                      <span>
+                        Rate {Number.isFinite(fp.marketFundingRate) ? `${(fp.marketFundingRate * 100).toFixed(4)}%` : '—'}
+                      </span>
+                      <span>
+                        {fp.ts ? new Date(fp.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                      </span>
+                    </div>
+                    {fp.explorerUrl && (
+                      <div className="flex justify-end">
                         <a
                           href={fp.explorerUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-zinc-300 hover:text-white"
+                          className="inline-flex items-center gap-1 text-[10px] text-zinc-300 hover:text-white"
                         >
                           <span>{truncatePubkey(fp.txSig, 4, 4)}</span>
-                          <ExternalLink className="w-3 h-3" />
+                          <ExternalLink className="w-2.5 h-2.5" />
                         </a>
-                      ) : (
-                        <span className="text-zinc-500">—</span>
-                      )}
-                    </td>
-                  </tr>
+                      </div>
+                    )}
+                  </div>
                 ))}
-              </tbody>
-            </table>
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block">
+                <table className="w-full text-left text-[11px]">
+                  <thead>
+                    <tr className="text-zinc-500 font-medium">
+                      <th className="py-1.5 px-2">Time</th>
+                      <th className="py-1.5 px-2">Market</th>
+                      <th className="py-1.5 px-2">Payment (USD)</th>
+                      <th className="py-1.5 px-2">Rate</th>
+                      <th className="py-1.5 px-2 text-right">Tx</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.04]">
+                    {visibleFunding.map((fp) => (
+                      <tr key={fp.id} className="hover:bg-white/[0.02]">
+                        <td className="py-1.5 px-2 text-zinc-500">
+                          {fp.ts ? new Date(fp.ts).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}
+                        </td>
+                        <td className="py-1.5 px-2 font-bold text-white"><MarketPairLabel market={fp.pair || fp.marketId} /></td>
+                        <td className={`py-1.5 px-2 font-semibold ${fp.fundingPaymentUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {formatSignedUsd(fp.fundingPaymentUsd)}
+                        </td>
+                        <td className="py-1.5 px-2 text-zinc-400">
+                          {Number.isFinite(fp.marketFundingRate) ? `${(fp.marketFundingRate * 100).toFixed(4)}%` : '—'}
+                        </td>
+                        <td className="py-1.5 px-2 text-right">
+                          {fp.explorerUrl ? (
+                            <a
+                              href={fp.explorerUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-zinc-300 hover:text-white"
+                            >
+                              <span>{truncatePubkey(fp.txSig, 4, 4)}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : (
+                            <span className="text-zinc-500">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )
         )}
 
-        {tab === 'onchain' && (
+        {tab === 'onchain' && isAdmin && (
           executionLog.length === 0 ? (
             <div className="h-full flex items-center justify-center text-zinc-500 text-xs">
               {isMainnetJupiter || isMainnetDrift
@@ -787,46 +1010,145 @@ export const BottomTabs = ({ fullHeight = false, edgeToEdge = false }) => {
       )}
 
       {/* TP/SL Editor Modal */}
-      {tpslTarget && (
-        <div className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setTpslTarget(null)}>
-          <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto bitmae-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-white text-sm">Set TP / SL · {formatPairText(tpslTarget.pair || tpslTarget.marketId)}</span>
-              <button type="button" onClick={() => setTpslTarget(null)} className="text-zinc-400 hover:text-white cursor-pointer">
-                <X className="w-4 h-4" />
+      {tpslTarget && (() => {
+        const entryPx = Number(tpslTarget.entryPrice || 0);
+        const markPx = Number(tpslTarget.markPrice || 0);
+        const levNum = Math.max(1, Number(tpslTarget.leverage || 1));
+        const szBase = Number(tpslTarget.sizeBase || tpslTarget.size || 0);
+        const tpOut = estimateTpslOutcome({
+          entryPrice: entryPx,
+          targetPrice: Number(tpInput || 0),
+          sizeBase: szBase,
+          leverage: levNum,
+          isLong: Boolean(tpslTarget.isLong)
+        });
+        const slOut = estimateTpslOutcome({
+          entryPrice: entryPx,
+          targetPrice: Number(slInput || 0),
+          sizeBase: szBase,
+          leverage: levNum,
+          isLong: Boolean(tpslTarget.isLong)
+        });
+        return (
+          <div className="fixed inset-0 z-[105] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onClick={() => setTpslTarget(null)}>
+            <div className="w-full max-w-sm max-h-[90dvh] overflow-y-auto bitmae-panel rounded-t-2xl sm:rounded-2xl p-4 space-y-3 tabular-nums" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="font-bold text-white text-sm flex items-center gap-1.5">
+                    <span>Set TP / SL · {formatPairText(tpslTarget.pair || tpslTarget.marketId)}</span>
+                    <span className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold ${tpslTarget.isLong ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'}`}>
+                      {tpslTarget.isLong ? 'LONG' : 'SHORT'} {levNum.toFixed(1).replace(/\.0$/, '')}x
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-zinc-400">
+                    Entry ${formatPrice(entryPx)} · Mark {markPx > 0 ? `$${formatPrice(markPx)}` : '—'}
+                  </div>
+                </div>
+                <button type="button" onClick={() => setTpslTarget(null)} className="text-zinc-400 hover:text-white cursor-pointer">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div className="bitmae-surface rounded-xl p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-semibold text-zinc-300">Take Profit</span>
+                    <div className="flex items-center gap-1">
+                      {[25, 50, 100].map((roe) => (
+                        <button
+                          key={roe}
+                          type="button"
+                          onClick={() => {
+                            const px = calcPriceFromRoePct({
+                              entryPrice: entryPx,
+                              roePct: roe,
+                              leverage: levNum,
+                              isLong: Boolean(tpslTarget.isLong)
+                            });
+                            if (px > 0) setTpInput(String(px));
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-white/[0.06] hover:bg-emerald-500/20 text-[10px] font-bold text-emerald-400 cursor-pointer"
+                        >
+                          +{roe}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    step="any"
+                    value={tpInput}
+                    onChange={(e) => setTpInput(e.target.value)}
+                    placeholder="Take Profit Price ($)"
+                    className="w-full bitmae-input px-3 py-2 rounded-lg text-white text-xs tabular-nums"
+                  />
+                  {tpOut && (
+                    <div className="flex items-center justify-between text-[10px] px-0.5">
+                      <span className="text-zinc-500">Est. Profit</span>
+                      <span className={tpOut.pnlUsd >= 0 && tpOut.roePct >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                        {formatSignedUsd(tpOut.pnlUsd)} ({tpOut.roePct >= 0 ? '+' : ''}{tpOut.roePct.toFixed(1)}% ROE)
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="bitmae-surface rounded-xl p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-semibold text-zinc-300">Stop Loss</span>
+                    <div className="flex items-center gap-1">
+                      {[-10, -25, -50].map((roe) => (
+                        <button
+                          key={roe}
+                          type="button"
+                          onClick={() => {
+                            const px = calcPriceFromRoePct({
+                              entryPrice: entryPx,
+                              roePct: roe,
+                              leverage: levNum,
+                              isLong: Boolean(tpslTarget.isLong)
+                            });
+                            if (px > 0) setSlInput(String(px));
+                          }}
+                          className="px-1.5 py-0.5 rounded bg-white/[0.06] hover:bg-rose-500/20 text-[10px] font-bold text-rose-400 cursor-pointer"
+                        >
+                          {roe}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    step="any"
+                    value={slInput}
+                    onChange={(e) => setSlInput(e.target.value)}
+                    placeholder="Stop Loss Price ($)"
+                    className="w-full bitmae-input px-3 py-2 rounded-lg text-white text-xs tabular-nums"
+                  />
+                  {slOut && (
+                    <div className="flex items-center justify-between text-[10px] px-0.5">
+                      <span className="text-zinc-500">Est. Loss</span>
+                      <span className={slOut.roePct >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                        {formatSignedUsd(slOut.pnlUsd)} ({slOut.roePct >= 0 ? '+' : ''}{slOut.roePct.toFixed(1)}% ROE)
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  updatePositionTpsl(tpslTarget.marketId, tpInput, slInput);
+                  setTpslTarget(null);
+                }}
+                className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs cursor-pointer"
+              >
+                Confirm TP / SL
               </button>
             </div>
-            <div className="space-y-2">
-              <input
-                type="number"
-                step="any"
-                value={tpInput}
-                onChange={(e) => setTpInput(e.target.value)}
-                placeholder="Take Profit Price ($)"
-                className="w-full bitmae-input px-3 py-2 rounded-lg text-white text-xs tabular-nums"
-              />
-              <input
-                type="number"
-                step="any"
-                value={slInput}
-                onChange={(e) => setSlInput(e.target.value)}
-                placeholder="Stop Loss Price ($)"
-                className="w-full bitmae-input px-3 py-2 rounded-lg text-white text-xs tabular-nums"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                updatePositionTpsl(tpslTarget.marketId, tpInput, slInput);
-                setTpslTarget(null);
-              }}
-              className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs cursor-pointer"
-            >
-              Confirm TP / SL
-            </button>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* PnL Share Card Modal */}
       {pnlTarget && pnlDataUrl && (

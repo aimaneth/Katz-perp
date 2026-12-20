@@ -3491,3 +3491,273 @@ test('25. Waitlist CSV export formats all fields cleanly and neutralizes spreads
   assert.match(csv, /1,desk@fund\.xyz,'@desk_trader,E371iq7MxaV4k6byr731JgWK1nQu6Cu7Dfv5ZMUD5GjE,Market Maker,\$100M,Hyperliquid,220,4,BM-DESK01,BM-ROOT,approved,BITMAE-PRIME-001/);
   assert.match(csv, /'=HYPERLINK/);
 });
+
+test('26. Phase 2 trading helpers compute TP/SL ROE prices, leverage presets, order book depth stats, and Spot limit/DCA summaries', async () => {
+  const {
+    buildLeveragePresets,
+    calcPriceFromRoePct,
+    computeOrderBookStats,
+    describeSpotDcaOrder,
+    describeSpotLimitOrder,
+    estimateTpslOutcome
+  } = await import('../src/lib/tradingHelpers.js');
+
+  // TP/SL ROE% -> target trigger price
+  assert.equal(calcPriceFromRoePct({ entryPrice: 100, roePct: 50, leverage: 10, isLong: true }), 105);
+  assert.equal(calcPriceFromRoePct({ entryPrice: 100, roePct: -25, leverage: 10, isLong: true }), 97.5);
+  assert.equal(calcPriceFromRoePct({ entryPrice: 100, roePct: 50, leverage: 10, isLong: false }), 95);
+
+  // Estimate TP/SL outcomes
+  const longOut = estimateTpslOutcome({ entryPrice: 100, targetPrice: 110, sizeBase: 2, leverage: 5, isLong: true });
+  assert.ok(longOut);
+  assert.equal(longOut.pnlUsd, 20);
+  assert.equal(longOut.pricePct, 10);
+  assert.equal(longOut.roePct, 50);
+
+  const shortOut = estimateTpslOutcome({ entryPrice: 100, targetPrice: 90, sizeBase: 3, leverage: 4, isLong: false });
+  assert.ok(shortOut);
+  assert.equal(shortOut.pnlUsd, 30);
+  assert.equal(shortOut.pricePct, 10);
+  assert.equal(shortOut.roePct, 40);
+
+  // Leverage presets
+  const lev20 = buildLeveragePresets(20);
+  assert.ok(lev20.length <= 6);
+  assert.equal(lev20[0], 1);
+  assert.equal(lev20[lev20.length - 1], 20);
+  assert.deepEqual(
+    lev20,
+    Array.from(new Set(lev20)).sort((a, b) => a - b)
+  );
+  assert.ok(lev20.every((x) => x <= 20));
+  assert.deepEqual(buildLeveragePresets(3), [1, 2, 3]);
+
+  // Order book imbalance + cumulative hover summary
+  const asks = [
+    { price: 103, size: 2, sizeUsd: 206 },
+    { price: 102, size: 1, sizeUsd: 102 },
+    { price: 101, size: 1, sizeUsd: 101 }
+  ];
+  const bids = [
+    { price: 100, size: 3, sizeUsd: 300 },
+    { price: 99, size: 2, sizeUsd: 198 }
+  ];
+  const askStats = computeOrderBookStats(asks, bids, { side: 'ask', index: 1 });
+  assert.equal(Math.round(askStats.bidPct + askStats.askPct), 100);
+  assert.ok(askStats.hoverSummary);
+  assert.equal(askStats.hoverSummary.levels, 2);
+  assert.equal(askStats.hoverSummary.sumSize, 2);
+  assert.equal(askStats.hoverSummary.sumUsd, 203);
+  assert.equal(askStats.hoverSummary.avgPrice, 101.5);
+
+  const bidStats = computeOrderBookStats(asks, bids, { side: 'bid', index: 1 });
+  assert.ok(bidStats.hoverSummary);
+  assert.equal(bidStats.hoverSummary.levels, 2);
+  assert.equal(bidStats.hoverSummary.sumSize, 5);
+  assert.equal(bidStats.hoverSummary.sumUsd, 498);
+  assert.equal(bidStats.hoverSummary.avgPrice, 99.6);
+
+  // Spot Limit order summary
+  const catalog = [
+    { mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', symbol: 'USDC', decimals: 6, usdPrice: 1 },
+    { mint: 'NVDAx_MINT', symbol: 'NVDAx', decimals: 8, usdPrice: 100 }
+  ];
+  const limDesc = describeSpotLimitOrder(
+    {
+      inputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      outputMint: 'NVDAx_MINT',
+      inputSymbol: 'USDC',
+      outputSymbol: 'NVDAx',
+      makingAmountUi: 90,
+      takingAmountUi: 1,
+      remainingMakingAmountUi: 45
+    },
+    catalog
+  );
+  assert.equal(limDesc.side, 'BUY');
+  assert.equal(limDesc.targetPriceUsd, 90);
+  assert.equal(limDesc.distancePct, -10);
+  assert.equal(limDesc.notionalUsd, 90);
+  assert.equal(limDesc.filledPct, 50);
+
+  // Spot DCA order summary
+  const dcaDesc = describeSpotDcaOrder(
+    {
+      inputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      outputMint: 'NVDAx_MINT',
+      inDeposited: '100000000',
+      inUsed: '25000000',
+      inAmountPerCycle: '20000000',
+      outReceived: '25000000',
+      cycleFrequency: 86400
+    },
+    catalog
+  );
+  assert.equal(dcaDesc.depositedUi, 100);
+  assert.equal(dcaDesc.usedUi, 25);
+  assert.equal(dcaDesc.perCycleUi, 20);
+  assert.equal(dcaDesc.outReceivedUi, 0.25);
+  assert.equal(dcaDesc.progressPct, 25);
+  assert.equal(dcaDesc.frequencyLabel, '1d');
+});
+
+test('27. Auto Listing/Delisting tracker, 2-strike delist guard, notifications center & admin webhooks', async () => {
+  const { BITMAE_MARKETS, mergeDynamicPacificaMarkets } = await import('@bitmae/sdk');
+  const { resetMemoryPlatformStore, syncPacificaCatalogDiff } = await import('../server/platformStore.js');
+  const worker = (await import('../server/worker.js')).default;
+
+  resetMemoryPlatformStore();
+
+  // 1) mergeDynamicPacificaMarkets marks missing static markets delisted when live catalog >= 10,
+  //    but preserves them when live catalog is empty (outage safety).
+  const live10 = [
+    'BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'AVAX', 'LINK', 'SUI', 'AAVE', 'UNI'
+  ].map((sym) => ({ symbol: sym, instrument_type: 'perpetual', max_leverage: 20, tick_size: 0.01, lot_size: 0.01 }));
+  const outageMerged = mergeDynamicPacificaMarkets(BITMAE_MARKETS, [], []);
+  assert.equal(outageMerged.find((m) => m.id === 'HYPE-PERP')?.isDelisted, undefined);
+
+  const liveMerged = mergeDynamicPacificaMarkets(BITMAE_MARKETS, [...live10, { symbol: 'MEGA', instrument_type: 'perpetual', max_leverage: 10 }], [], {
+    MEGA: { status: 'active', isNew: true, listedAt: 1_700_000_000_000, delistedAt: null }
+  });
+  const megaMarket = liveMerged.find((m) => m.symbol === 'MEGA');
+  assert.equal(megaMarket?.isNew, true);
+  assert.equal(megaMarket?.isDelisted, false);
+  const missingStatic = liveMerged.find((m) => m.id === 'HYPE-PERP');
+  if (missingStatic?.pacificaSymbol) {
+    assert.equal(missingStatic.isDelisted, true);
+  }
+  assert.equal(liveMerged.find((m) => m.id === 'SOL-PERP')?.isDelisted, false);
+
+  // 2) syncPacificaCatalogDiff: seed -> new listing + lev update -> 2-strike delist + webhook dispatch
+  const webhookCalls = [];
+  const mockFetch = async (url, init) => {
+    webhookCalls.push({ url: String(url), body: init?.body ? JSON.parse(init.body) : null });
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  const admin = await makeSignedWallet();
+  const outsider = await makeSignedWallet();
+  const adminWallet = admin.pubB58;
+  const env = {
+    BITMAE_ADMIN_WALLETS: adminWallet,
+    TELEGRAM_BOT_TOKEN: '123456:TEST_TOKEN',
+    TELEGRAM_ADMIN_CHAT_ID: '-100999999',
+    DISCORD_WEBHOOK_URL: 'https://discord.com/api/webhooks/test/hook'
+  };
+
+  const t0 = Date.now() - 3_600_000;
+  const seedRes = await syncPacificaCatalogDiff(env, { specs: live10, now: t0, fetchImpl: mockFetch });
+  assert.equal(seedRes.ok, true);
+  assert.equal(seedRes.seeded, true);
+  assert.equal(seedRes.listed.length, 0);
+  assert.equal(webhookCalls.length, 0);
+
+  // New listing MEGA + leverage change SOL 20 -> 50
+  const wave2 = live10.map((s) => (s.symbol === 'SOL' ? { ...s, max_leverage: 50 } : s));
+  wave2.push({ symbol: 'MEGA', instrument_type: 'perpetual', max_leverage: 15, tick_size: 0.001, lot_size: 1 });
+  const listRes = await syncPacificaCatalogDiff(env, { specs: wave2, now: t0 + 900_000, fetchImpl: mockFetch });
+  assert.equal(listRes.listed.length, 1);
+  assert.equal(listRes.listed[0].symbol, 'MEGA');
+  assert.equal(listRes.specChanges.length, 1);
+  assert.equal(listRes.specChanges[0].symbol, 'SOL');
+  assert.equal(listRes.specChanges[0].toLeverage, 50);
+  assert.ok(listRes.catalogState.newSymbols.includes('MEGA'));
+  assert.equal(webhookCalls.length, 2); // Telegram + Discord
+
+  // Delist UNI: 1st miss should NOT delist yet
+  const wave3 = wave2.filter((s) => s.symbol !== 'UNI');
+  const miss1 = await syncPacificaCatalogDiff(env, { specs: wave3, now: t0 + 1_800_000, delistConfirmPolls: 2, fetchImpl: mockFetch });
+  assert.equal(miss1.delisted.length, 0);
+  assert.equal(miss1.catalogState.bySymbol.UNI.status, 'active');
+
+  // 2nd consecutive miss confirms delisting & fires webhooks
+  const miss2 = await syncPacificaCatalogDiff(env, { specs: wave3, now: t0 + 2_700_000, delistConfirmPolls: 2, fetchImpl: mockFetch });
+  assert.equal(miss2.delisted.length, 1);
+  assert.equal(miss2.delisted[0].symbol, 'UNI');
+  assert.equal(miss2.catalogState.bySymbol.UNI.status, 'delisted');
+  assert.equal(webhookCalls.length, 4);
+
+  // 3) Public GET /api/notifications returns listings, delistings, and spec changes
+  const pubRes = await worker.fetch(new Request('https://bitmae.xyz/api/notifications'), env, { waitUntil() {} });
+  assert.equal(pubRes.status, 200);
+  const pubJson = await pubRes.json();
+  assert.equal(pubJson.ok, true);
+  assert.ok(pubJson.notifications.some((n) => n.kind === 'listing' && n.symbol === 'MEGA'));
+  assert.ok(pubJson.notifications.some((n) => n.kind === 'delisting' && n.symbol === 'UNI'));
+  assert.ok(pubJson.newSymbols.includes('MEGA'));
+  assert.ok(pubJson.delistedSymbols.includes('UNI'));
+
+  // 4) Non-admin rejected (403); signed admin creates banner announcement & toggles it
+  const badRes = await worker.fetch(
+    new Request('https://bitmae.xyz/api/admin/notifications', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://bitmae.xyz' },
+      body: JSON.stringify(
+        await signAuth(outsider, 'admin_notifications', { action: 'create_announcement', title: 'Hi', body: 'Blocked' })
+      )
+    }),
+    env,
+    { waitUntil() {} }
+  );
+  assert.equal(badRes.status, 403);
+
+  const annRes = await worker.fetch(
+    new Request('https://bitmae.xyz/api/admin/notifications', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://bitmae.xyz' },
+      body: JSON.stringify(
+        await signAuth(admin, 'admin_notifications', {
+          action: 'create_announcement',
+          title: 'Zero Maker Week',
+          body: 'Trade perp makers at 0 bps all week.',
+          severity: 'success',
+          marketId: 'MEGA-PERP',
+          showBanner: true
+        })
+      )
+    }),
+    env,
+    { waitUntil() {} }
+  );
+  assert.equal(annRes.status, 200);
+  const annJson = await annRes.json();
+  assert.equal(annJson.ok, true);
+  assert.equal(annJson.notification.showBanner, true);
+
+  const pubAfter = await (await worker.fetch(new Request('https://bitmae.xyz/api/notifications'), env, { waitUntil() {} })).json();
+  assert.equal(pubAfter.activeBanner?.title, 'Zero Maker Week');
+
+  // Toggle announcement archived
+  const togRes = await worker.fetch(
+    new Request('https://bitmae.xyz/api/admin/notifications', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://bitmae.xyz' },
+      body: JSON.stringify(
+        await signAuth(admin, 'admin_notifications', {
+          action: 'toggle_notification',
+          id: annJson.notification.id,
+          active: false
+        })
+      )
+    }),
+    env,
+    { waitUntil() {} }
+  );
+  assert.equal(togRes.status, 200);
+  const pubArchived = await (await worker.fetch(new Request('https://bitmae.xyz/api/notifications'), env, { waitUntil() {} })).json();
+  assert.equal(pubArchived.activeBanner, null);
+
+  // Admin GET returns webhook readiness & catalog rows
+  const adminGetRes = await worker.fetch(
+    new Request(`https://bitmae.xyz/api/admin/notifications?wallet=${adminWallet}`),
+    env,
+    { waitUntil() {} }
+  );
+  assert.equal(adminGetRes.status, 200);
+  const adminGetJson = await adminGetRes.json();
+  assert.equal(adminGetJson.webhooks.telegramConfigured, true);
+  assert.equal(adminGetJson.webhooks.discordConfigured, true);
+  assert.ok(adminGetJson.catalogRows.length >= 11);
+
+  // 5) Worker scheduled() runs cleanly without throwing
+  await worker.scheduled({ cron: '*/15 * * * *' }, env, {});
+});

@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useBitmae } from '../../context/BitmaeContext';
 import { formatUserError } from '../../lib/errors';
-import { formatPrice } from '../../lib/format';
+import { formatPrice, formatUsd } from '../../lib/format';
 import { createSpotDcaTx, createSpotLimitOrderTx, recordSpotSwapFillApi } from '../../lib/platformApi';
 import { saveLocalSpotSwap } from '../../lib/spotHistory';
 import { CoinIcon } from '../ui/BitmaeMark';
-import { Clock, ShieldAlert, ShieldCheck, Wallet } from 'lucide-react';
+import { Clock, RefreshCw, ShieldAlert, ShieldCheck, Wallet } from 'lucide-react';
 
 const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -93,11 +93,13 @@ export const SpotOrderEntry = ({
 
   const [orderTab, setOrderTab] = useState('market'); // 'market' | 'limit' | 'dca'
   const [side, setSide] = useState(initialSide === 'SELL' ? 'SELL' : 'BUY');
-  const [amountInput, setAmountInput] = useState('50');
+  const [amountInput, setAmountInput] = useState('');
   const [slippageBps, setSlippageBps] = useState(50);
   const [quoteData, setQuoteData] = useState(null);
   const [quoteLoading, setQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState('');
+  const [quoteRefreshTick, setQuoteRefreshTick] = useState(0);
+  const [quoteCountdown, setQuoteCountdown] = useState(15);
   const [submitting, setSubmitting] = useState(false);
   const [mevShield, setMevShield] = useState(() => {
     if (typeof localStorage === 'undefined') return true;
@@ -133,6 +135,24 @@ export const SpotOrderEntry = ({
   const inputToken = side === 'BUY' ? quoteToken : selectedToken;
   const outputToken = side === 'BUY' ? selectedToken : quoteToken;
   const inputBalanceUi = getBalanceUi(inputToken.mint);
+  const inputUnitUsdPx =
+    inputToken.mint === USDC_MINT
+      ? 1
+      : inputToken.mint === SOL_MINT
+        ? Number(solToken?.usdPrice || inputToken?.usdPrice || 0)
+        : Number(selectedToken?.usdPrice || inputToken?.usdPrice || 0);
+  const parsedAmt = Number(amountInput || 0);
+  const inputUsdValue = parsedAmt > 0 && inputUnitUsdPx > 0 ? parsedAmt * inputUnitUsdPx : 0;
+  const maxSpendable = inputToken.mint === SOL_MINT ? Math.max(0, inputBalanceUi - 0.005) : inputBalanceUi;
+  const isInsufficientBalance =
+    wallet.isConnected && isMainnet && parsedAmt > 0 && parsedAmt > inputBalanceUi + 1e-9;
+  const isSolGasTight =
+    wallet.isConnected &&
+    isMainnet &&
+    inputToken.mint === SOL_MINT &&
+    parsedAmt > 0 &&
+    !isInsufficientBalance &&
+    parsedAmt > maxSpendable;
 
   const safetyWarnings = useMemo(() => {
     const warnings = [];
@@ -156,6 +176,9 @@ export const SpotOrderEntry = ({
     if (px > 0) {
       setLimitPriceInput(formatLimitDraft(px));
     }
+    setAmountInput('');
+    setQuoteData(null);
+    setQuoteError('');
   }, [selectedToken?.mint]);
 
   // Compliance gating check
@@ -202,6 +225,7 @@ export const SpotOrderEntry = ({
           throw new Error(json?.error || 'No liquid Mainnet route found');
         }
         setQuoteData(json);
+        setQuoteCountdown(15);
       } catch (err) {
         if (!cancelled) {
           setQuoteData(null);
@@ -216,7 +240,23 @@ export const SpotOrderEntry = ({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [orderTab, amountInput, inputToken.mint, inputToken.decimals, outputToken.mint, slippageBps, wallet.address]);
+  }, [orderTab, amountInput, inputToken.mint, inputToken.decimals, outputToken.mint, slippageBps, wallet.address, quoteRefreshTick]);
+
+  // 15s quote auto-refresh countdown for active Market quotes
+  useEffect(() => {
+    if (orderTab !== 'market' || !quoteData || submitting) return undefined;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      setQuoteCountdown((prev) => {
+        if (prev <= 1) {
+          setQuoteRefreshTick((t) => t + 1);
+          return 15;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [orderTab, quoteData, submitting]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -492,7 +532,14 @@ export const SpotOrderEntry = ({
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
-            onClick={() => setSide('BUY')}
+            onClick={() => {
+              if (side !== 'BUY') {
+                setSide('BUY');
+                setAmountInput('');
+                setQuoteData(null);
+                setQuoteError('');
+              }
+            }}
             className={`py-2.5 rounded-xl font-extrabold uppercase tracking-wider cursor-pointer transition-colors ${
               side === 'BUY' ? 'bg-emerald-500 text-zinc-950' : 'bitmae-surface text-zinc-400 hover:text-white'
             }`}
@@ -501,7 +548,14 @@ export const SpotOrderEntry = ({
           </button>
           <button
             type="button"
-            onClick={() => setSide('SELL')}
+            onClick={() => {
+              if (side !== 'SELL') {
+                setSide('SELL');
+                setAmountInput('');
+                setQuoteData(null);
+                setQuoteError('');
+              }
+            }}
             className={`py-2.5 rounded-xl font-extrabold uppercase tracking-wider cursor-pointer transition-colors ${
               side === 'SELL' ? 'bg-rose-500 text-white' : 'bitmae-surface text-zinc-400 hover:text-white'
             }`}
@@ -554,6 +608,37 @@ export const SpotOrderEntry = ({
               <span className="font-bold text-white">{inputToken.symbol}</span>
             </div>
           </div>
+          {parsedAmt > 0 && inputUsdValue > 0 && (
+            <div className="flex items-center justify-between text-[10px] text-zinc-500 tabular-nums">
+              <span>≈ {formatUsd(inputUsdValue)}</span>
+              {side === 'BUY' && inputToken.mint === USDC_MINT && Number(selectedToken?.usdPrice || 0) > 0 && (
+                <span>≈ {(parsedAmt / Number(selectedToken.usdPrice)).toFixed(selectedToken.decimals >= 8 ? 4 : 2)} {selectedToken.symbol}</span>
+              )}
+            </div>
+          )}
+          {isInsufficientBalance && (
+            <div className="flex items-center justify-between gap-2 px-2 py-1 rounded-lg bg-rose-500/10 text-[10px] text-rose-300 font-semibold">
+              <span>
+                Available: {inputBalanceUi.toFixed(inputToken.decimals >= 8 ? 4 : 2)} {inputToken.symbol}
+              </span>
+              {inputBalanceUi > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAmountInput(maxSpendable > 0 ? maxSpendable.toFixed(inputToken.decimals >= 8 ? 4 : 2) : '0')
+                  }
+                  className="px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-bold cursor-pointer"
+                >
+                  Use Max
+                </button>
+              )}
+            </div>
+          )}
+          {isSolGasTight && (
+            <div className="px-2 py-1 rounded-lg bg-amber-500/10 text-[10px] text-amber-300 font-semibold">
+              Leave ~0.005 SOL for network fees.
+            </div>
+          )}
           {side === 'BUY' && (inputToken.symbol === 'USDC' || inputToken.symbol === 'SOL') && (
             <div className="grid grid-cols-4 gap-1">
               {(inputToken.symbol === 'USDC'
@@ -741,8 +826,24 @@ export const SpotOrderEntry = ({
 
         {/* Quote & Fee Summary */}
         <div className="bitmae-surface rounded-2xl p-3 space-y-2 tabular-nums">
-          <div className="flex items-center justify-between text-[11px] text-zinc-400">
-            <span>Estimated Receive ({outputToken.symbol})</span>
+          <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+            <span className="flex items-center gap-1.5">
+              <span>Estimated Receive ({outputToken.symbol})</span>
+              {orderTab === 'market' && quoteData && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuoteRefreshTick((t) => t + 1);
+                    setQuoteCountdown(15);
+                  }}
+                  title="Refresh quote now"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.05] hover:bg-white/[0.1] text-[9px] font-bold text-zinc-400 hover:text-white cursor-pointer"
+                >
+                  <RefreshCw className={`w-2.5 h-2.5 ${quoteLoading ? 'animate-spin' : ''}`} />
+                  <span>{quoteCountdown}s</span>
+                </button>
+              )}
+            </span>
             <span className="font-bold text-white">
               {orderTab === 'market'
                 ? quoteLoading
@@ -837,13 +938,19 @@ export const SpotOrderEntry = ({
         {/* Submit Button */}
         <button
           type="submit"
-          disabled={submitting || (orderTab === 'market' && (!quoteData || quoteLoading) && isMainnet && wallet.isConnected)}
+          disabled={
+            submitting ||
+            isInsufficientBalance ||
+            (orderTab === 'market' && (!quoteData || quoteLoading) && isMainnet && wallet.isConnected)
+          }
           className={`w-full py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-50 flex items-center justify-center gap-2 ${
             !wallet.isConnected
               ? 'bg-zinc-100 hover:bg-white text-zinc-950'
-              : side === 'BUY'
-                ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
-                : 'bg-rose-500 hover:bg-rose-400 text-white'
+              : isInsufficientBalance
+                ? 'bg-white/[0.08] text-zinc-400 cursor-not-allowed'
+                : side === 'BUY'
+                  ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
+                  : 'bg-rose-500 hover:bg-rose-400 text-white'
           }`}
         >
           {!wallet.isConnected ? (
@@ -851,6 +958,8 @@ export const SpotOrderEntry = ({
               <Wallet className="w-3.5 h-3.5" />
               <span>Connect Wallet to Trade Spot</span>
             </>
+          ) : isInsufficientBalance ? (
+            <span>Insufficient {inputToken.symbol} Balance</span>
           ) : submitting ? (
             <span>Confirm in Wallet...</span>
           ) : (

@@ -50,6 +50,7 @@ import {
 } from '@bitmae/sdk';
 import {
   adminManageInviteAccess,
+  adminManageNotifications,
   adminUpdateAccountCompliance,
   bindReferral,
   checkProductCompliance,
@@ -62,6 +63,7 @@ import {
   getAdminWaitlistOverview,
   getCompliancePolicy,
   getLeaderboard,
+  getMarketCatalogState,
   getPlatformConfig,
   getReferralDashboard,
   getWaitlistStats,
@@ -70,6 +72,7 @@ import {
   joinWaitlist,
   linkSecondaryWallet,
   listFeedPosts,
+  listPlatformNotifications,
   listSpotSwaps,
   processComplianceWebhook,
   recordSpotSwapFill,
@@ -78,6 +81,7 @@ import {
   saveCompliancePolicy,
   savePlatformConfig,
   submitComplianceRequest,
+  syncPacificaCatalogDiff,
   syncTraderStats,
   toggleFeedLike,
   unlinkSecondaryWallet,
@@ -151,6 +155,7 @@ let venueCache = { ts: 0, data: null };
 let pricesCache = { ts: 0, data: null };
 let pacificaInfoCache = { ts: 0, data: null };
 let mergedPerpMarketsCache = { ts: 0, markets: null };
+let lastLazyCatalogSyncTs = 0;
 let spotCatalogCache = { ts: 0, data: null };
 let spotDynamicCache = { ts: 0, data: [] };
 
@@ -1188,7 +1193,23 @@ export async function handleMainnetPacificaInfoGet(env = {}) {
       const markets = infoRes.status === 'fulfilled' ? infoRes.value : [];
       const prices = pricesRes.status === 'fulfilled' ? pricesRes.value : [];
       const perpetualCount = markets.filter((m) => !m?.instrument_type || m.instrument_type === 'perpetual').length;
-      const mergedMarkets = mergeDynamicPacificaMarkets(BITMAE_MARKETS, markets, prices);
+      let catalogState = await getMarketCatalogState(env).catch(() => ({
+        activeCount: 0,
+        delistedCount: 0,
+        newSymbols: [],
+        delistedSymbols: [],
+        bySymbol: {},
+        rows: []
+      }));
+      const lastCatalogSyncAge = Date.now() - Number(lastLazyCatalogSyncTs || 0);
+      if (markets.length >= 10 && (catalogState.activeCount === 0 || lastCatalogSyncAge > 900_000)) {
+        lastLazyCatalogSyncTs = Date.now();
+        const synced = await syncPacificaCatalogDiff(env, { specs: markets }).catch(() => null);
+        if (synced?.catalogState) {
+          catalogState = synced.catalogState;
+        }
+      }
+      const mergedMarkets = mergeDynamicPacificaMarkets(BITMAE_MARKETS, markets, prices, catalogState.bySymbol || null);
       if (markets.length > 0) {
         mergedPerpMarketsCache = { ts: Date.now(), markets: mergedMarkets };
       }
@@ -1199,6 +1220,9 @@ export async function handleMainnetPacificaInfoGet(env = {}) {
         mergedCount: mergedMarkets.length,
         markets,
         prices,
+        catalogMeta: catalogState.bySymbol || {},
+        newSymbols: catalogState.newSymbols || [],
+        delistedSymbols: catalogState.delistedSymbols || [],
         fetchedAt: Date.now()
       };
     });
@@ -2787,6 +2811,103 @@ export async function handleAdminInviteCodePost(bodyJson = {}, env = {}, reqHead
       status: err?.status || 400,
       headers: { 'content-type': 'application/json', ...CORS_HEADERS },
       body: { ok: false, error: err?.message || 'Failed to manage waitlist & invite access' }
+    };
+  }
+}
+
+export async function handleNotificationsGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const limit = Math.max(1, Math.min(100, Number(url.searchParams.get('limit') || 40)));
+    const out = await listPlatformNotifications(env, { limit, includeInactive: false });
+    return {
+      status: 200,
+      headers: {
+        'content-type': 'application/json',
+        'Cache-Control': 'public, max-age=15, stale-while-revalidate=30',
+        ...CORS_HEADERS
+      },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 500,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load notifications' }
+    };
+  }
+}
+
+export async function handleAdminNotificationsGet(reqUrl, origin, env = {}) {
+  try {
+    const url = new URL(reqUrl, origin);
+    const wallet = String(url.searchParams.get('wallet') || '').trim();
+    if (!isAdminWallet(wallet, env)) {
+      return {
+        status: 403,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Wallet is not authorized for platform admin access.' }
+      };
+    }
+    const [notifOut, catalogState] = await Promise.all([
+      listPlatformNotifications(env, { limit: 80, includeInactive: true }),
+      getMarketCatalogState(env)
+    ]);
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'Cache-Control': CACHE_PRIVATE, ...CORS_HEADERS },
+      body: {
+        ...notifOut,
+        catalogRows: catalogState.rows || [],
+        webhooks: {
+          telegramConfigured: Boolean(env?.TELEGRAM_BOT_TOKEN && env?.TELEGRAM_ADMIN_CHAT_ID),
+          discordConfigured: Boolean(env?.DISCORD_WEBHOOK_URL)
+        }
+      }
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 500,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to load admin notifications' }
+    };
+  }
+}
+
+export async function handleAdminNotificationsPost(bodyJson = {}, env = {}, reqHeaders = {}, origin = '') {
+  const guard = enforceMutationGuard(reqHeaders, env, 'admin', 60, 60_000, origin);
+  if (guard) return guard;
+  try {
+    const wallet = await verifySignedWalletAction({
+      wallet: bodyJson?.wallet,
+      action: 'admin_notifications',
+      timestamp: bodyJson?.timestamp,
+      signature: bodyJson?.signature,
+      payload: bodyJson?.payload || {}
+    }, env);
+    if (!isAdminWallet(wallet, env)) {
+      return {
+        status: 403,
+        headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+        body: { ok: false, error: 'Wallet is not authorized for platform admin access.' }
+      };
+    }
+    const payload = bodyJson?.payload || {};
+    const out = await adminManageNotifications(env, {
+      actor: wallet,
+      action: payload.action,
+      payload
+    });
+    return {
+      status: 200,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: out
+    };
+  } catch (err) {
+    return {
+      status: err?.status || 400,
+      headers: { 'content-type': 'application/json', ...CORS_HEADERS },
+      body: { ok: false, error: err?.message || 'Failed to manage notifications' }
     };
   }
 }

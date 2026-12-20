@@ -62,7 +62,9 @@ function MainShell() {
     isAlertsModalOpen,
     setIsAlertsModalOpen,
     isOffline,
-    platformConfig
+    platformConfig,
+    activeNotificationBanner,
+    setActiveMarketId
   } = useBitmae();
 
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -122,18 +124,37 @@ function MainShell() {
           Network connection offline — live prices &amp; order execution will resume once reconnected.
         </div>
       )}
-      {!isOffline && platformConfig?.announcement && bannerDismissed !== platformConfig.announcement && (
-        <div className="w-full px-4 py-1.5 bg-white/[0.04] border-b border-white/[0.06] text-zinc-200 text-[11px] font-medium flex items-center justify-center gap-3 shrink-0">
-          <span className="truncate">{platformConfig.announcement}</span>
-          <button
-            type="button"
-            onClick={() => setBannerDismissed(platformConfig.announcement)}
-            className="text-zinc-500 hover:text-white text-[10px] font-bold cursor-pointer shrink-0"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+      {!isOffline && (() => {
+        const bannerText = activeNotificationBanner
+          ? `${activeNotificationBanner.title} — ${activeNotificationBanner.body}`
+          : platformConfig?.announcement || '';
+        const bannerKey = activeNotificationBanner?.id || bannerText;
+        if (!bannerText || bannerDismissed === bannerKey) return null;
+        return (
+          <div className="w-full px-4 py-1.5 bg-white/[0.04] border-b border-white/[0.06] text-zinc-200 text-[11px] font-medium flex items-center justify-center gap-3 shrink-0">
+            <span className="truncate">{bannerText}</span>
+            {activeNotificationBanner?.marketId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveMarketId(activeNotificationBanner.marketId);
+                  setActiveView('trade');
+                }}
+                className="text-emerald-400 hover:text-emerald-300 text-[10px] font-bold cursor-pointer shrink-0"
+              >
+                View
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setBannerDismissed(bannerKey)}
+              className="text-zinc-500 hover:text-white text-[10px] font-bold cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        );
+      })()}
       <TopBar
         onOpenSearch={() => setIsSearchOpen(true)}
         onOpenMcp={() => setIsMcpOpen(true)}

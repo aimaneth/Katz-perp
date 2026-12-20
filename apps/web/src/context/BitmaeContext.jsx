@@ -55,6 +55,7 @@ import { formatPairText } from '../lib/format';
 import {
   bindReferralSigned,
   fetchAccountProfileData,
+  fetchNotificationsData,
   fetchPublicPlatformConfig,
   fetchReferralDashboardData,
   fetchSpotBalancesData,
@@ -291,7 +292,7 @@ export function BitmaeProvider({ children }) {
       try {
         const cached = JSON.parse(localStorage.getItem('bitmae_pacifica_specs_v1') || 'null');
         if (Array.isArray(cached?.markets) && cached.markets.length > 0 && Date.now() - Number(cached.ts || 0) < 600_000) {
-          return mergeDynamicPacificaMarkets(BITMAE_MARKETS, cached.markets, cached.prices || []);
+          return mergeDynamicPacificaMarkets(BITMAE_MARKETS, cached.markets, cached.prices || [], cached.catalogMeta || null);
         }
       } catch {}
     }
@@ -546,6 +547,90 @@ export function BitmaeProvider({ children }) {
   const [isAlertsModalOpen, setIsAlertsModalOpen] = useState(false);
   const [alertsModalContext, setAlertsModalContext] = useState(null);
 
+  const [platformNotifications, setPlatformNotifications] = useState([]);
+  const [activeNotificationBanner, setActiveNotificationBanner] = useState(null);
+  const [newMarketSymbols, setNewMarketSymbols] = useState([]);
+  const [delistedMarketSymbols, setDelistedMarketSymbols] = useState([]);
+  const [walletNotifications, setWalletNotifications] = useState(() => {
+    if (typeof localStorage === 'undefined') return [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem('bitmae_inbox_v1') || '[]');
+      return Array.isArray(parsed) ? parsed.slice(0, 50) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [lastReadNotifTs, setLastReadNotifTs] = useState(() => {
+    if (typeof localStorage === 'undefined') return 0;
+    try {
+      return Number(localStorage.getItem('bitmae_notif_read_ts_v1') || 0);
+    } catch {
+      return 0;
+    }
+  });
+  const manualActionTsRef = useRef(0);
+  const prevTrackedOrdersRef = useRef(new Map());
+  const prevTrackedPositionsRef = useRef(new Map());
+  const trackerInitializedRef = useRef(false);
+  const lastMarginWarnTsRef = useRef(0);
+
+  useEffect(() => {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem('bitmae_inbox_v1', JSON.stringify(walletNotifications.slice(0, 50)));
+    } catch {}
+  }, [walletNotifications]);
+
+  useEffect(() => {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem('bitmae_notif_read_ts_v1', String(lastReadNotifTs));
+    } catch {}
+  }, [lastReadNotifTs]);
+
+  const pushInboxNotification = useCallback((entry = {}) => {
+    const item = {
+      id: entry.id || `inbox_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      kind: String(entry.kind || 'info'),
+      severity: String(entry.severity || 'info'),
+      title: String(entry.title || 'Notification'),
+      body: String(entry.body || ''),
+      marketId: String(entry.marketId || ''),
+      symbol: String(entry.symbol || ''),
+      createdAt: Number(entry.createdAt || Date.now()),
+      source: 'wallet'
+    };
+    setWalletNotifications((prev) => [item, ...prev.filter((x) => x.id !== item.id)].slice(0, 50));
+    return item;
+  }, []);
+
+  const markAllNotificationsRead = useCallback(() => {
+    setLastReadNotifTs(Date.now());
+  }, []);
+
+  const clearWalletNotifications = useCallback(() => {
+    setWalletNotifications([]);
+  }, []);
+
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const res = await fetchNotificationsData(40);
+      if (Array.isArray(res?.notifications)) setPlatformNotifications(res.notifications);
+      setActiveNotificationBanner(res?.activeBanner || null);
+      if (Array.isArray(res?.newSymbols)) setNewMarketSymbols(res.newSymbols);
+      if (Array.isArray(res?.delistedSymbols)) setDelistedMarketSymbols(res.delistedSymbols);
+    } catch {
+      // keep existing notifications on transient failure
+    }
+  }, []);
+
+  const unreadNotificationsCount = useMemo(() => {
+    const cutoff = Number(lastReadNotifTs || 0);
+    const wCount = walletNotifications.filter((n) => Number(n.createdAt || 0) > cutoff).length;
+    const pCount = platformNotifications.filter((n) => Number(n.createdAt || 0) > cutoff).length;
+    return wCount + pCount;
+  }, [walletNotifications, platformNotifications, lastReadNotifTs]);
+
   const openAlertsModal = useCallback((ctx = null) => {
     setAlertsModalContext(ctx || null);
     setIsAlertsModalOpen(true);
@@ -625,10 +710,18 @@ export function BitmaeProvider({ children }) {
       for (const { alert, px } of firedDetails) {
         const msg = `${alert.pair} crossed ${alert.direction === 'below' ? 'below' : 'above'} $${alert.targetPrice} (Now $${px.toFixed(px < 1 ? 5 : 2)})`;
         pushToast('Price Alert Triggered', msg, 'info');
+        pushInboxNotification({
+          kind: 'price_alert',
+          severity: 'info',
+          title: `Price Alert: ${alert.pair}`,
+          body: msg,
+          marketId: alert.kind === 'spot' ? '' : alert.assetId,
+          symbol: alert.symbol
+        });
         sendBrowserNotification(`Bitmae Alert: ${alert.pair}`, msg);
       }
     },
-    [pushToast]
+    [pushToast, pushInboxNotification]
   );
 
   // Margin Account State (Devnet Demo vs Real Mainnet Wallet)
@@ -1802,9 +1895,28 @@ export function BitmaeProvider({ children }) {
     for (const { alert, px } of firedDetails) {
       const msg = `${alert.pair} crossed ${alert.direction === 'below' ? 'below' : 'above'} $${alert.targetPrice} (Now $${px.toFixed(px < 1 ? 5 : 2)})`;
       pushToast('Price Alert Triggered', msg, 'info');
+      pushInboxNotification({
+        kind: 'price_alert',
+        severity: 'info',
+        title: `Price Alert: ${alert.pair}`,
+        body: msg,
+        marketId: alert.kind === 'spot' ? '' : alert.assetId,
+        symbol: alert.symbol
+      });
       sendBrowserNotification(`Bitmae Alert: ${alert.pair}`, msg);
     }
-  }, [surfaceRoute, accessState.granted, prices, pushToast]);
+  }, [surfaceRoute, accessState.granted, prices, pushToast, pushInboxNotification]);
+
+  // Periodic Platform Notifications & Market Listing / Delisting Feed Poll
+  useEffect(() => {
+    if (surfaceRoute !== 'app' || !accessState.granted) return undefined;
+    refreshNotifications();
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      refreshNotifications();
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [surfaceRoute, accessState.granted, refreshNotifications]);
 
   // Dynamic Perpetual Market Auto-Discovery (/api/mainnet/pacifica/info -> live 80+ markets)
   useEffect(() => {
@@ -1819,17 +1931,20 @@ export function BitmaeProvider({ children }) {
         if (cancelled || !Array.isArray(json?.markets) || json.markets.length === 0) return;
         const infoSpecs = json.markets;
         const infoPrices = Array.isArray(json.prices) ? json.prices : [];
+        const infoCatalogMeta = json.catalogMeta || null;
+        if (Array.isArray(json.newSymbols)) setNewMarketSymbols(json.newSymbols);
+        if (Array.isArray(json.delistedSymbols)) setDelistedMarketSymbols(json.delistedSymbols);
 
         try {
           if (typeof localStorage !== 'undefined') {
             localStorage.setItem(
               'bitmae_pacifica_specs_v1',
-              JSON.stringify({ ts: Date.now(), markets: infoSpecs, prices: infoPrices })
+              JSON.stringify({ ts: Date.now(), markets: infoSpecs, prices: infoPrices, catalogMeta: infoCatalogMeta })
             );
           }
         } catch {}
 
-        const mergedMainnet = mergeDynamicPacificaMarkets(BITMAE_MARKETS, infoSpecs, infoPrices);
+        const mergedMainnet = mergeDynamicPacificaMarkets(BITMAE_MARKETS, infoSpecs, infoPrices, infoCatalogMeta);
         const baseIds = new Set(BITMAE_MARKETS.map((b) => b.id));
         setMarkets((prev) => {
           const customDeployed = prev.filter(
@@ -2456,6 +2571,100 @@ export function BitmaeProvider({ children }) {
       marginRatio
     };
   }, [isMainnetDrift, driftAccount, livePositions, collateralValuation, markets, isMainnetLive]);
+
+  // Reset passive fill/position tracker whenever wallet or cluster changes
+  useEffect(() => {
+    prevTrackedOrdersRef.current = new Map();
+    prevTrackedPositionsRef.current = new Map();
+    trackerInitializedRef.current = false;
+  }, [wallet.address, wallet.isConnected, cluster]);
+
+  // Passive Order Fill / TP-SL Close Detection (skips manual cancels/closes within 6s)
+  useEffect(() => {
+    if (!wallet.isConnected) return;
+    const nextOrders = new Map();
+    for (const o of openOrders) {
+      if (o?.id !== undefined && o?.id !== null) nextOrders.set(String(o.id), o);
+    }
+    const nextPositions = new Map();
+    for (const p of livePositions) {
+      const k = String(p.positionId || `${p.marketId}-${p.isLong ? 'L' : 'S'}`);
+      nextPositions.set(k, p);
+    }
+
+    if (!trackerInitializedRef.current) {
+      if (nextOrders.size > 0 || nextPositions.size > 0 || (isMainnetDrift && driftAccount.fetchedAt > 0)) {
+        prevTrackedOrdersRef.current = nextOrders;
+        prevTrackedPositionsRef.current = nextPositions;
+        trackerInitializedRef.current = true;
+      }
+      return;
+    }
+
+    const isRecentManual = Date.now() - manualActionTsRef.current < 6_000;
+    if (!isRecentManual) {
+      for (const [id, prevOrder] of prevTrackedOrdersRef.current.entries()) {
+        if (!nextOrders.has(id)) {
+          const pairLabel = formatPairText(prevOrder.pair || prevOrder.marketId);
+          const body = `${prevOrder.isLong ? 'Long' : 'Short'} ${prevOrder.type || 'LIMIT'} order on ${pairLabel} is no longer resting (filled or closed).`;
+          pushInboxNotification({
+            kind: 'fill',
+            severity: 'success',
+            title: `Order Executed · ${pairLabel}`,
+            body,
+            marketId: prevOrder.marketId || '',
+            symbol: prevOrder.symbol || ''
+          });
+          pushToast(`Order Executed · ${pairLabel}`, body, 'success');
+          if (soundEnabledRef.current) playFillChime();
+          sendBrowserNotification(`Bitmae Fill · ${pairLabel}`, body);
+        }
+      }
+
+      for (const [key, prevPos] of prevTrackedPositionsRef.current.entries()) {
+        if (!nextPositions.has(key)) {
+          const pairLabel = formatPairText(prevPos.pair || prevPos.marketId);
+          const body = `${prevPos.isLong ? 'Long' : 'Short'} position on ${pairLabel} has been closed (TP/SL or settlement).`;
+          pushInboxNotification({
+            kind: 'tpsl',
+            severity: 'info',
+            title: `Position Closed · ${pairLabel}`,
+            body,
+            marketId: prevPos.marketId || '',
+            symbol: prevPos.symbol || ''
+          });
+          pushToast(`Position Closed · ${pairLabel}`, body, 'info');
+          if (soundEnabledRef.current) playFillChime();
+          sendBrowserNotification(`Bitmae Position Closed · ${pairLabel}`, body);
+        }
+      }
+    }
+
+    prevTrackedOrdersRef.current = nextOrders;
+    prevTrackedPositionsRef.current = nextPositions;
+  }, [wallet.isConnected, openOrders, livePositions, isMainnetDrift, driftAccount.fetchedAt, pushInboxNotification, pushToast]);
+
+  // High Margin Usage Risk Alert (>= 75%, max once per 10 minutes)
+  useEffect(() => {
+    if (!wallet.isConnected || isMainnetJupiter || livePositions.length === 0) return;
+    const eq = Number(portfolioStats.equity || 0);
+    const used = Number(portfolioStats.totalMarginUsed || 0);
+    if (!(eq > 0)) return;
+    const usagePct = (used / eq) * 100;
+    if (usagePct >= 75 && Date.now() - lastMarginWarnTsRef.current > 600_000) {
+      lastMarginWarnTsRef.current = Date.now();
+      const body = `Margin usage reached ${usagePct.toFixed(1)}%. Consider adding collateral or reducing leverage.`;
+      pushInboxNotification({
+        kind: 'risk',
+        severity: 'warning',
+        title: 'High Margin Usage Warning',
+        body
+      });
+      pushToast('High Margin Usage Warning', body, 'error');
+      if (soundEnabledRef.current) playAlertChime();
+      sendBrowserNotification('Bitmae Margin Warning', body);
+    }
+  }, [wallet.isConnected, isMainnetJupiter, livePositions.length, portfolioStats.equity, portfolioStats.totalMarginUsed, pushInboxNotification, pushToast]);
 
   const activeMarketLeverage = useMemo(() => {
     const saved = leverageByMarket[activeMarket.id];
@@ -4081,6 +4290,7 @@ export function BitmaeProvider({ children }) {
   const cancelOrder = useCallback(
     async (order) => {
       if (!order) return;
+      manualActionTsRef.current = Date.now();
       const m = markets.find((mk) => mk.id === order.marketId) || activeMarket;
       if (isMainnetDrift) {
         if (!wallet.isConnected || wallet.type !== 'extension') {
@@ -4228,6 +4438,7 @@ export function BitmaeProvider({ children }) {
   );
 
   const cancelAllOrders = useCallback(async () => {
+    manualActionTsRef.current = Date.now();
     if (isMainnetDrift) {
       if (!wallet.isConnected || wallet.type !== 'extension') {
         setIsConnectModalOpen(true);
@@ -4314,6 +4525,7 @@ export function BitmaeProvider({ children }) {
   const closePosition = useCallback(
     async (pos, ratio = 1, opts = {}) => {
       if (!pos) return false;
+      manualActionTsRef.current = Date.now();
       const frac = Math.max(0.01, Math.min(1, Number(ratio || 1)));
       const limitPrice = Number(opts?.limitPrice || 0);
       if (limitPrice > 0 && !isMainnetJupiter) {
@@ -4880,6 +5092,16 @@ export function BitmaeProvider({ children }) {
       removePriceAlert,
       clearTriggeredAlerts,
       evaluateSpotAlerts,
+      platformNotifications,
+      activeNotificationBanner,
+      newMarketSymbols,
+      delistedMarketSymbols,
+      walletNotifications,
+      unreadNotificationsCount,
+      pushInboxNotification,
+      markAllNotificationsRead,
+      clearWalletNotifications,
+      refreshNotifications,
       transport: transportRef.current
     }),
     [
@@ -5011,7 +5233,17 @@ export function BitmaeProvider({ children }) {
       addPriceAlert,
       removePriceAlert,
       clearTriggeredAlerts,
-      evaluateSpotAlerts
+      evaluateSpotAlerts,
+      platformNotifications,
+      activeNotificationBanner,
+      newMarketSymbols,
+      delistedMarketSymbols,
+      walletNotifications,
+      unreadNotificationsCount,
+      pushInboxNotification,
+      markAllNotificationsRead,
+      clearWalletNotifications,
+      refreshNotifications
     ]
   );
 

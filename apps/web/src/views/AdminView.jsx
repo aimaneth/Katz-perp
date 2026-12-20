@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useBitmae } from '../context/BitmaeContext';
 import {
   adminManageInviteAccessSigned,
+  adminManageNotificationsSigned,
   adminUpdateAccountKycSigned,
   fetchAdminFeeAtasData,
+  fetchAdminNotificationsData,
   fetchAdminOverviewData,
   fetchAdminWaitlistData,
   saveAdminConfigSigned,
@@ -16,6 +18,7 @@ import { formatUserError } from '../lib/errors';
 import {
   AlertTriangle,
   ArrowRight,
+  Bell,
   CheckCircle2,
   Coins,
   Copy,
@@ -27,10 +30,12 @@ import {
   Loader2,
   Lock,
   Mail,
+  Megaphone,
   Plus,
   RefreshCw,
   Save,
   Search,
+  Send,
   Settings,
   ShieldCheck,
   Unlock,
@@ -53,6 +58,7 @@ const ADMIN_TABS = [
   { id: 'fees', label: 'Fees & Tiers', icon: Coins },
   { id: 'treasury', label: 'Treasury ATAs', icon: Wallet },
   { id: 'waitlist', label: 'Waitlist & Gate', icon: Users },
+  { id: 'alerts', label: 'Markets & Alerts', icon: Bell },
   { id: 'compliance', label: 'Compliance', icon: ShieldCheck }
 ];
 
@@ -85,6 +91,17 @@ export const AdminView = () => {
   const [busyWaitlistAction, setBusyWaitlistAction] = useState('');
   const [waitlistSearch, setWaitlistSearch] = useState('');
   const [waitlistStatusFilter, setWaitlistStatusFilter] = useState('all');
+
+  // Markets Catalog & Notifications state
+  const [alertsData, setAlertsData] = useState(null);
+  const [catalogFilter, setCatalogFilter] = useState('all'); // 'all' | 'active' | 'new' | 'delisted'
+  const [annTitle, setAnnTitle] = useState('');
+  const [annBody, setAnnBody] = useState('');
+  const [annSeverity, setAnnSeverity] = useState('info');
+  const [annMarketId, setAnnMarketId] = useState('');
+  const [annShowBanner, setAnnShowBanner] = useState(false);
+  const [annSendWebhook, setAnnSendWebhook] = useState(false);
+  const [busyAlertsAction, setBusyAlertsAction] = useState('');
 
   // Fee & Revenue Governance state
   const [builderCode, setBuilderCode] = useState(platformConfig.builderCode || '');
@@ -161,12 +178,14 @@ export const AdminView = () => {
   const loadOverview = useCallback(async () => {
     if (!wallet.isConnected || !platformConfig.isAdmin) return;
     try {
-      const [res, wlRes] = await Promise.all([
+      const [res, wlRes, alertsRes] = await Promise.all([
         fetchAdminOverviewData(wallet.address),
-        fetchAdminWaitlistData(wallet.address).catch(() => null)
+        fetchAdminWaitlistData(wallet.address).catch(() => null),
+        fetchAdminNotificationsData(wallet.address).catch(() => null)
       ]);
       setOverview(res);
       if (wlRes) setWaitlistData(wlRes);
+      if (alertsRes) setAlertsData(alertsRes);
       const c = res?.config;
       if (c) {
         setBuilderCode(c.builderCode || '');
@@ -2012,6 +2031,353 @@ export const AdminView = () => {
             </div>
           </div>
         )}
+
+        {/* Markets & Alerts Tab */}
+        {activeTab === 'alerts' && (() => {
+          const allCatalogRows = Array.isArray(alertsData?.catalogRows) ? alertsData.catalogRows : [];
+          const filteredCatalogRows = allCatalogRows.filter((r) => {
+            if (catalogFilter === 'active') return r.status === 'active';
+            if (catalogFilter === 'new') return r.isNew;
+            if (catalogFilter === 'delisted') return r.status === 'delisted';
+            return true;
+          });
+          const adminNotifs = Array.isArray(alertsData?.notifications) ? alertsData.notifications : [];
+          const webhooks = alertsData?.webhooks || { telegramConfigured: false, discordConfigured: false };
+
+          const handleSyncCatalog = async () => {
+            setBusyAlertsAction('sync');
+            try {
+              const out = await adminManageNotificationsSigned({ wallet, action: 'sync_catalog' });
+              await loadOverview();
+              if (out?.seeded) {
+                pushToast('Catalog Baseline Seeded', `Tracking ${out.activeCount} active perpetual markets.`, 'success');
+              } else if (out?.skipped) {
+                pushToast('Catalog Sync Skipped', out.reason || 'Upstream catalog returned insufficient rows.', 'info');
+              } else {
+                pushToast(
+                  'Catalog Synced',
+                  `Active: ${out.activeCount} · Listed: ${out.listed?.length || 0} · Delisted: ${out.delisted?.length || 0}`,
+                  'success'
+                );
+              }
+            } catch (err) {
+              pushToast('Catalog Sync Failed', formatUserError(err), 'error');
+            } finally {
+              setBusyAlertsAction('');
+            }
+          };
+
+          const handleTestWebhook = async () => {
+            setBusyAlertsAction('webhook');
+            try {
+              const out = await adminManageNotificationsSigned({ wallet, action: 'test_webhook' });
+              if (!out?.webhook?.configured) {
+                pushToast('No Webhook Configured', 'Set TELEGRAM_BOT_TOKEN + TELEGRAM_ADMIN_CHAT_ID or DISCORD_WEBHOOK_URL in Cloudflare secrets.', 'info');
+              } else if (out.webhook.ok) {
+                pushToast('Test Webhook Sent', 'Check your Telegram/Discord admin channel.', 'success');
+              } else {
+                pushToast('Webhook Failed', out.webhook.telegram?.error || out.webhook.discord?.error || 'Delivery failed', 'error');
+              }
+            } catch (err) {
+              pushToast('Webhook Error', formatUserError(err), 'error');
+            } finally {
+              setBusyAlertsAction('');
+            }
+          };
+
+          const handlePublishAnnouncement = async (e) => {
+            e.preventDefault();
+            if (!annTitle.trim() || !annBody.trim()) return;
+            setBusyAlertsAction('publish');
+            try {
+              await adminManageNotificationsSigned({
+                wallet,
+                action: 'create_announcement',
+                payload: {
+                  title: annTitle.trim(),
+                  body: annBody.trim(),
+                  severity: annSeverity,
+                  marketId: annMarketId.trim().toUpperCase(),
+                  showBanner: annShowBanner,
+                  sendWebhook: annSendWebhook
+                }
+              });
+              setAnnTitle('');
+              setAnnBody('');
+              setAnnMarketId('');
+              setAnnShowBanner(false);
+              setAnnSendWebhook(false);
+              await loadOverview();
+              pushToast('Announcement Published', 'Visible immediately in the Notification Center.', 'success');
+            } catch (err) {
+              pushToast('Publish Failed', formatUserError(err), 'error');
+            } finally {
+              setBusyAlertsAction('');
+            }
+          };
+
+          const handleToggleNotif = async (notif) => {
+            setBusyAlertsAction(`toggle-${notif.id}`);
+            try {
+              await adminManageNotificationsSigned({
+                wallet,
+                action: 'toggle_notification',
+                payload: { id: notif.id, active: !notif.active }
+              });
+              await loadOverview();
+              pushToast(notif.active ? 'Notification Archived' : 'Notification Restored', notif.title, 'success');
+            } catch (err) {
+              pushToast('Update Failed', formatUserError(err), 'error');
+            } finally {
+              setBusyAlertsAction('');
+            }
+          };
+
+          return (
+            <div className="space-y-4">
+              {/* Catalog Sync & Webhook Status Card */}
+              <div className="bitmae-card rounded-2xl p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-white">Market Catalog Tracker &amp; Webhooks</h2>
+                    <p className="text-[11px] text-zinc-400">
+                      Automated diff runs every 15 minutes via Cloudflare Cron with 2-strike delisting confirmation.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busyAlertsAction === 'sync'}
+                      onClick={handleSyncCatalog}
+                      className="px-3 py-2 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${busyAlertsAction === 'sync' ? 'animate-spin' : ''}`} />
+                      <span>{busyAlertsAction === 'sync' ? 'Syncing...' : 'Sync Catalog Now'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyAlertsAction === 'webhook'}
+                      onClick={handleTestWebhook}
+                      className="px-3 py-2 rounded-xl bitmae-surface hover:bg-white/[0.1] text-zinc-100 font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{busyAlertsAction === 'webhook' ? 'Sending...' : 'Send Test Webhook'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs tabular-nums">
+                  <div className="bitmae-surface rounded-xl p-3">
+                    <div className="text-[10px] text-zinc-500">Active Perps</div>
+                    <div className="text-base font-extrabold text-white">{alertsData?.catalogSummary?.activeCount ?? 0}</div>
+                  </div>
+                  <div className="bitmae-surface rounded-xl p-3">
+                    <div className="text-[10px] text-zinc-500">New (7d)</div>
+                    <div className="text-base font-extrabold text-emerald-400">{alertsData?.newSymbols?.length ?? 0}</div>
+                  </div>
+                  <div className="bitmae-surface rounded-xl p-3">
+                    <div className="text-[10px] text-zinc-500">Delisted</div>
+                    <div className="text-base font-extrabold text-amber-300">{alertsData?.catalogSummary?.delistedCount ?? 0}</div>
+                  </div>
+                  <div className="bitmae-surface rounded-xl p-3">
+                    <div className="text-[10px] text-zinc-500">Telegram Bot</div>
+                    <div className={`text-xs font-bold mt-1 ${webhooks.telegramConfigured ? 'text-emerald-400' : 'text-zinc-500'}`}>
+                      {webhooks.telegramConfigured ? 'Configured' : 'Not Set'}
+                    </div>
+                  </div>
+                  <div className="bitmae-surface rounded-xl p-3">
+                    <div className="text-[10px] text-zinc-500">Discord Hook</div>
+                    <div className={`text-xs font-bold mt-1 ${webhooks.discordConfigured ? 'text-emerald-400' : 'text-zinc-500'}`}>
+                      {webhooks.discordConfigured ? 'Configured' : 'Not Set'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                {/* Publish Global Announcement */}
+                <form onSubmit={handlePublishAnnouncement} className="lg:col-span-5 bitmae-card rounded-2xl p-5 space-y-3 text-xs">
+                  <div className="flex items-center gap-2">
+                    <Megaphone className="w-4 h-4 text-zinc-200" />
+                    <h3 className="text-sm font-extrabold text-white">Publish Announcement</h3>
+                  </div>
+                  <input
+                    type="text"
+                    value={annTitle}
+                    onChange={(e) => setAnnTitle(e.target.value)}
+                    placeholder="Title (e.g. Zero Maker Fee Week)"
+                    maxLength={140}
+                    className="w-full bitmae-input px-3 py-2 rounded-xl text-white"
+                  />
+                  <textarea
+                    value={annBody}
+                    onChange={(e) => setAnnBody(e.target.value)}
+                    placeholder="Short announcement body shown in the Notification Inbox and optional banner..."
+                    rows={3}
+                    maxLength={600}
+                    className="w-full bitmae-input px-3 py-2 rounded-xl text-white resize-none"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={annSeverity}
+                      onChange={(e) => setAnnSeverity(e.target.value)}
+                      className="bitmae-input px-2.5 py-2 rounded-xl text-white"
+                    >
+                      <option value="info" className="bg-[#0b0d12]">Info</option>
+                      <option value="success" className="bg-[#0b0d12]">Success</option>
+                      <option value="warning" className="bg-[#0b0d12]">Warning</option>
+                      <option value="critical" className="bg-[#0b0d12]">Critical</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={annMarketId}
+                      onChange={(e) => setAnnMarketId(e.target.value)}
+                      placeholder="Market ID (e.g. SOL-PERP)"
+                      className="bitmae-input px-2.5 py-2 rounded-xl text-white uppercase"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4 text-[11px] text-zinc-300">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={annShowBanner} onChange={(e) => setAnnShowBanner(e.target.checked)} className="accent-zinc-200" />
+                      <span>Pin as Top Banner</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={annSendWebhook} onChange={(e) => setAnnSendWebhook(e.target.checked)} className="accent-zinc-200" />
+                      <span>Send to Telegram / Discord</span>
+                    </label>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busyAlertsAction === 'publish' || !annTitle.trim() || !annBody.trim()}
+                    className="w-full py-2.5 rounded-xl bg-zinc-100 hover:bg-white text-zinc-950 font-extrabold cursor-pointer disabled:opacity-50"
+                  >
+                    {busyAlertsAction === 'publish' ? 'Sign in Wallet...' : 'Publish Announcement'}
+                  </button>
+                </form>
+
+                {/* Notifications & Listing Changelog */}
+                <div className="lg:col-span-7 bitmae-card rounded-2xl p-5 space-y-3 text-xs">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-extrabold text-white">Listing &amp; Notification Changelog ({adminNotifs.length})</h3>
+                  </div>
+                  <div className="space-y-2 max-h-80 overflow-y-auto thin-scrollbar">
+                    {adminNotifs.length === 0 ? (
+                      <div className="bitmae-surface rounded-xl py-8 text-center text-zinc-500">
+                        No notifications recorded yet. Listings, delistings, and announcements appear here.
+                      </div>
+                    ) : (
+                      adminNotifs.map((n) => (
+                        <div key={n.id} className={`bitmae-surface rounded-xl p-3 flex items-start justify-between gap-3 ${!n.active ? 'opacity-55' : ''}`}>
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                n.kind === 'listing' ? 'bg-emerald-500/15 text-emerald-400'
+                                : n.kind === 'delisting' ? 'bg-amber-500/15 text-amber-300'
+                                : 'bg-white/[0.08] text-zinc-200'
+                              }`}>
+                                {n.kind}
+                              </span>
+                              {n.showBanner && (
+                                <span className="px-1.5 py-0.5 rounded bg-white/[0.1] text-[9px] font-bold text-white uppercase">
+                                  Banner
+                                </span>
+                              )}
+                              <span className="font-bold text-white">{n.title}</span>
+                            </div>
+                            <div className="text-[11px] text-zinc-400">{n.body}</div>
+                            <div className="text-[10px] text-zinc-500">
+                              {new Date(n.createdAt).toLocaleString()} · {n.createdBy === 'system' ? 'Auto Cron' : `${n.createdBy.slice(0, 6)}...`}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={busyAlertsAction === `toggle-${n.id}`}
+                            onClick={() => handleToggleNotif(n)}
+                            className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[10px] font-bold text-zinc-200 cursor-pointer shrink-0"
+                          >
+                            {n.active ? 'Archive' : 'Restore'}
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Tracked Catalog State Table */}
+              <div className="bitmae-card rounded-2xl p-5 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-extrabold text-white">Tracked Market Catalog ({filteredCatalogRows.length})</h3>
+                  <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[#0e1017] text-[11px] font-bold">
+                    {[
+                      { id: 'all', label: 'All' },
+                      { id: 'active', label: 'Active' },
+                      { id: 'new', label: 'New' },
+                      { id: 'delisted', label: 'Delisted' }
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setCatalogFilter(f.id)}
+                        className={`px-2.5 py-1 rounded-md cursor-pointer ${
+                          catalogFilter === f.id ? 'bg-white/[0.12] text-white' : 'text-zinc-500 hover:text-zinc-200'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="overflow-x-auto max-h-96 overflow-y-auto thin-scrollbar">
+                  <table className="w-full text-left text-[11px] tabular-nums">
+                    <thead>
+                      <tr className="text-zinc-500 font-medium border-b border-white/[0.05]">
+                        <th className="py-2 px-2">Symbol</th>
+                        <th className="py-2 px-2">Status</th>
+                        <th className="py-2 px-2">Max Lev</th>
+                        <th className="py-2 px-2">Tick / Lot</th>
+                        <th className="py-2 px-2">Missed Polls</th>
+                        <th className="py-2 px-2">First Seen</th>
+                        <th className="py-2 px-2 text-right">Delisted</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.04]">
+                      {filteredCatalogRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="py-8 text-center text-zinc-500">
+                            No tracked markets match this filter yet. Click Sync Catalog Now to seed the baseline.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredCatalogRows.map((row) => (
+                          <tr key={row.symbol} className="hover:bg-white/[0.02]">
+                            <td className="py-2 px-2 font-bold text-white">{row.symbol}</td>
+                            <td className="py-2 px-2">
+                              <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                                row.status === 'delisted'
+                                  ? 'bg-amber-500/15 text-amber-300'
+                                  : row.isNew
+                                    ? 'bg-emerald-500/15 text-emerald-400'
+                                    : 'bg-white/[0.07] text-zinc-300'
+                              }`}>
+                                {row.status === 'delisted' ? 'Delisted' : row.isNew ? 'New' : 'Active'}
+                              </span>
+                            </td>
+                            <td className="py-2 px-2 text-zinc-200">{row.maxLeverage > 0 ? `${row.maxLeverage}x` : '—'}</td>
+                            <td className="py-2 px-2 text-zinc-400">{row.tickSize || '—'} / {row.lotSize || '—'}</td>
+                            <td className="py-2 px-2 text-zinc-400">{row.missedPolls}</td>
+                            <td className="py-2 px-2 text-zinc-400">{row.firstSeenAt ? new Date(row.firstSeenAt).toLocaleDateString() : '—'}</td>
+                            <td className="py-2 px-2 text-right text-zinc-500">{row.delistedAt ? new Date(row.delistedAt).toLocaleDateString() : '—'}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

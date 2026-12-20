@@ -693,3 +693,34 @@ export async function requestComplianceUpgradeApi({ wallet, provider, targetTier
     fallbackMsg: 'Failed to submit verification request'
   });
 }
+
+// ---------------------------------------------------------------------------
+// Notifications Center & Market Listing / Delisting Feed API
+// ---------------------------------------------------------------------------
+
+export async function fetchNotificationsData(limit = 40) {
+  const qs = new URLSearchParams({ limit: String(Math.max(1, Math.min(100, Number(limit || 40)))) });
+  const res = await fetch(`/api/notifications?${qs.toString()}`);
+  return parseJsonResponse(res, 'Failed to load notifications');
+}
+
+export async function fetchAdminNotificationsData(walletAddress) {
+  const qs = new URLSearchParams({ wallet: String(walletAddress || '') });
+  const res = await fetch(`/api/admin/notifications?${qs.toString()}`);
+  return parseJsonResponse(res, 'Failed to load admin notifications & catalog state');
+}
+
+export async function adminManageNotificationsSigned({ wallet, action, payload = {} }) {
+  const fullPayload = { action, ...(payload || {}) };
+  const body = await buildSignedPlatformRequest({
+    wallet,
+    action: 'admin_notifications',
+    payload: fullPayload
+  });
+  const res = await fetch('/api/admin/notifications', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  return parseJsonResponse(res, 'Failed to manage notifications');
+}

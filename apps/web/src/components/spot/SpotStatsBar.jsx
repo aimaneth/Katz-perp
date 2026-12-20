@@ -68,7 +68,7 @@ export const SpotStatsBar = memo(({
     <div
       className={`relative ${
         edgeToEdge ? 'bg-[#07090d] px-3 py-2' : 'bitmae-card rounded-xl px-4 py-2 lg:py-0 lg:h-[52px]'
-      } flex items-center justify-between gap-4 shrink-0 select-none text-sm w-full z-30`}
+      } flex flex-col lg:flex-row lg:items-center justify-between gap-1 lg:gap-4 shrink-0 select-none text-sm w-full z-30`}
     >
       <div className="flex items-center justify-between lg:justify-start lg:gap-5 xl:gap-7 min-w-0 w-full">
         <div className="relative shrink-0 flex items-center gap-1">
@@ -226,6 +226,44 @@ export const SpotStatsBar = memo(({
             </button>
           )}
         </div>
+      </div>
+
+      {/* Mobile scrollable stats mini-strip */}
+      <div className="flex lg:hidden items-center gap-4 px-0.5 pt-1.5 mt-1 border-t border-white/[0.05] overflow-x-auto no-scrollbar text-[10px] tabular-nums w-full">
+        {Number(selectedToken.volume24h || 0) > 0 && (
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="text-zinc-500">24h Vol</span>
+            <span className="font-semibold text-zinc-200">{formatCompactUsd(selectedToken.volume24h)}</span>
+          </div>
+        )}
+        {Number(selectedToken.mcap || 0) > 0 && (
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="text-zinc-500">MCap</span>
+            <span className="font-semibold text-zinc-200">{formatCompactUsd(selectedToken.mcap)}</span>
+          </div>
+        )}
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="text-zinc-500">Liquidity</span>
+          <span className="font-semibold text-zinc-200">
+            {selectedToken.liquidity ? formatCompactUsd(selectedToken.liquidity) : '—'}
+          </span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="text-zinc-500">Bal</span>
+          <span className="font-semibold text-zinc-200">
+            {Number(selectedBalanceUi || 0).toFixed(selectedToken.decimals >= 8 ? 4 : 2)} {selectedToken.symbol}
+          </span>
+        </div>
+        {selectedToken.perpMarketId && (
+          <button
+            type="button"
+            onClick={() => onTradePerp?.(selectedToken.perpMarketId)}
+            className="ml-auto shrink-0 px-2 py-0.5 rounded bg-white/[0.06] text-emerald-300 font-bold inline-flex items-center gap-0.5 cursor-pointer"
+          >
+            <span>Trade Perp</span>
+            <ArrowRight className="w-2.5 h-2.5" />
+          </button>
+        )}
       </div>
     </div>
   );

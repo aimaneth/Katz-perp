@@ -5,6 +5,8 @@ import {
   handleAdminConfigPost,
   handleAdminFeeAtasGet,
   handleAdminInviteCodePost,
+  handleAdminNotificationsGet,
+  handleAdminNotificationsPost,
   handleAdminOverviewGet,
   handleAdminWaitlistGet
 } from '../../../server/apiHandlers.js';
@@ -50,6 +52,15 @@ export async function onRequest(context) {
   if (action === 'invite-code' && request.method === 'POST') {
     const body = await request.json().catch(() => ({}));
     const out = await handleAdminInviteCodePost(body, env);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+  }
+  if (action === 'notifications' && request.method === 'GET') {
+    const out = await handleAdminNotificationsGet(request.url, url.origin, env);
+    return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
+  }
+  if (action === 'notifications' && request.method === 'POST') {
+    const body = await request.json().catch(() => ({}));
+    const out = await handleAdminNotificationsPost(body, env);
     return new Response(JSON.stringify(out.body), { status: out.status, headers: out.headers });
   }
 

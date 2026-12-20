@@ -116,6 +116,7 @@ export const MarketsView = () => {
   const filteredPerps = useMemo(() => {
     const q = search.trim().toLowerCase();
     return visiblePerps.filter((m) => {
+      if (!q && m.isDelisted) return false;
       if (category !== 'ALL' && m.category !== category) return false;
       if (!q) return true;
       return (
@@ -310,6 +311,16 @@ export const MarketsView = () => {
                           <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-semibold text-zinc-300">
                             {maxLev}x
                           </span>
+                          {m.isNew && !m.isDelisted && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-extrabold uppercase">
+                              NEW
+                            </span>
+                          )}
+                          {m.isDelisted && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[9px] font-extrabold uppercase">
+                              DELISTED
+                            </span>
+                          )}
                         </div>
                         <div className="text-[10px] text-zinc-500 truncate">
                           Vol {formatCompactUsd(p.volume24h)} · OI {formatCompactUsd(p.openInterestUsd)}
@@ -372,7 +383,19 @@ export const MarketsView = () => {
                             <div className="flex items-center gap-2.5">
                               <CoinIcon symbol={m.symbol} size="w-6 h-6" />
                               <div>
-                                <MarketPairLabel market={m} className="font-bold text-white" />
+                                <div className="flex items-center gap-1.5">
+                                  <MarketPairLabel market={m} className="font-bold text-white" />
+                                  {m.isNew && !m.isDelisted && (
+                                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-extrabold uppercase">
+                                      NEW
+                                    </span>
+                                  )}
+                                  {m.isDelisted && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[9px] font-extrabold uppercase">
+                                      DELISTED
+                                    </span>
+                                  )}
+                                </div>
                                 <div className="text-[11px] text-zinc-500">{m.name}</div>
                               </div>
                             </div>

@@ -25,6 +25,7 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
     canInstallPwa,
     triggerPwaInstall,
     priceAlerts,
+    unreadNotificationsCount,
     openAlertsModal
   } = useBitmae();
   const activeAlertsCount = (priceAlerts || []).filter((a) => a.active).length;
@@ -147,13 +148,17 @@ export const TopBar = ({ onOpenSearch, onOpenMcp, onOpenSettings }) => {
               type="button"
               onClick={() => openAlertsModal?.()}
               className="relative h-8 w-8 rounded-lg bitmae-surface text-zinc-400 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
-              title="Price Alerts & Fill Chimes"
-              aria-label="Alerts"
+              title="Notifications & Price Alerts"
+              aria-label="Notifications"
             >
               <Bell className="w-3.5 h-3.5" />
-              {activeAlertsCount > 0 && (
+              {unreadNotificationsCount > 0 ? (
+                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-emerald-500 text-zinc-950 text-[9px] font-extrabold leading-[15px] text-center tabular-nums">
+                  {unreadNotificationsCount > 9 ? '9+' : unreadNotificationsCount}
+                </span>
+              ) : activeAlertsCount > 0 ? (
                 <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              )}
+              ) : null}
             </button>
 
             <button

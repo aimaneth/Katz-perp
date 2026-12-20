@@ -85,7 +85,7 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
     <div
       className={`relative ${
         edgeToEdge ? 'bg-[#07090d] px-3 py-2' : 'bitmae-card rounded-xl px-4 py-2 lg:py-0 lg:h-[52px]'
-      } flex items-center justify-between gap-4 shrink-0 select-none text-sm w-full z-30`}
+      } flex flex-col lg:flex-row lg:items-center justify-between gap-1 lg:gap-4 shrink-0 select-none text-sm w-full z-30`}
     >
       <div className="flex items-center justify-between lg:justify-start lg:gap-5 xl:gap-7 min-w-0 w-full">
         <div className="relative shrink-0 flex items-center gap-1">
@@ -98,6 +98,16 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
             <CoinIcon symbol={activeMarket.symbol} size="w-6 h-6" />
             <MarketPairLabel market={activeMarket} className="font-extrabold text-white text-[15px] tracking-tight" />
             <span className="text-xs font-medium text-zinc-500">{displayMaxLev}x</span>
+            {activeMarket.isNew && !activeMarket.isDelisted && (
+              <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-extrabold uppercase leading-none">
+                NEW
+              </span>
+            )}
+            {activeMarket.isDelisted && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[9px] font-extrabold uppercase leading-none">
+                DELISTED
+              </span>
+            )}
             {!isMainnetLive && activeMarket.marketKind === 1 && (
               <span className="text-[11px] font-medium text-zinc-500">[0-1]</span>
             )}
@@ -216,6 +226,29 @@ export const MarketStatsBar = memo(({ edgeToEdge = false, compactLandscape = fal
               <span className="font-semibold text-zinc-200 text-sm">{haircut}</span>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* Mobile scrollable stats mini-strip */}
+      <div className="flex lg:hidden items-center gap-4 px-0.5 pt-1.5 mt-1 border-t border-white/[0.05] overflow-x-auto no-scrollbar text-[10px] tabular-nums w-full">
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="text-zinc-500">24h Vol</span>
+          <span className="font-semibold text-zinc-200">{formatCompactUsd(p.volume24h)}</span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="text-zinc-500">OI</span>
+          <span className="font-semibold text-zinc-200">{formatCompactUsd(p.openInterestUsd)}</span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="text-zinc-500">Funding (1h)</span>
+          <span className={`font-semibold ${Number(fundingPct) >= 0 ? 'text-zinc-200' : 'text-rose-400'}`}>
+            {Number(fundingPct) >= 0 ? `+${fundingPct}%` : `${fundingPct}%`}
+          </span>
+          <span className="text-zinc-500">{countdown}</span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="text-zinc-500">Index</span>
+          <span className="font-semibold text-zinc-200">{oracle !== null ? `$${formatPrice(oracle)}` : '—'}</span>
         </div>
       </div>
     </div>

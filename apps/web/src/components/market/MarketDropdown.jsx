@@ -62,6 +62,7 @@ export const MarketDropdown = ({ isOpen, onClose, triggerRef = null }) => {
     const q = search.trim().toLowerCase();
     return markets.filter((m) => {
       if (isMainnetLive && m.marketKind === 1) return false;
+      if (!q && m.isDelisted) return false;
       if (tab === 'FAVORITES') {
         if (!favorites?.perps?.includes(m.id)) return false;
       } else if (tab !== 'ALL' && m.category !== tab) {
@@ -162,6 +163,16 @@ export const MarketDropdown = ({ isOpen, onClose, triggerRef = null }) => {
                     <div className="text-xs font-bold text-white flex items-center gap-1.5">
                       <MarketPairLabel market={m} />
                       <span className="text-[10px] font-medium text-zinc-500">{maxLev}x</span>
+                      {m.isNew && !m.isDelisted && (
+                        <span className="px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-400 text-[9px] font-extrabold uppercase leading-tight">
+                          NEW
+                        </span>
+                      )}
+                      {m.isDelisted && (
+                        <span className="px-1 py-0.2 rounded bg-amber-500/15 text-amber-300 text-[9px] font-extrabold uppercase leading-tight">
+                          DELISTED
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10px] text-zinc-500 truncate">{m.name}</div>
                   </div>

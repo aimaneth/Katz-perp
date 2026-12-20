@@ -3,6 +3,8 @@ import { getSolscanTxUrl } from '@bitmae/sdk';
 import { useBitmae } from '../../context/BitmaeContext';
 import { formatPrice, formatSignedUsd, formatUsd, truncatePubkey } from '../../lib/format';
 import { copyPnlCardImage, downloadPnlCardPng, renderPnlShareCard } from '../../lib/pnlCard';
+import { buildSpotSwapsCsv, downloadCsvFile } from '../../lib/csvExport';
+import { describeSpotDcaOrder, describeSpotLimitOrder } from '../../lib/tradingHelpers';
 import { SOL_MINT } from '../../lib/spotHistory';
 import { CoinIcon } from '../ui/BitmaeMark';
 import { Copy, Download, ExternalLink, Image as ImageIcon, RefreshCw, X } from 'lucide-react';
@@ -95,14 +97,30 @@ export const SpotBottomTabs = ({
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="text-[11px] text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer shrink-0"
-        >
-          <RefreshCw className={`w-3 h-3 ${spotBalances?.loading || ordersLoading ? 'animate-spin' : ''}`} />
-          <span className="hidden sm:inline">Refresh</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {tab === 'swaps' && spotSwaps.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const ok = downloadCsvFile(buildSpotSwapsCsv(spotSwaps), 'bitmae-spot-swaps.csv');
+                if (ok) pushToast('CSV Exported', `Saved ${spotSwaps.length} swap rows.`, 'success');
+              }}
+              className="px-2 py-1 rounded bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-zinc-200 inline-flex items-center gap-1 cursor-pointer"
+              title="Export swap history as CSV"
+            >
+              <Download className="w-3 h-3" />
+              <span>CSV</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="text-[11px] text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer shrink-0"
+          >
+            <RefreshCw className={`w-3 h-3 ${spotBalances?.loading || ordersLoading ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">Refresh</span>
+          </button>
+        </div>
       </div>
 
       {/* Tab Body */}
@@ -246,29 +264,65 @@ export const SpotBottomTabs = ({
 
         {tab === 'limit' && (
           <div className="space-y-1.5">
-            {limitOrders.map((o) => (
-              <div key={o.orderKey} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                <div>
-                  <div className="font-bold text-white">
-                    {o.makingAmountUi} {o.inputSymbol} → {o.takingAmountUi} {o.outputSymbol}
+            {limitOrders.map((o) => {
+              const desc = describeSpotLimitOrder(o, catalog);
+              const expMs = o.expiredAt
+                ? Number(o.expiredAt) > 1e12 ? Number(o.expiredAt) : Number(o.expiredAt) * 1000
+                : 0;
+              return (
+                <div key={o.orderKey} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold leading-none ${
+                          desc.side === 'BUY'
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-rose-500/15 text-rose-300'
+                        }`}
+                      >
+                        {desc.side}
+                      </span>
+                      <span className="truncate">
+                        {o.makingAmountUi} {o.inputSymbol} → {o.takingAmountUi} {o.outputSymbol}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9px] font-semibold text-zinc-300">
+                        {o.status || 'Open'}
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-zinc-400 flex items-center gap-1.5 flex-wrap">
+                      {desc.targetPriceUsd > 0 && (
+                        <span>
+                          Target <strong className="text-zinc-200">${formatPrice(desc.targetPriceUsd)}</strong>
+                          {desc.distancePct !== null && (
+                            <span className={`ml-1 font-semibold ${desc.distancePct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              ({desc.distancePct >= 0 ? '+' : ''}{desc.distancePct.toFixed(1)}% vs mkt)
+                            </span>
+                          )}
+                        </span>
+                      )}
+                      {desc.notionalUsd > 0 && <span>· Value {formatUsd(desc.notionalUsd)}</span>}
+                      {desc.filledPct > 0 && <span>· Filled {desc.filledPct.toFixed(0)}%</span>}
+                      {expMs > 0 && (
+                        <span className="text-zinc-500">
+                          · Exp {new Date(expMs).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-[10px] text-zinc-500">
-                    Status: {o.status} · {truncatePubkey(o.orderKey, 5, 5)}
-                  </div>
+                  <button
+                    type="button"
+                    disabled={cancelingKey === o.orderKey}
+                    onClick={() => onCancelLimit?.(o.orderKey)}
+                    className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-bold text-[11px] cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {cancelingKey === o.orderKey ? '...' : 'Cancel'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={cancelingKey === o.orderKey}
-                  onClick={() => onCancelLimit?.(o.orderKey)}
-                  className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-bold text-[11px] cursor-pointer disabled:opacity-50"
-                >
-                  {cancelingKey === o.orderKey ? '...' : 'Cancel'}
-                </button>
-              </div>
-            ))}
+              );
+            })}
             {limitOrders.length === 0 && (
               <div className="h-32 flex items-center justify-center text-zinc-500 text-xs">
-                No active on-chain Spot Limit Orders.
+                No active Spot Limit Orders.
               </div>
             )}
           </div>
@@ -276,26 +330,52 @@ export const SpotBottomTabs = ({
 
         {tab === 'dca' && (
           <div className="space-y-1.5">
-            {dcaOrders.map((o) => (
-              <div key={o.orderKey} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-2">
-                <div>
-                  <div className="font-bold text-white">
-                    {o.inputSymbol} → {o.outputSymbol} (Every {Math.round((o.cycleFrequency || 3600) / 3600)}h)
+            {dcaOrders.map((o) => {
+              const desc = describeSpotDcaOrder(o, catalog);
+              return (
+                <div key={o.orderKey} className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="font-bold text-white flex items-center gap-1.5 flex-wrap">
+                      <span>{o.inputSymbol} → {o.outputSymbol}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-white/[0.07] text-[9px] font-semibold text-zinc-300">
+                        Every {desc.frequencyLabel}
+                      </span>
+                      {desc.perCycleUi > 0 && (
+                        <span className="text-[10px] font-medium text-zinc-400">
+                          {desc.perCycleUi.toLocaleString('en-US', { maximumFractionDigits: 4 })} {o.inputSymbol}/cycle
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 max-w-[160px] h-1 rounded-full bg-white/[0.08] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+                          style={{ width: `${desc.progressPct}%` }}
+                        />
+                      </div>
+                      <span className="text-[10px] text-zinc-400 whitespace-nowrap">
+                        {desc.usedUi.toLocaleString('en-US', { maximumFractionDigits: 4 })} /{' '}
+                        {desc.depositedUi.toLocaleString('en-US', { maximumFractionDigits: 4 })} {o.inputSymbol}{' '}
+                        ({desc.progressPct.toFixed(0)}%)
+                      </span>
+                      {desc.outReceivedUi > 0 && (
+                        <span className="text-[10px] text-emerald-400 font-semibold whitespace-nowrap">
+                          · Got {desc.outReceivedUi.toLocaleString('en-US', { maximumFractionDigits: 4 })} {o.outputSymbol}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-[10px] text-zinc-500">
-                    Order {truncatePubkey(o.orderKey, 5, 5)}
-                  </div>
+                  <button
+                    type="button"
+                    disabled={cancelingKey === o.orderKey}
+                    onClick={() => onCancelDca?.(o.orderKey)}
+                    className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-bold text-[11px] cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {cancelingKey === o.orderKey ? '...' : 'Cancel'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={cancelingKey === o.orderKey}
-                  onClick={() => onCancelDca?.(o.orderKey)}
-                  className="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-bold text-[11px] cursor-pointer disabled:opacity-50"
-                >
-                  {cancelingKey === o.orderKey ? '...' : 'Cancel'}
-                </button>
-              </div>
-            ))}
+              );
+            })}
             {dcaOrders.length === 0 && (
               <div className="h-32 flex items-center justify-center text-zinc-500 text-xs">
                 No active Recurring DCA schedules.
