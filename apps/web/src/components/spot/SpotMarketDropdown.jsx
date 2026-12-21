@@ -108,9 +108,11 @@ export const SpotMarketDropdown = ({
     const enforceVerified = Boolean(search.trim()) && verifiedOnly && !isPubkeySearch;
     let hiddenCount = 0;
     const list = base.filter((t) => {
-      if (tab === 'FAVORITES') return Boolean(favorites?.spot?.includes(t.mint));
-      if (tab === 'TRENDING') return Boolean(t.isTrending);
-      if (tab !== 'ALL' && String(t.category || '').toUpperCase() !== tab) return false;
+      if (!isPubkeySearch) {
+        if (tab === 'FAVORITES') return Boolean(favorites?.spot?.includes(t.mint));
+        if (tab === 'TRENDING') return Boolean(t.isTrending);
+        if (tab !== 'ALL' && String(t.category || '').toUpperCase() !== tab) return false;
+      }
       if (enforceVerified && t.isVerified === false) {
         hiddenCount++;
         return false;

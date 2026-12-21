@@ -52,8 +52,17 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
   const [marketTab, setMarketTab] = useState('perps'); // 'perps' | 'spot'
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('ALL');
+  const [spotVerifiedOnly, setSpotVerifiedOnly] = useState(true);
   const [spotCatalog, setSpotCatalog] = useState(() => getCachedSpotCatalog());
   const [spotSearchResults, setSpotSearchResults] = useState(null);
+  const isPubkeyQuery = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(query.trim());
+
+  useEffect(() => {
+    if (isOpen && isPubkeyQuery && marketTab !== 'spot') {
+      setMarketTab('spot');
+      setCategory('ALL');
+    }
+  }, [isOpen, isPubkeyQuery, marketTab]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -118,15 +127,23 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
     });
   }, [markets, query, category, isMainnetLive, favorites?.perps]);
 
-  const spotList = useMemo(() => {
+  const { spotList, hiddenUnverifiedSpots } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const base = spotSearchResults !== null ? spotSearchResults : spotCatalog;
-    return base.filter((t) => {
-      if (category === 'FAVORITES') {
-        if (!favorites?.spot?.includes(t.mint)) return false;
-      } else if (category === 'TRENDING') {
-        if (!t.isTrending) return false;
-      } else if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) {
+    const enforceVerified = Boolean(q) && spotVerifiedOnly && !isPubkeyQuery;
+    let hiddenCount = 0;
+    const filtered = base.filter((t) => {
+      if (!isPubkeyQuery) {
+        if (category === 'FAVORITES') {
+          if (!favorites?.spot?.includes(t.mint)) return false;
+        } else if (category === 'TRENDING') {
+          if (!t.isTrending) return false;
+        } else if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) {
+          return false;
+        }
+      }
+      if (enforceVerified && t.isVerified === false) {
+        hiddenCount++;
         return false;
       }
       if (!q || spotSearchResults !== null) return true;
@@ -136,7 +153,8 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
         t.mint.toLowerCase().includes(q)
       );
     });
-  }, [spotSearchResults, spotCatalog, category, query, favorites?.spot]);
+    return { spotList: filtered, hiddenUnverifiedSpots: hiddenCount };
+  }, [spotSearchResults, spotCatalog, category, query, favorites?.spot, spotVerifiedOnly, isPubkeyQuery]);
 
   if (!isOpen || typeof document === 'undefined') return null;
 
@@ -180,12 +198,26 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
               marketTab === 'perps'
-                ? 'Search Crypto, Stocks (NVDA), Indices, FX...'
+                ? 'Search Crypto, Stocks (NVDA), or paste mint...'
                 : 'Search NVDAx, TSLAx, SOL or mint...'
             }
             autoFocus
             className="bg-transparent text-xs sm:text-sm text-white placeholder-zinc-500 w-full focus:outline-none"
           />
+          {marketTab === 'spot' && (
+            <button
+              type="button"
+              onClick={() => setSpotVerifiedOnly((v) => !v)}
+              className={`px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap cursor-pointer shrink-0 transition-colors ${
+                spotVerifiedOnly
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : 'bg-white/[0.06] text-zinc-400 hover:text-white'
+              }`}
+              title="Toggle verified-only spot search"
+            >
+              {spotVerifiedOnly ? 'Verified' : 'All'}
+            </button>
+          )}
         </div>
 
         <div className="flex items-center gap-1 px-3 py-1.5 border-y border-white/[0.05] overflow-x-auto thin-scrollbar">
@@ -318,6 +350,11 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
                             {tok.assetClass === 'stock' && (
                               <span className="text-[10px] text-sky-400 font-semibold">Stock</span>
                             )}
+                            {tok.isPreLaunch && (
+                              <span className="px-1 py-0.5 rounded bg-zinc-500/20 text-[9px] font-bold text-zinc-300 leading-none">
+                                Pre-Launch
+                              </span>
+                            )}
                           </div>
                           <div className="text-[10px] text-zinc-500 truncate">
                             {tok.name}
@@ -330,13 +367,37 @@ export const MarketSelectorModal = ({ isOpen, onClose }) => {
                           {tok.usdPrice ? `$${formatPrice(tok.usdPrice)}` : '—'}
                         </div>
                         <div className={`text-[10px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
-                          {hasChg ? formatPercent(chg) : tok.liquidity ? `Liq ${formatCompactUsd(tok.liquidity)}` : 'Mainnet'}
+                          {tok.isPreLaunch
+                            ? 'Awaiting LP'
+                            : hasChg
+                              ? formatPercent(chg)
+                              : tok.liquidity
+                                ? `Liq ${formatCompactUsd(tok.liquidity)}`
+                                : 'Mainnet'}
                         </div>
                       </div>
                     </button>
                   </div>
                 );
               })}
+          {marketTab === 'spot' && spotList.length === 0 && (
+            <div className="py-8 px-3 text-center text-xs text-zinc-500 space-y-2">
+              <div>
+                {hiddenUnverifiedSpots > 0
+                  ? `No verified tokens matched. ${hiddenUnverifiedSpots} unverified token${hiddenUnverifiedSpots > 1 ? 's' : ''} hidden.`
+                  : 'No matching Spot or Stock tokens found.'}
+              </div>
+              {hiddenUnverifiedSpots > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSpotVerifiedOnly(false)}
+                  className="px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-zinc-200 font-bold text-[11px] cursor-pointer"
+                >
+                  Show All Tokens
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>,

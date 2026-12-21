@@ -487,11 +487,19 @@ export async function fetchSpotTokenPrices(mints = [], optsOrFetch = fetch) {
   for (const res of settled) {
     if (res.status !== 'fulfilled' || !res.value || typeof res.value !== 'object') continue;
     for (const [mint, row] of Object.entries(res.value)) {
-      if (!row || !Number.isFinite(Number(row.usdPrice))) continue;
+      if (!row || typeof row !== 'object') continue;
+      const directPx = Number(row.usdPrice);
+      const stockPx = Number(row?.stockData?.price);
+      const hasDirectPx = Number.isFinite(directPx) && directPx > 0;
+      const hasStockPx = Number.isFinite(stockPx) && stockPx > 0;
+      if (!hasDirectPx && !hasStockPx) continue;
+      const stockMcap = Number(row?.stockData?.mcap);
       out[mint] = {
-        usdPrice: Number(row.usdPrice),
+        usdPrice: hasDirectPx ? directPx : stockPx,
         priceChange24h: Number.isFinite(Number(row.priceChange24h)) ? Number(row.priceChange24h) : null,
         liquidity: Number.isFinite(Number(row.liquidity)) ? Number(row.liquidity) : 0,
+        mcap: Number.isFinite(stockMcap) && stockMcap > 0 ? stockMcap : null,
+        hasStockOraclePrice: Boolean(hasStockPx && !hasDirectPx),
         decimals: Number(row.decimals ?? 6)
       };
     }
@@ -660,6 +668,26 @@ export async function searchSpotTokens(query, optsOrFetch = fetch) {
     if (liqDiff !== 0) return liqDiff;
     return Number(b.volume24h || 0) - Number(a.volume24h || 0);
   });
+
+  // Backfill off-chain equity oracle price & mcap for verified pre-launch xStocks via Price v3
+  const missingOracleMints = normalized
+    .filter((t) => t.isPreLaunch && !(Number(t.usdPrice || 0) > 0))
+    .map((t) => t.mint)
+    .slice(0, 10);
+  if (missingOracleMints.length > 0) {
+    try {
+      const pxMap = await fetchSpotTokenPrices(missingOracleMints, { apiKey, fetchImpl });
+      for (const tok of normalized) {
+        const px = pxMap?.[tok.mint];
+        if (!px) continue;
+        if (px.usdPrice > 0) tok.usdPrice = px.usdPrice;
+        if (tok.mcap === null && px.mcap) tok.mcap = px.mcap;
+        if (px.hasStockOraclePrice) tok.hasStockOraclePrice = true;
+      }
+    } catch {
+      // keep pre-launch token rows even if oracle price backfill fails
+    }
+  }
   return normalized;
 }
 
@@ -724,7 +752,9 @@ export async function enrichSpotTokensByMints(mints = [], optsOrFetch = fetch) {
           logoUrl: '',
           usdPrice: p?.usdPrice ?? known?.initialPrice ?? null,
           priceChange24h: p?.priceChange24h ?? null,
+          mcap: p?.mcap ?? null,
           liquidity: p?.liquidity ?? 0,
+          hasStockOraclePrice: Boolean(p?.hasStockOraclePrice),
           isVerified: known ? true : null,
           dynamicDiscovered: !known
         };

@@ -3766,6 +3766,7 @@ test('28. Verified-first Spot search, pre-launch xStocks discovery, and dynamic 
   const {
     fetchDynamicSpotCatalog,
     fetchSpotTokenCandles,
+    fetchSpotTokenPrices,
     normalizeSpotTokenV2,
     searchSpotTokens
   } = await import('@bitmae/sdk');
@@ -3788,8 +3789,20 @@ test('28. Verified-first Spot search, pre-launch xStocks discovery, and dynamic 
   assert.equal(mixuNorm.isTradable, false);
 
   // 2) searchSpotTokens ranks verified liquid > verified pre-launch > unverified pump spam
-  const fakeSearchFetch = async () =>
-    new Response(
+  //    AND backfills stockData.price / stockData.mcap from Price v3 for pre-launch xStocks
+  const fakeSearchFetch = async (url) => {
+    if (String(url).includes('/price/v3')) {
+      return new Response(
+        JSON.stringify({
+          Xs85byjTdWv5Z3YpUqyJjeRaZsxQDz81skYjQKdPDZc: {
+            decimals: 8,
+            stockData: { id: 'xstocks', price: 23.5991568, mcap: 8958680929.66 }
+          }
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    return new Response(
       JSON.stringify([
         {
           id: 'B8VK8ucSSFx8rKXKQyUmZGG3E4nYPEQofxPbQfQKpump',
@@ -3821,9 +3834,20 @@ test('28. Verified-first Spot search, pre-launch xStocks discovery, and dynamic 
       ]),
       { status: 200, headers: { 'content-type': 'application/json' } }
     );
+  };
+  const pxCheck = await fetchSpotTokenPrices(['Xs85byjTdWv5Z3YpUqyJjeRaZsxQDz81skYjQKdPDZc'], { fetchImpl: fakeSearchFetch });
+  assert.equal(pxCheck.Xs85byjTdWv5Z3YpUqyJjeRaZsxQDz81skYjQKdPDZc.usdPrice, 23.5991568);
+  assert.equal(pxCheck.Xs85byjTdWv5Z3YpUqyJjeRaZsxQDz81skYjQKdPDZc.mcap, 8958680929.66);
+  assert.equal(pxCheck.Xs85byjTdWv5Z3YpUqyJjeRaZsxQDz81skYjQKdPDZc.hasStockOraclePrice, true);
+
   const ranked = await searchSpotTokens('mixue', { fetchImpl: fakeSearchFetch });
   assert.equal(ranked[0].symbol, 'CRCLx');
   assert.equal(ranked[1].symbol, 'MIXUx');
+  assert.equal(ranked[1].usdPrice, 23.5991568);
+  assert.equal(ranked[1].mcap, 8958680929.66);
+  assert.equal(ranked[1].isPreLaunch, true);
+  assert.equal(ranked[1].isTradable, false);
+  assert.equal(ranked[1].hasStockOraclePrice, true);
   assert.equal(ranked[2].symbol, 'MIXUE');
 
   // 3) fetchDynamicSpotCatalog auto-discovers live liquid xStocks while skipping zero-liq pre-launch

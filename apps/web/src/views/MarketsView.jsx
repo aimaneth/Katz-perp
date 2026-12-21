@@ -135,10 +135,12 @@ export const MarketsView = () => {
     const base = spotSearchResults !== null ? spotSearchResults : spotCatalog;
     let hiddenCount = 0;
     const list = base.filter((t) => {
-      if (category === 'TRENDING') {
-        if (!t.isTrending) return false;
-      } else if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) {
-        return false;
+      if (!isPubkeyQuery) {
+        if (category === 'TRENDING') {
+          if (!t.isTrending) return false;
+        } else if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) {
+          return false;
+        }
       }
       if (enforceVerified && t.isVerified === false) {
         hiddenCount++;
