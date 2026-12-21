@@ -1,6 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useBitmae } from '../../context/BitmaeContext';
-import { fetchSpotCatalogData } from '../../lib/platformApi';
+import {
+  fetchSpotCatalogData,
+  fetchSpotStocksDirectory,
+  getCachedSpotStocksDirectory
+} from '../../lib/platformApi';
+import {
+  STOCK_REGIONS,
+  getStockRegionBadge,
+  isLowLiquidityStockToken,
+  isPreLaunchStockToken
+} from '../../lib/spotStocksUi';
 import { formatCompactUsd, formatPercent, formatPrice } from '../../lib/format';
 import { CoinIcon } from '../ui/BitmaeMark';
 import { CheckCircle2, Flame, Search, Star } from 'lucide-react';
@@ -33,6 +43,10 @@ export const SpotMarketDropdown = ({
   const [verifiedOnly, setVerifiedOnly] = useState(true);
   const [searchResults, setSearchResults] = useState(null);
   const [searching, setSearching] = useState(false);
+  const [stockRegion, setStockRegion] = useState('ALL');
+  const [stockTradableOnly, setStockTradableOnly] = useState(true);
+  const [stockDirTokens, setStockDirTokens] = useState([]);
+  const [stockDirLoading, setStockDirLoading] = useState(false);
   const wrapRef = useRef(null);
 
   useEffect(() => {
@@ -101,14 +115,38 @@ export const SpotMarketDropdown = ({
     return () => clearTimeout(timer);
   }, [isOpen, search, catalog]);
 
+  useEffect(() => {
+    if (!isOpen || tab !== 'STOCKS' || search.trim()) return undefined;
+    const cached = getCachedSpotStocksDirectory(stockRegion, stockTradableOnly);
+    if (Array.isArray(cached?.tokens)) {
+      setStockDirTokens(cached.tokens);
+    }
+    let active = true;
+    setStockDirLoading(!cached);
+    fetchSpotStocksDirectory({ region: stockRegion, tradableOnly: stockTradableOnly })
+      .then((res) => {
+        if (active && Array.isArray(res?.tokens)) {
+          setStockDirTokens(res.tokens);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setStockDirLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, tab, search, stockRegion, stockTradableOnly]);
+
   const isPubkeySearch = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(search.trim());
 
   const { filtered, hiddenUnverifiedCount } = useMemo(() => {
-    const base = searchResults !== null ? searchResults : catalog;
+    const useStockDir = !search.trim() && tab === 'STOCKS' && stockDirTokens.length > 0;
+    const base = searchResults !== null ? searchResults : useStockDir ? stockDirTokens : catalog;
     const enforceVerified = Boolean(search.trim()) && verifiedOnly && !isPubkeySearch;
     let hiddenCount = 0;
     const list = base.filter((t) => {
-      if (!isPubkeySearch) {
+      if (!isPubkeySearch && !useStockDir) {
         if (tab === 'FAVORITES') return Boolean(favorites?.spot?.includes(t.mint));
         if (tab === 'TRENDING') return Boolean(t.isTrending);
         if (tab !== 'ALL' && String(t.category || '').toUpperCase() !== tab) return false;
@@ -120,7 +158,7 @@ export const SpotMarketDropdown = ({
       return true;
     });
     return { filtered: list, hiddenUnverifiedCount: hiddenCount };
-  }, [searchResults, catalog, tab, favorites?.spot, search, verifiedOnly, isPubkeySearch]);
+  }, [searchResults, catalog, stockDirTokens, tab, favorites?.spot, search, verifiedOnly, isPubkeySearch]);
 
   const getBal = (mint) => {
     if (mint === SOL_MINT) return Number(spotBalances?.sol || 0);
@@ -141,7 +179,7 @@ export const SpotMarketDropdown = ({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search NVDAx, TSLAx, SOL or mint..."
+          placeholder="Search NVDAx, OPENAI, SHEINx, TCENTx, SOL or mint..."
           autoFocus
           className="bg-transparent text-xs text-white placeholder-zinc-500 w-full focus:outline-none"
         />
@@ -175,6 +213,37 @@ export const SpotMarketDropdown = ({
         ))}
       </div>
 
+      {tab === 'STOCKS' && !search.trim() && (
+        <div className="flex items-center justify-between gap-1 text-[10px] overflow-x-auto no-scrollbar pb-0.5">
+          <div className="flex items-center gap-1">
+            {STOCK_REGIONS.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => {
+                  setStockRegion(r.id);
+                  if (r.id === 'HK' || r.id === 'GLOBAL') setStockTradableOnly(false);
+                }}
+                className={`px-1.5 py-0.5 rounded font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                  stockRegion === r.id ? 'bg-sky-500/20 text-sky-300' : 'text-zinc-500 hover:text-zinc-200'
+                }`}
+              >
+                {r.shortLabel}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setStockTradableOnly((v) => !v)}
+            className={`px-1.5 py-0.5 rounded font-bold whitespace-nowrap cursor-pointer shrink-0 transition-colors ${
+              stockTradableOnly ? 'bg-emerald-500/15 text-emerald-400' : 'bg-white/[0.06] text-zinc-400'
+            }`}
+          >
+            {stockTradableOnly ? 'Tradable' : 'All'}
+          </button>
+        </div>
+      )}
+
       <div className="max-h-72 overflow-y-auto thin-scrollbar divide-y divide-white/[0.04]">
         {filtered.map((tok) => {
           const hasChg = tok.priceChange24h !== null && tok.priceChange24h !== undefined;
@@ -182,6 +251,8 @@ export const SpotMarketDropdown = ({
           const active = tok.mint === activeMint;
           const bal = getBal(tok.mint);
           const starred = isFavoriteSpot(tok.mint);
+          const preLaunch = isPreLaunchStockToken(tok);
+          const lowLp = !preLaunch && isLowLiquidityStockToken(tok);
           return (
             <div
               key={tok.mint}
@@ -229,12 +300,17 @@ export const SpotMarketDropdown = ({
                       )}
                       {tok.assetClass === 'stock' && (
                         <span className="px-1 py-0.5 rounded bg-sky-500/15 text-[9px] font-bold text-sky-300 leading-none">
-                          Stock
+                          {getStockRegionBadge(tok) || 'Stock'}
                         </span>
                       )}
-                      {tok.isPreLaunch && (
+                      {preLaunch && (
                         <span className="px-1 py-0.5 rounded bg-zinc-500/20 text-[9px] font-bold text-zinc-300 leading-none">
                           Pre-Launch
+                        </span>
+                      )}
+                      {lowLp && (
+                        <span className="px-1 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300 leading-none">
+                          Low LP
                         </span>
                       )}
                       {bal > 0 && (
@@ -258,13 +334,15 @@ export const SpotMarketDropdown = ({
                       hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'
                     }`}
                   >
-                    {tok.isPreLaunch
+                    {preLaunch
                       ? 'Awaiting LP'
-                      : hasChg
-                        ? formatPercent(chg)
-                        : tok.liquidity
-                          ? formatCompactUsd(tok.liquidity)
-                          : 'Spot'}
+                      : lowLp && !hasChg
+                        ? 'Thin LP'
+                        : hasChg
+                          ? formatPercent(chg)
+                          : tok.liquidity
+                            ? formatCompactUsd(tok.liquidity)
+                            : 'Spot'}
                   </div>
                 </div>
               </button>
@@ -274,9 +352,11 @@ export const SpotMarketDropdown = ({
         {filtered.length === 0 && (
           <div className="py-6 px-3 text-center text-[11px] text-zinc-500 space-y-2">
             <div>
-              {hiddenUnverifiedCount > 0
-                ? `No verified tokens matched. ${hiddenUnverifiedCount} unverified token${hiddenUnverifiedCount > 1 ? 's' : ''} hidden.`
-                : 'No matching tokens found.'}
+              {stockDirLoading
+                ? 'Loading tokenized stocks...'
+                : hiddenUnverifiedCount > 0
+                  ? `No verified tokens matched. ${hiddenUnverifiedCount} unverified token${hiddenUnverifiedCount > 1 ? 's' : ''} hidden.`
+                  : 'No matching tokens found.'}
             </div>
             {hiddenUnverifiedCount > 0 && (
               <button

@@ -15,8 +15,87 @@ export const TRIGGER_PRO_API_BASE = 'https://api.jup.ag/trigger/v1';
 export const RECURRING_LITE_API_BASE = 'https://lite-api.jup.ag/recurring/v1';
 export const RECURRING_PRO_API_BASE = 'https://api.jup.ag/recurring/v1';
 export const GECKOTERMINAL_API_BASE = 'https://api.geckoterminal.com/api/v2/networks/solana';
+export const XSTOCKS_PUBLIC_ASSETS_API_BASE = 'https://api.xstocks.fi/api/v2/public/assets';
 
 const SOLANA_PUBKEY_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+const EXCHANGE_YAHOO_SUFFIX = {
+  GB: '.L',
+  LSE: '.L',
+  DE: '.DE',
+  IBIS: '.DE',
+  FR: '.PA',
+  EPA: '.PA',
+  NL: '.AS',
+  AMS: '.AS',
+  IT: '.MI',
+  BIT: '.MI',
+  ES: '.MC',
+  BME: '.MC',
+  FI: '.HE',
+  HEL: '.HE',
+  BE: '.BR',
+  EBR: '.BR',
+  PT: '.LS',
+  ELI: '.LS',
+  IE: '.IR',
+  ISE: '.IR',
+  AT: '.VI',
+  VIE: '.VI'
+};
+
+export function deriveYahooTickerFromUnderlying(underlyingSymbol = '', country = '', exchangeAbbr = '') {
+  const sym = String(underlyingSymbol || '').trim().toUpperCase();
+  if (!sym) return '';
+  const c = String(country || '').trim().toUpperCase();
+  const ex = String(exchangeAbbr || '').trim().toUpperCase();
+  if (c === 'HK' || ex === 'HKEX') {
+    if (/^\d+$/.test(sym)) {
+      return `${sym.padStart(4, '0')}.HK`;
+    }
+    return sym.endsWith('.HK') ? sym : `${sym}.HK`;
+  }
+  const suffix = EXCHANGE_YAHOO_SUFFIX[c] || EXCHANGE_YAHOO_SUFFIX[ex] || '';
+  if (suffix) {
+    return sym.endsWith(suffix) ? sym : `${sym.replace(/\s+/g, '')}${suffix}`;
+  }
+  return sym.replace(/\./g, '-');
+}
+
+export function classifyStockRegion({
+  symbol = '',
+  name = '',
+  country = '',
+  exchangeAbbr = '',
+  tags = [],
+  mint = ''
+} = {}) {
+  const symUpper = String(symbol || '').trim().toUpperCase();
+  const nm = String(name || '');
+  const c = String(country || '').trim().toUpperCase();
+  const ex = String(exchangeAbbr || '').trim().toUpperCase();
+  const tagSet = new Set((Array.isArray(tags) ? tags : []).map((t) => String(t || '').toLowerCase()));
+
+  if (
+    String(mint || '').startsWith('Pre') ||
+    tagSet.has('prestocks') ||
+    tagSet.has('pre-ipo') ||
+    /PreStocks/i.test(nm) ||
+    symUpper === 'SPCXX'
+  ) {
+    return 'PRE_IPO';
+  }
+  if (c === 'HK' || ex === 'HKEX') {
+    return 'HK';
+  }
+  if (c === 'US' || ex === 'NYSE' || ex === 'NASDAQ' || ex === 'ARCA' || ex === 'BATS' || ex === 'AMEX') {
+    return 'US';
+  }
+  if (c && c !== 'OTHER') {
+    return 'GLOBAL';
+  }
+  return 'US';
+}
 
 function isValidPubkey(v) {
   return SOLANA_PUBKEY_RE.test(String(v || '').trim());
@@ -28,6 +107,9 @@ function stockToken({
   mint,
   decimals = 8,
   underlyingTicker,
+  yahooTicker = '',
+  stockRegion = 'US',
+  exchangeCode = 'US',
   perpMarketId = null,
   skipPerpCandleFallback = false,
   initialPrice = 100
@@ -43,6 +125,9 @@ function stockToken({
     complianceCategory: 'stock_spot',
     standard: 'Token-2022',
     underlyingTicker,
+    yahooTicker: yahooTicker || underlyingTicker || '',
+    stockRegion,
+    exchangeCode,
     perpMarketId,
     skipPerpCandleFallback,
     initialPrice,
@@ -546,6 +631,10 @@ export function normalizeSpotTokenV2(item = {}, { sourceTag = null, trendingRank
   const lowerTags = tags.map((t) => t.toLowerCase());
   const isStock =
     Boolean(known?.assetClass === 'stock') ||
+    mint.startsWith('Pre') ||
+    lowerTags.includes('prestocks') ||
+    lowerTags.includes('pre-ipo') ||
+    /PreStocks|Backpack Securities/i.test(String(item.name || '')) ||
     (isToken2022 && (mint.startsWith('Xs') || /xStock|Ondo/i.test(String(item.name || '')) || lowerTags.includes('stocks') || lowerTags.includes('xstocks'))) ||
     lowerTags.includes('xstocks') ||
     (lowerTags.includes('rwa') && /xStock|Ondo|Stock/i.test(String(item.name || '')));
@@ -566,6 +655,13 @@ export function normalizeSpotTokenV2(item = {}, { sourceTag = null, trendingRank
   const hasPrice = usdPrice !== null && usdPrice > 0;
   const hasLiq = liquidity > 0;
   const isPreLaunch = Boolean(isStock && isVerified && !hasPrice && !hasLiq);
+  const isLowLiquidity = Boolean(isStock && hasLiq && liquidity < 5000);
+  const stockRegion = isStock
+    ? known?.stockRegion || classifyStockRegion({ symbol, name: item.name, tags: lowerTags, mint })
+    : undefined;
+  const exchangeCode = isStock
+    ? known?.exchangeCode || (stockRegion === 'PRE_IPO' ? 'PRE-IPO' : stockRegion === 'HK' ? 'HKEX' : stockRegion === 'GLOBAL' ? 'GLOBAL' : 'US')
+    : undefined;
   const rawAudit = item?.audit && typeof item.audit === 'object' ? item.audit : null;
   const audit = rawAudit
     ? {
@@ -587,6 +683,9 @@ export function normalizeSpotTokenV2(item = {}, { sourceTag = null, trendingRank
     category,
     assetClass: known?.assetClass || (isStock ? 'stock' : category === 'STABLES' ? 'stable' : 'crypto'),
     complianceCategory: isStock ? 'stock_spot' : 'crypto_spot',
+    underlyingTicker: known?.underlyingTicker || '',
+    yahooTicker: known?.yahooTicker || '',
+    ...(isStock ? { stockRegion, exchangeCode, isLowLiquidity } : {}),
     perpMarketId: known?.perpMarketId || findMatchingPerpMarketId(symbol) || null,
     logo: known?.logo || '',
     logoUrl: String(item.icon || ''),
@@ -609,6 +708,185 @@ export function normalizeSpotTokenV2(item = {}, { sourceTag = null, trendingRank
   };
 }
 
+export function normalizeXStocksAssetNode(node = {}) {
+  const deployments = Array.isArray(node?.deployments) ? node.deployments : [];
+  const solDep = deployments.find((d) => String(d?.network || '').toLowerCase() === 'solana');
+  const mint = String(solDep?.address || '').trim();
+  if (!isValidPubkey(mint)) return null;
+
+  const known = findSpotToken(mint);
+  const symbol = String(node?.symbol || known?.symbol || mint.slice(0, 5)).trim();
+  const name = String(node?.name || known?.name || symbol).trim();
+  const country = String(node?.underlying?.exchange?.country || node?.trading?.exchange?.country || '').trim().toUpperCase();
+  const exchangeAbbr = String(node?.underlying?.exchange?.abbreviation || node?.trading?.exchange?.abbreviation || '').trim().toUpperCase();
+  const underlyingTicker = String(node?.underlyingSymbol || node?.underlying?.symbol || known?.underlyingTicker || '').trim();
+  const stockRegion = classifyStockRegion({ symbol, name, country, exchangeAbbr, mint });
+  const yahooTicker =
+    stockRegion === 'PRE_IPO'
+      ? ''
+      : deriveYahooTickerFromUnderlying(underlyingTicker, country, exchangeAbbr) || known?.yahooTicker || '';
+  const exchangeCode = stockRegion === 'PRE_IPO' ? 'PRE-IPO' : (exchangeAbbr || country || 'GLOBAL');
+  const marketOpenNow = typeof node?.trading?.openNow === 'boolean' ? node.trading.openNow : null;
+  const tradingHoursMode = String(node?.trading?.tradingHoursMode || '');
+  const isTradingHalted = Boolean(node?.isTradingHalted || node?.trading?.isTradingHalted);
+
+  return {
+    symbol,
+    name,
+    mint,
+    decimals: 8,
+    tokenProgram: TOKEN_2022_PROGRAM_ID,
+    standard: 'Token-2022',
+    category: 'STOCKS',
+    assetClass: 'stock',
+    complianceCategory: 'stock_spot',
+    underlyingTicker,
+    yahooTicker,
+    stockRegion,
+    exchangeCode,
+    exchangeCountry: country || '',
+    marketOpenNow,
+    tradingHoursMode,
+    isTradingHalted,
+    perpMarketId: known?.perpMarketId || findMatchingPerpMarketId(symbol) || null,
+    logo: known?.logo || '',
+    logoUrl: String(node?.logo || ''),
+    usdPrice: null,
+    priceChange24h: null,
+    volume24h: null,
+    mcap: null,
+    liquidity: 0,
+    isVerified: true,
+    isPreLaunch: true,
+    isTradable: false,
+    isLowLiquidity: false,
+    tags: ['stocks', 'rwa', 'xstocks', 'verified', 'token-2022'],
+    dynamicDiscovered: !known,
+    stockSource: 'xstocks'
+  };
+}
+
+export async function fetchGlobalStockCatalog(optsOrFetch = fetch) {
+  const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
+  const maxPages =
+    typeof optsOrFetch === 'object' && Number(optsOrFetch?.maxPages) > 0
+      ? Math.min(25, Math.round(Number(optsOrFetch.maxPages)))
+      : 16;
+  const timeoutMs =
+    typeof optsOrFetch === 'object' && Number(optsOrFetch?.timeoutMs) > 0
+      ? Math.max(1500, Math.round(Number(optsOrFetch.timeoutMs)))
+      : 4500;
+
+  const fetchPage = async (page) => {
+    const url = `${XSTOCKS_PUBLIC_ASSETS_API_BASE}?page=${page}&pageSize=100`;
+    return fetchJsonWithTimeout(url, {}, fetchImpl, timeoutMs, { retries: 1 });
+  };
+
+  const byMint = new Map();
+  const ingestNodes = (nodes) => {
+    if (!Array.isArray(nodes)) return 0;
+    let added = 0;
+    for (const node of nodes) {
+      const norm = normalizeXStocksAssetNode(node);
+      if (norm && !byMint.has(norm.mint)) {
+        byMint.set(norm.mint, norm);
+        added++;
+      }
+    }
+    return added;
+  };
+
+  const first = await fetchPage(1);
+  ingestNodes(first?.nodes);
+  if (!first?.page?.hasNextPage) {
+    return Array.from(byMint.values());
+  }
+
+  let nextPage = 2;
+  const batchSize = 5;
+  while (nextPage <= maxPages) {
+    const pages = [];
+    for (let p = nextPage; p < nextPage + batchSize && p <= maxPages; p++) {
+      pages.push(p);
+    }
+    const settled = await Promise.allSettled(pages.map(fetchPage));
+    let shouldStop = false;
+    for (const res of settled) {
+      if (res.status !== 'fulfilled') continue;
+      const nodes = Array.isArray(res.value?.nodes) ? res.value.nodes : [];
+      ingestNodes(nodes);
+      if (!nodes.length || !res.value?.page?.hasNextPage) {
+        shouldStop = true;
+      }
+    }
+    if (shouldStop) break;
+    nextPage += batchSize;
+  }
+
+  return Array.from(byMint.values());
+}
+
+const REGION_SEARCH_PRIORITY = {
+  PRE_IPO: 4,
+  US: 3,
+  HK: 2,
+  GLOBAL: 1
+};
+
+export function searchOfficialStockMatches(query, officialStocks = []) {
+  const q = String(query || '').trim();
+  if (!q || !Array.isArray(officialStocks) || officialStocks.length === 0) return [];
+  const qLower = q.toLowerCase();
+  const qUpper = q.toUpperCase();
+  const isPubkeyQuery = isValidPubkey(q);
+
+  const scored = [];
+  for (const stock of officialStocks) {
+    if (!stock?.mint) continue;
+    const symLower = String(stock.symbol || '').toLowerCase();
+    const symUpper = String(stock.symbol || '').toUpperCase();
+    const symBase = symUpper.replace(/X$/i, '');
+    const underUpper = String(stock.underlyingTicker || '').toUpperCase();
+    const yahooUpper = String(stock.yahooTicker || '').toUpperCase();
+    const nameLower = String(stock.name || '').toLowerCase();
+
+    let score = 0;
+    if (isPubkeyQuery && stock.mint === q) {
+      score = 1000;
+    } else if (symUpper === qUpper) {
+      score = 900;
+    } else if (underUpper && underUpper === qUpper) {
+      score = 860;
+    } else if (symBase && symBase === qUpper) {
+      score = 850;
+    } else if (yahooUpper && yahooUpper === qUpper) {
+      score = 840;
+    } else if (symLower.startsWith(qLower)) {
+      score = 720;
+    } else if (nameLower.startsWith(qLower)) {
+      score = 700;
+    } else if (underUpper && underUpper.startsWith(qUpper)) {
+      score = 680;
+    } else if (qLower.length >= 2 && new RegExp(`\\b${qLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(nameLower)) {
+      score = 620;
+    } else if (qLower.length >= 3 && (symLower.includes(qLower) || nameLower.includes(qLower))) {
+      score = 450;
+    }
+
+    if (score > 0) {
+      const regionBonus = REGION_SEARCH_PRIORITY[stock.stockRegion] || 0;
+      const liqBonus = Number(stock.liquidity || 0) >= 5000 ? 40 : Number(stock.liquidity || 0) > 0 ? 15 : 0;
+      scored.push({ stock, score: score + regionBonus * 5 + liqBonus });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return String(a.stock.symbol || '').localeCompare(String(b.stock.symbol || ''));
+  });
+  return scored.slice(0, 12).map((s) => s.stock);
+}
+
 async function fetchTokensV2Json(pathAndQuery, { apiKey = '', fetchImpl = fetch, timeoutMs = 5000 } = {}) {
   const suffix = pathAndQuery.startsWith('/') ? pathAndQuery : `/${pathAndQuery}`;
   if (apiKey) {
@@ -629,30 +907,137 @@ async function fetchTokensV2Json(pathAndQuery, { apiKey = '', fetchImpl = fetch,
 export async function searchSpotTokens(query, optsOrFetch = fetch) {
   const fetchImpl = typeof optsOrFetch === 'function' ? optsOrFetch : optsOrFetch?.fetchImpl || fetch;
   const apiKey = typeof optsOrFetch === 'object' && optsOrFetch ? String(optsOrFetch.apiKey || '').trim() : '';
+  const officialStocks =
+    typeof optsOrFetch === 'object' && Array.isArray(optsOrFetch?.officialStocks)
+      ? optsOrFetch.officialStocks
+      : [];
   const q = String(query || '').trim();
   if (!q) return [];
-  const rows = await fetchTokensV2Json(`/search?query=${encodeURIComponent(q)}`, {
-    apiKey,
-    fetchImpl,
-    timeoutMs: 5500
-  });
-  const list = Array.isArray(rows) ? rows : [];
+
+  const stockMatches = officialStocks.length > 0 ? searchOfficialStockMatches(q, officialStocks) : [];
+  const officialByMint = new Map();
+  for (const s of stockMatches) {
+    if (s?.mint) officialByMint.set(s.mint, s);
+  }
+
+  let list = [];
+  try {
+    const rows = await fetchTokensV2Json(`/search?query=${encodeURIComponent(q)}`, {
+      apiKey,
+      fetchImpl,
+      timeoutMs: 5500
+    });
+    list = Array.isArray(rows) ? rows : [];
+  } catch (err) {
+    if (stockMatches.length === 0) throw err;
+  }
+
   const normalized = list
     .map((item) => normalizeSpotTokenV2(item))
     .filter(Boolean)
     .slice(0, 25);
 
+  const byMint = new Map();
+  for (const tok of normalized) {
+    byMint.set(tok.mint, tok);
+  }
+
+  const applyOfficialOverlay = (tok, off) => {
+    if (!off) return tok;
+    const mergedLiq = Number(tok.liquidity || 0);
+    const hasLiq = mergedLiq > 0;
+    const hasPrice = Number(tok.usdPrice || 0) > 0;
+    const isPreLaunch =
+      officialStocks.length > 0
+        ? Boolean(!hasLiq && !(hasPrice && !tok.hasStockOraclePrice))
+        : Boolean(tok.isPreLaunch);
+    const isLowLiquidity = Boolean(hasLiq && mergedLiq < 5000);
+    return {
+      ...tok,
+      assetClass: 'stock',
+      category: 'STOCKS',
+      complianceCategory: 'stock_spot',
+      isVerified: true,
+      underlyingTicker: off.underlyingTicker || tok.underlyingTicker || '',
+      yahooTicker: off.yahooTicker || tok.yahooTicker || '',
+      stockRegion: off.stockRegion || tok.stockRegion || 'US',
+      exchangeCode: off.exchangeCode || tok.exchangeCode || 'US',
+      exchangeCountry: off.exchangeCountry || tok.exchangeCountry || '',
+      marketOpenNow: off.marketOpenNow ?? tok.marketOpenNow ?? null,
+      tradingHoursMode: off.tradingHoursMode || tok.tradingHoursMode || '',
+      isTradingHalted: Boolean(off.isTradingHalted || tok.isTradingHalted),
+      logoUrl: tok.logoUrl || off.logoUrl || '',
+      perpMarketId: tok.perpMarketId || off.perpMarketId || null,
+      isPreLaunch,
+      isTradable: !isPreLaunch,
+      isLowLiquidity
+    };
+  };
+
+  // Overlay official stock metadata onto any Jupiter search results sharing the same mint
+  for (const [mint, tok] of byMint.entries()) {
+    if (officialByMint.has(mint)) {
+      byMint.set(mint, applyOfficialOverlay(tok, officialByMint.get(mint)));
+    }
+  }
+
+  // Enrich missing official stock matches (e.g. crowded out of Jupiter's 20-item cap by meme spam)
+  const missingOfficial = stockMatches.filter((s) => !byMint.has(s.mint)).slice(0, 12);
+  if (missingOfficial.length > 0) {
+    const missingMints = missingOfficial.map((s) => s.mint);
+    const [enrichRes, pxRes] = await Promise.allSettled([
+      enrichSpotTokensByMints(missingMints, { apiKey, fetchImpl }),
+      fetchSpotTokenPrices(missingMints, { apiKey, fetchImpl })
+    ]);
+    const enrichedMap = enrichRes.status === 'fulfilled' && enrichRes.value ? enrichRes.value : {};
+    const pxMap = pxRes.status === 'fulfilled' && pxRes.value ? pxRes.value : {};
+    for (const off of missingOfficial) {
+      const en = enrichedMap[off.mint];
+      const px = pxMap[off.mint];
+      const baseTok = en
+        ? {
+            ...off,
+            ...en,
+            usdPrice: en.usdPrice ?? px?.usdPrice ?? null,
+            mcap: en.mcap ?? px?.mcap ?? null,
+            liquidity: Number(en.liquidity || px?.liquidity || 0),
+            hasStockOraclePrice: Boolean(en.hasStockOraclePrice || px?.hasStockOraclePrice)
+          }
+        : {
+            ...off,
+            usdPrice: px?.usdPrice ?? null,
+            mcap: px?.mcap ?? null,
+            liquidity: Number(px?.liquidity || 0),
+            hasStockOraclePrice: Boolean(px?.hasStockOraclePrice)
+          };
+      byMint.set(off.mint, applyOfficialOverlay(baseTok, off));
+    }
+  }
+
+  const mergedResults = Array.from(byMint.values());
   const qUpper = q.toUpperCase();
+  const qLower = q.toLowerCase();
   const isPubkeyQuery = isValidPubkey(q);
   const rankTier = (t) => {
-    const hasLive = (Number(t.usdPrice || 0) > 0) || (Number(t.liquidity || 0) > 0);
-    if (t.isVerified && hasLive) return 3;
-    if (t.isVerified && t.isPreLaunch) return 2;
+    const liq = Number(t.liquidity || 0);
+    const hasLive = (Number(t.usdPrice || 0) > 0) || liq > 0;
+    if (t.isVerified && (liq >= 1000 || (hasLive && !t.isPreLaunch))) return 3;
+    if (t.isVerified && (t.isPreLaunch || t.isLowLiquidity || hasLive)) return 2;
     const isPump = String(t.mint || '').endsWith('pump');
-    if (!isPump && Number(t.liquidity || 0) >= 10_000) return 1;
+    if (!isPump && liq >= 10_000) return 1;
     return 0;
   };
-  normalized.sort((a, b) => {
+  const matchQuality = (t) => {
+    const symUpper = String(t.symbol || '').toUpperCase();
+    const symBase = symUpper.replace(/X$/i, '');
+    const underUpper = String(t.underlyingTicker || '').toUpperCase();
+    const nameLower = String(t.name || '').toLowerCase();
+    if (symUpper === qUpper || symBase === qUpper || (underUpper && underUpper === qUpper)) return 4;
+    if (symUpper.startsWith(qUpper) || nameLower.startsWith(qLower)) return 3;
+    if (qLower.length >= 2 && new RegExp(`\\b${qLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(nameLower)) return 2;
+    return 0;
+  };
+  mergedResults.sort((a, b) => {
     if (isPubkeyQuery) {
       const aExact = a.mint === q ? 1 : 0;
       const bExact = b.mint === q ? 1 : 0;
@@ -661,6 +1046,10 @@ export async function searchSpotTokens(query, optsOrFetch = fetch) {
     const ta = rankTier(a);
     const tb = rankTier(b);
     if (ta !== tb) return tb - ta;
+    if (ta === 2) {
+      const mqDiff = matchQuality(b) - matchQuality(a);
+      if (mqDiff !== 0) return mqDiff;
+    }
     const aSymExact = String(a.symbol || '').toUpperCase() === qUpper ? 1 : 0;
     const bSymExact = String(b.symbol || '').toUpperCase() === qUpper ? 1 : 0;
     if (aSymExact !== bSymExact) return bSymExact - aSymExact;
@@ -670,14 +1059,14 @@ export async function searchSpotTokens(query, optsOrFetch = fetch) {
   });
 
   // Backfill off-chain equity oracle price & mcap for verified pre-launch xStocks via Price v3
-  const missingOracleMints = normalized
+  const missingOracleMints = mergedResults
     .filter((t) => t.isPreLaunch && !(Number(t.usdPrice || 0) > 0))
     .map((t) => t.mint)
     .slice(0, 10);
   if (missingOracleMints.length > 0) {
     try {
       const pxMap = await fetchSpotTokenPrices(missingOracleMints, { apiKey, fetchImpl });
-      for (const tok of normalized) {
+      for (const tok of mergedResults) {
         const px = pxMap?.[tok.mint];
         if (!px) continue;
         if (px.usdPrice > 0) tok.usdPrice = px.usdPrice;
@@ -688,7 +1077,7 @@ export async function searchSpotTokens(query, optsOrFetch = fetch) {
       // keep pre-launch token rows even if oracle price backfill fails
     }
   }
-  return normalized;
+  return mergedResults.slice(0, 30);
 }
 
 export async function enrichSpotTokensByMints(mints = [], optsOrFetch = fetch) {
@@ -773,11 +1162,12 @@ export async function fetchDynamicSpotCatalog(optsOrFetch = fetch) {
     ? Math.min(100, Math.round(Number(optsOrFetch.limit)))
     : 50;
 
-  const [trendRes, tradedRes, organicRes, xStocksRes] = await Promise.allSettled([
+  const [trendRes, tradedRes, organicRes, xStocksRes, preStocksRes] = await Promise.allSettled([
     fetchTokensV2Json(`/toptrending/24h?limit=${limit}`, { apiKey, fetchImpl, timeoutMs: 4500 }),
     fetchTokensV2Json(`/toptraded/24h?limit=${limit}`, { apiKey, fetchImpl, timeoutMs: 4500 }),
     fetchTokensV2Json(`/toporganicscore/24h?limit=${Math.min(30, limit)}`, { apiKey, fetchImpl, timeoutMs: 4500 }),
-    fetchTokensV2Json('/search?query=xStock', { apiKey, fetchImpl, timeoutMs: 4500 })
+    fetchTokensV2Json('/search?query=xStock', { apiKey, fetchImpl, timeoutMs: 4500 }),
+    fetchTokensV2Json('/search?query=PreStock', { apiKey, fetchImpl, timeoutMs: 4500 })
   ]);
 
   const byMint = new Map();
@@ -787,7 +1177,7 @@ export async function fetchDynamicSpotCatalog(optsOrFetch = fetch) {
       const rank = sourceTag === 'trending' ? idx + 1 : null;
       const norm = normalizeSpotTokenV2(item, { sourceTag, trendingRank: rank });
       if (!norm) return;
-      if (sourceTag === 'xstocks') {
+      if (sourceTag === 'xstocks' || sourceTag === 'prestocks') {
         const isLiveLiquidStock =
           norm.assetClass === 'stock' &&
           norm.isVerified &&
@@ -822,6 +1212,7 @@ export async function fetchDynamicSpotCatalog(optsOrFetch = fetch) {
   ingestList(tradedRes, 'toptraded');
   ingestList(organicRes, 'organic');
   ingestList(xStocksRes, 'xstocks');
+  ingestList(preStocksRes, 'prestocks');
 
   if (byMint.size === 0) {
     try {
@@ -894,7 +1285,7 @@ export function mergeDynamicSpotCatalog(
   baseCatalog = SPOT_TOKEN_CATALOG,
   discoveredTokens = [],
   priceMap = {},
-  { maxTotal = 120, minLiquidityUsd = 10_000 } = {}
+  { maxTotal = 160, minLiquidityUsd = 10_000 } = {}
 ) {
   const baseList = Array.isArray(baseCatalog) && baseCatalog.length > 0 ? baseCatalog : SPOT_TOKEN_CATALOG;
   const discByMint = new Map();
@@ -941,12 +1332,17 @@ export function mergeDynamicSpotCatalog(
   }
 
   extras.sort((a, b) => {
+    const aLiveStock = a.assetClass === 'stock' && a.isVerified && Number(a.liquidity || 0) >= 2_000 ? 1 : 0;
+    const bLiveStock = b.assetClass === 'stock' && b.isVerified && Number(b.liquidity || 0) >= 2_000 ? 1 : 0;
     const aTrend = a.isTrending ? 1 : 0;
     const bTrend = b.isTrending ? 1 : 0;
-    if (aTrend !== bTrend) return bTrend - aTrend;
+    const aPriority = aLiveStock || aTrend ? 1 : 0;
+    const bPriority = bLiveStock || bTrend ? 1 : 0;
+    if (aPriority !== bPriority) return bPriority - aPriority;
     if (aTrend && bTrend && a.trendingRank !== null && b.trendingRank !== null && a.trendingRank !== b.trendingRank) {
       return a.trendingRank - b.trendingRank;
     }
+    if (aLiveStock !== bLiveStock) return bLiveStock - aLiveStock;
     const aVer = a.isVerified ? 1 : 0;
     const bVer = b.isVerified ? 1 : 0;
     if (aVer !== bVer) return bVer - aVer;
@@ -1275,6 +1671,18 @@ const DYNAMIC_EQUITY_TICKER_MAP = {
   MIXUX: '2097.HK',
   POPMTX: '9992.HK',
   MEITX: '3690.HK',
+  TCENTX: '0700.HK',
+  XIAOX: '1810.HK',
+  BYDCOX: '1211.HK',
+  SHEINX: '0625.HK',
+  HAIDLX: '6862.HK',
+  LAOPGX: '6181.HK',
+  HRZRBX: '9660.HK',
+  JDLOGX: '2618.HK',
+  JDHLTX: '6618.HK',
+  BANKCX: '3988.HK',
+  SNDSCX: '1928.HK',
+  GMEX: 'GME',
   CRCLX: 'CRCL',
   CRDOX: 'CRDO',
   KYIVX: 'KYIV',
@@ -1516,21 +1924,30 @@ export async function fetchSpotTokenCandles(mint, interval = '1h', limit = 120, 
     }
   }
 
+  const hintSymbol = typeof optsOrFetch === 'object' ? String(optsOrFetch?.symbol || '').trim() : '';
+  const hintName = typeof optsOrFetch === 'object' ? String(optsOrFetch?.name || '').trim() : '';
+  const rawHintTicker = typeof optsOrFetch === 'object' ? String(optsOrFetch?.ticker || '').trim() : '';
+  const hintTicker = /^[A-Za-z0-9.-]{1,16}$/.test(rawHintTicker) ? rawHintTicker.toUpperCase() : '';
+  const isDynamicStockCandidate = !known && Boolean(hintTicker || looksLikeDynamicStockToken(hintSymbol, hintName));
+
   const dexRes = await fetchGeckoTerminalSpotCandles(targetMint, interval, safeLimit, { fetchImpl, before: beforeSec });
-  if (dexRes && dexRes.candles?.length > 0) {
+  if (dexRes && dexRes.candles?.length > 0 && (!isDynamicStockCandidate || dexRes.candles.length >= 5)) {
     return dexRes;
   }
 
-  const hintSymbol = typeof optsOrFetch === 'object' ? String(optsOrFetch?.symbol || '').trim() : '';
-  const hintName = typeof optsOrFetch === 'object' ? String(optsOrFetch?.name || '').trim() : '';
-  if (!known && looksLikeDynamicStockToken(hintSymbol, hintName)) {
-    const ticker = await resolveDynamicEquityTicker({ symbol: hintSymbol, name: hintName, fetchImpl });
-    if (ticker) {
-      const eqCandles = await fetchYahooStockCandles(ticker, interval, safeLimit, { fetchImpl, before: beforeSec });
+  if (isDynamicStockCandidate) {
+    const resolvedTicker =
+      hintTicker || (await resolveDynamicEquityTicker({ symbol: hintSymbol, name: hintName, fetchImpl }));
+    if (resolvedTicker) {
+      const eqCandles = await fetchYahooStockCandles(resolvedTicker, interval, safeLimit, { fetchImpl, before: beforeSec });
       if (eqCandles.length > 0) {
-        return { source: 'Equity Reference Feed', candles: eqCandles, poolAddress: null, referenceTicker: ticker };
+        return { source: 'Equity Reference Feed', candles: eqCandles, poolAddress: null, referenceTicker: resolvedTicker };
       }
     }
+  }
+
+  if (dexRes && dexRes.candles?.length > 0) {
+    return dexRes;
   }
 
   return { source: 'Unavailable', candles: [], poolAddress: null };

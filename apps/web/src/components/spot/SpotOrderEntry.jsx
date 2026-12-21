@@ -4,6 +4,7 @@ import { formatUserError } from '../../lib/errors';
 import { formatPrice, formatUsd } from '../../lib/format';
 import { createSpotDcaTx, createSpotLimitOrderTx, recordSpotSwapFillApi } from '../../lib/platformApi';
 import { saveLocalSpotSwap } from '../../lib/spotHistory';
+import { isLowLiquidityStockToken, isPreLaunchStockToken } from '../../lib/spotStocksUi';
 import { CoinIcon } from '../ui/BitmaeMark';
 import { Clock, RefreshCw, ShieldAlert, ShieldCheck, Wallet } from 'lucide-react';
 
@@ -101,6 +102,7 @@ export const SpotOrderEntry = ({
   const [quoteRefreshTick, setQuoteRefreshTick] = useState(0);
   const [quoteCountdown, setQuoteCountdown] = useState(15);
   const [submitting, setSubmitting] = useState(false);
+  const [confirmHighImpact, setConfirmHighImpact] = useState(false);
   const [mevShield, setMevShield] = useState(() => {
     if (typeof localStorage === 'undefined') return true;
     try {
@@ -132,13 +134,11 @@ export const SpotOrderEntry = ({
   const [dcaMaxPrice, setDcaMaxPrice] = useState('');
 
   const isMainnet = cluster === 'mainnet-beta';
-  const isPreLaunch = Boolean(
-    selectedToken?.isPreLaunch ||
-    (selectedToken?.assetClass === 'stock' &&
-      selectedToken?.isVerified &&
-      !(Number(selectedToken?.usdPrice || 0) > 0) &&
-      !(Number(selectedToken?.liquidity || 0) > 0))
-  );
+  const isPreLaunch = isPreLaunchStockToken(selectedToken);
+  const isLowLiquidityStock = !isPreLaunch && isLowLiquidityStockToken(selectedToken);
+  const priceImpactPct = Number(quoteData?.priceImpactPct || 0);
+  const isHighImpact = orderTab === 'market' && Boolean(quoteData) && priceImpactPct >= 0.05;
+  const isSevereImpact = orderTab === 'market' && Boolean(quoteData) && priceImpactPct >= 0.15;
   const inputToken = side === 'BUY' ? quoteToken : selectedToken;
   const outputToken = side === 'BUY' ? selectedToken : quoteToken;
   const inputBalanceUi = getBalanceUi(inputToken.mint);
@@ -186,7 +186,12 @@ export const SpotOrderEntry = ({
     setAmountInput('');
     setQuoteData(null);
     setQuoteError('');
+    setConfirmHighImpact(false);
   }, [selectedToken?.mint]);
+
+  useEffect(() => {
+    setConfirmHighImpact(false);
+  }, [amountInput, side, orderTab]);
 
   // Compliance gating check
   const complianceBlockReason = useMemo(() => {
@@ -929,8 +934,16 @@ export const SpotOrderEntry = ({
               {quoteData?.priceImpactPct !== undefined && (
                 <div className="flex items-center justify-between text-[11px] text-zinc-500">
                   <span>Price Impact</span>
-                  <span className={Number(quoteData.priceImpactPct) > 0.01 ? 'text-amber-300' : 'text-emerald-400'}>
-                    {(Number(quoteData.priceImpactPct) * 100).toFixed(2)}%
+                  <span
+                    className={
+                      priceImpactPct >= 0.05
+                        ? 'text-rose-400 font-bold'
+                        : priceImpactPct > 0.01
+                          ? 'text-amber-300 font-semibold'
+                          : 'text-emerald-400'
+                    }
+                  >
+                    {(priceImpactPct * 100).toFixed(2)}%
                   </span>
                 </div>
               )}
@@ -941,6 +954,38 @@ export const SpotOrderEntry = ({
             <div className="text-[11px] text-rose-400">{quoteError}</div>
           )}
         </div>
+
+        {selectedToken?.exchangeCode === 'HKEX' && selectedToken?.marketOpenNow === false && !isPreLaunch && (
+          <div className="px-2.5 py-2 rounded-xl bitmae-surface text-zinc-400 text-[11px]">
+            HKEX regular session is currently closed. On-chain liquidity may be thinner until market open.
+          </div>
+        )}
+
+        {isLowLiquidityStock && (
+          <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 flex items-start gap-2 text-[11px] text-amber-200">
+            <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <div className="leading-snug">
+              <span className="font-bold text-amber-300">
+                Thin DEX Pool (${Math.round(Number(selectedToken.liquidity || 0)).toLocaleString('en-US')} LP)
+              </span>
+              <span> — swaps may experience high slippage.</span>
+            </div>
+          </div>
+        )}
+
+        {isSevereImpact && (
+          <label className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-3 py-2.5 flex items-start gap-2 text-[11px] text-rose-200 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={confirmHighImpact}
+              onChange={(e) => setConfirmHighImpact(e.target.checked)}
+              className="mt-0.5 accent-rose-500 cursor-pointer shrink-0"
+            />
+            <span className="leading-snug">
+              I understand this swap has <strong className="text-rose-300">{(priceImpactPct * 100).toFixed(1)}% price impact</strong> due to limited on-chain liquidity.
+            </span>
+          </label>
+        )}
 
         {isPreLaunch && (
           <div className="p-2.5 rounded-xl bitmae-surface text-zinc-300 space-y-1 text-[11px]">
@@ -958,6 +1003,7 @@ export const SpotOrderEntry = ({
             submitting ||
             isPreLaunch ||
             isInsufficientBalance ||
+            (isSevereImpact && !confirmHighImpact) ||
             (orderTab === 'market' && (!quoteData || quoteLoading) && isMainnet && wallet.isConnected)
           }
           className={`w-full py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-50 flex items-center justify-center gap-2 ${
@@ -965,7 +1011,7 @@ export const SpotOrderEntry = ({
               ? 'bg-white/[0.08] text-zinc-400 cursor-not-allowed'
               : !wallet.isConnected
                 ? 'bg-zinc-100 hover:bg-white text-zinc-950'
-                : isInsufficientBalance
+                : isInsufficientBalance || (isSevereImpact && !confirmHighImpact)
                   ? 'bg-white/[0.08] text-zinc-400 cursor-not-allowed'
                   : side === 'BUY'
                     ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
@@ -981,6 +1027,8 @@ export const SpotOrderEntry = ({
             </>
           ) : isInsufficientBalance ? (
             <span>Insufficient {inputToken.symbol} Balance</span>
+          ) : isSevereImpact && !confirmHighImpact ? (
+            <span>Confirm High Impact ({(priceImpactPct * 100).toFixed(1)}%)</span>
           ) : submitting ? (
             <span>Confirm in Wallet...</span>
           ) : (

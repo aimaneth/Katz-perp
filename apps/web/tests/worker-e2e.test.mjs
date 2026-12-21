@@ -3943,3 +3943,243 @@ test('28. Verified-first Spot search, pre-launch xStocks discovery, and dynamic 
   assert.equal(mixuCandles.referenceTicker, '2097.HK');
   assert.equal(mixuCandles.candles.length, 2);
 });
+
+test('29. Global xStocks catalog, official-first search (anti-spam), stock regions & direct Yahoo ticker candles', async () => {
+  const {
+    deriveYahooTickerFromUnderlying,
+    fetchGlobalStockCatalog,
+    normalizeXStocksAssetNode,
+    searchOfficialStockMatches
+  } = await import('@bitmae/sdk');
+  const {
+    handleSpotCandlesGet,
+    handleSpotTokensGet,
+    resetSpotCachesForTests
+  } = await import('../server/apiHandlers.js');
+
+  const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+  resetSpotCachesForTests();
+
+  // 1) Yahoo ticker derivation for HK / UK / EU / US
+  assert.equal(deriveYahooTickerFromUnderlying('625', 'HK', 'HKEX'), '0625.HK');
+  assert.equal(deriveYahooTickerFromUnderlying('700', 'HK', 'HKEX'), '0700.HK');
+  assert.equal(deriveYahooTickerFromUnderlying('2097', 'HK', 'HKEX'), '2097.HK');
+  assert.equal(deriveYahooTickerFromUnderlying('HSBA', 'GB', 'LSE'), 'HSBA.L');
+  assert.equal(deriveYahooTickerFromUnderlying('BRK.B', 'US', 'NYSE'), 'BRK-B');
+
+  // 2) normalizeXStocksAssetNode parses Solana deployment, region, exchange & openNow
+  const sheinNode = normalizeXStocksAssetNode({
+    symbol: 'SHEINx',
+    name: 'SHEIN xStock',
+    underlyingSymbol: '625',
+    underlying: { exchange: { country: 'HK', abbreviation: 'HKEX' } },
+    trading: { openNow: false, tradingHoursMode: 'Regular' },
+    logo: 'https://xstocks-metadata.backed.fi/logos/tokens/SHEINx.png',
+    deployments: [
+      { network: 'Ethereum', address: '0x1234' },
+      { network: 'Solana', address: 'Xs8w8HvDjT1DxYeHzhSkRT8wYUahJB9kRC7Fuiic2Hf' }
+    ]
+  });
+  assert.equal(sheinNode.mint, 'Xs8w8HvDjT1DxYeHzhSkRT8wYUahJB9kRC7Fuiic2Hf');
+  assert.equal(sheinNode.stockRegion, 'HK');
+  assert.equal(sheinNode.exchangeCode, 'HKEX');
+  assert.equal(sheinNode.yahooTicker, '0625.HK');
+  assert.equal(sheinNode.marketOpenNow, false);
+
+  const spcxNode = normalizeXStocksAssetNode({
+    symbol: 'SPCXx',
+    name: 'SpaceX xStock',
+    underlyingSymbol: 'SPCX',
+    underlying: { exchange: { country: 'US', abbreviation: 'OTHER' } },
+    deployments: [{ network: 'Solana', address: 'Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8' }]
+  });
+  assert.equal(spcxNode.stockRegion, 'PRE_IPO');
+
+  // 3) searchOfficialStockMatches surfaces SHEINx directly for "shein"
+  const quickMatches = searchOfficialStockMatches('shein', [sheinNode, spcxNode]);
+  assert.equal(quickMatches[0].symbol, 'SHEINx');
+
+  // 4) fetchGlobalStockCatalog parses paginated xStocks v2 response
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('api.xstocks.fi/api/v2/public/assets')) {
+        return new Response(
+          JSON.stringify({
+            page: { currentPage: 1, hasNextPage: false },
+            nodes: [
+              {
+                symbol: 'SHEINx',
+                name: 'SHEIN xStock',
+                underlyingSymbol: '625',
+                underlying: { exchange: { country: 'HK', abbreviation: 'HKEX' } },
+                trading: { openNow: false, tradingHoursMode: 'Regular' },
+                deployments: [{ network: 'Solana', address: 'Xs8w8HvDjT1DxYeHzhSkRT8wYUahJB9kRC7Fuiic2Hf' }]
+              },
+              {
+                symbol: 'TCENTx',
+                name: 'Tencent xStock',
+                underlyingSymbol: '700',
+                underlying: { exchange: { country: 'HK', abbreviation: 'HKEX' } },
+                trading: { openNow: false, tradingHoursMode: 'Regular' },
+                deployments: [{ network: 'Solana', address: 'XsXb7KCxcxTi6hqWfYyEe1kpTwtiCeU5TJbEz8N7RWn' }]
+              },
+              {
+                symbol: 'SPCXx',
+                name: 'SpaceX xStock',
+                underlyingSymbol: 'SPCX',
+                underlying: { exchange: { country: 'US', abbreviation: 'NYSE' } },
+                deployments: [{ network: 'Solana', address: 'Xs3oZwbHvqis4NYcf4YKWmEia2eC84wSiVrcYcTqpH8' }]
+              },
+              {
+                symbol: 'HSBAx',
+                name: 'HSBC Holdings xStock',
+                underlyingSymbol: 'HSBA',
+                underlying: { exchange: { country: 'GB', abbreviation: 'LSE' } },
+                deployments: [{ network: 'Solana', address: 'XsFRth3iT4KjYSzVvWpdeFhFjzdguCFiv3zMWJEodsF' }]
+              }
+            ]
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.includes('/tokens/v2/search?query=shein')) {
+        // Simulate fake pump spam crowding out SHEINx on Jupiter's top-20 search
+        return new Response(
+          JSON.stringify([
+            {
+              id: '5ahswpxwrS96QcfFmnTnnnCFDE7KxHcaDbEdgRajpump',
+              symbol: 'SHEINX',
+              name: 'Fake SHEIN Meme',
+              liquidity: 3001,
+              usdPrice: 0.0001,
+              tags: ['unknown'],
+              tokenProgram: TOKEN_2022
+            }
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.includes('/tokens/v2/search?query=PreStock')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'PreweJYECqtQwBtpxHL171nL2K6umo692gTm7Q3rpgF',
+              symbol: 'OPENAI',
+              name: 'OpenAI PreStocks',
+              isVerified: true,
+              usdPrice: 1292.73,
+              liquidity: 1111480,
+              tags: ['verified', 'stocks', 'rwa', 'pre-ipo', 'prestocks', 'token-2022'],
+              tokenProgram: TOKEN_2022
+            }
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.includes('/tokens/v2/search?query=Xs8w8HvDjT1DxYeHzhSkRT8wYUahJB9kRC7Fuiic2Hf')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'Xs8w8HvDjT1DxYeHzhSkRT8wYUahJB9kRC7Fuiic2Hf',
+              symbol: 'SHEINx',
+              name: 'SHEIN xStock',
+              isVerified: true,
+              usdPrice: 7.24,
+              liquidity: 1,
+              tags: ['stocks', 'rwa', 'xstocks', 'verified', 'token-2022'],
+              tokenProgram: TOKEN_2022
+            }
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.includes('/price/v3')) {
+        return new Response(
+          JSON.stringify({
+            XsXb7KCxcxTi6hqWfYyEe1kpTwtiCeU5TJbEz8N7RWn: {
+              decimals: 8,
+              stockData: { id: 'xstocks', price: 44.29, mcap: 400000000000 }
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.includes('geckoterminal.com/api/v2/networks/solana/tokens/')) {
+        return new Response(
+          JSON.stringify({ data: [{ id: 'solana_FakeThinPool11111111111111111111111111111', attributes: { volume_usd: { h24: 1 }, reserve_in_usd: 1 } }] }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.includes('geckoterminal.com/api/v2/networks/solana/pools/')) {
+        // Simulate sparse 1-candle thin DEX pool so Yahoo equity history (0625.HK) takes priority
+        return new Response(
+          JSON.stringify({ data: { attributes: { ohlcv_list: [[1_760_000_000, 7.2, 7.25, 7.1, 7.24, 1]] } } }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (u.includes('finance.yahoo.com/v8/finance/chart/0625.HK')) {
+        const baseTs = 1_760_000_000;
+        return new Response(
+          JSON.stringify({
+            chart: {
+              result: [
+                {
+                  timestamp: [baseTs, baseTs + 3600],
+                  indicators: {
+                    quote: [
+                      { open: [56, 56.5], high: [57, 57.2], low: [55.8, 56.2], close: [56.5, 57], volume: [10000, 12000] }
+                    ]
+                  }
+                }
+              ]
+            }
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+
+    const gList = await fetchGlobalStockCatalog();
+    assert.equal(gList.length, 4);
+
+    // 5) /api/spot/tokens?q=shein returns verified SHEINx FIRST despite pump spam
+    const searchRes = await handleSpotTokensGet('https://bitmae.xyz/api/spot/tokens?q=shein', 'https://bitmae.xyz', {});
+    assert.equal(searchRes.status, 200);
+    assert.equal(searchRes.body.tokens[0].symbol, 'SHEINx');
+    assert.equal(searchRes.body.tokens[0].isVerified, true);
+    assert.equal(searchRes.body.tokens[0].exchangeCode, 'HKEX');
+    assert.equal(searchRes.body.tokens[0].yahooTicker, '0625.HK');
+    assert.equal(searchRes.body.tokens[0].isLowLiquidity, true);
+
+    // 6) /api/spot/tokens?scope=stocks&region=HK&tradableOnly=0 returns HKEX stocks + oracle price backfill
+    const hkRes = await handleSpotTokensGet('https://bitmae.xyz/api/spot/tokens?scope=stocks&region=HK&tradableOnly=0', 'https://bitmae.xyz', {});
+    assert.equal(hkRes.status, 200);
+    assert.equal(hkRes.body.counts.HK, 2);
+    assert.equal(hkRes.body.tokens.length, 2);
+    const tcent = hkRes.body.tokens.find((t) => t.symbol === 'TCENTx');
+    assert.equal(tcent.exchangeCode, 'HKEX');
+    assert.equal(tcent.yahooTicker, '0700.HK');
+    assert.equal(tcent.usdPrice, 44.29);
+    assert.equal(tcent.hasStockOraclePrice, true);
+
+    // 7) /api/spot/tokens?scope=stocks&region=PRE_IPO&tradableOnly=1 returns liquid PreStocks
+    const preRes = await handleSpotTokensGet('https://bitmae.xyz/api/spot/tokens?scope=stocks&region=PRE_IPO&tradableOnly=1', 'https://bitmae.xyz', {});
+    assert.equal(preRes.status, 200);
+    assert.ok(preRes.body.tokens.some((t) => t.symbol === 'OPENAI' && t.stockRegion === 'PRE_IPO'));
+
+    // 8) /api/spot/candles?mint=...&ticker=0625.HK uses direct Yahoo ticker without extra search
+    const candleRes = await handleSpotCandlesGet(
+      'https://bitmae.xyz/api/spot/candles?mint=Xs8w8HvDjT1DxYeHzhSkRT8wYUahJB9kRC7Fuiic2Hf&ticker=0625.HK&interval=1h&limit=50',
+      'https://bitmae.xyz'
+    );
+    assert.equal(candleRes.status, 200);
+    assert.equal(candleRes.body.source, 'Equity Reference Feed');
+    assert.equal(candleRes.body.referenceTicker, '0625.HK');
+    assert.equal(candleRes.body.candles.length, 2);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});

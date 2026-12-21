@@ -1,7 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { MARKET_SLAB_SIZE, isDriftSupportedMarket } from '@bitmae/sdk';
 import { useBitmae } from '../context/BitmaeContext';
-import { fetchSpotCatalogData, getCachedSpotCatalog } from '../lib/platformApi';
+import {
+  fetchSpotCatalogData,
+  fetchSpotStocksDirectory,
+  getCachedSpotCatalog,
+  getCachedSpotStocksDirectory
+} from '../lib/platformApi';
+import {
+  STOCK_REGIONS,
+  getStockRegionBadge,
+  isLowLiquidityStockToken,
+  isPreLaunchStockToken
+} from '../lib/spotStocksUi';
 import { formatCompactUsd, formatPairText, formatPercent, formatPrice, formatUsd } from '../lib/format';
 import { CoinIcon } from '../components/ui/BitmaeMark';
 import { MarketPairLabel } from '../components/ui/MarketPairLabel';
@@ -59,6 +70,11 @@ export const MarketsView = () => {
   const [spotVerifiedOnly, setSpotVerifiedOnly] = useState(true);
   const [spotCatalog, setSpotCatalog] = useState(() => getCachedSpotCatalog());
   const [spotSearchResults, setSpotSearchResults] = useState(null);
+  const [stockRegion, setStockRegion] = useState('ALL');
+  const [stockTradableOnly, setStockTradableOnly] = useState(true);
+  const [stockDirTokens, setStockDirTokens] = useState([]);
+  const [stockDirCounts, setStockDirCounts] = useState(null);
+  const [stockDirLoading, setStockDirLoading] = useState(false);
   const [showDeployModal, setShowDeployModal] = useState(false);
 
   const [newSym, setNewSym] = useState('');
@@ -104,6 +120,30 @@ export const MarketsView = () => {
   }, [marketTab, search]);
 
   useEffect(() => {
+    if (marketTab !== 'spot' || category !== 'STOCKS' || search.trim()) return undefined;
+    const cached = getCachedSpotStocksDirectory(stockRegion, stockTradableOnly);
+    if (Array.isArray(cached?.tokens)) {
+      setStockDirTokens(cached.tokens);
+      if (cached.counts) setStockDirCounts(cached.counts);
+    }
+    let active = true;
+    setStockDirLoading(!cached);
+    fetchSpotStocksDirectory({ region: stockRegion, tradableOnly: stockTradableOnly })
+      .then((res) => {
+        if (!active) return;
+        if (Array.isArray(res?.tokens)) setStockDirTokens(res.tokens);
+        if (res?.counts) setStockDirCounts(res.counts);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setStockDirLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [marketTab, category, search, stockRegion, stockTradableOnly]);
+
+  useEffect(() => {
     if (isMainnetLive && category === 'OUTCOME') {
       setCategory('ALL');
     }
@@ -131,11 +171,12 @@ export const MarketsView = () => {
   const { filteredSpots, hiddenUnverifiedSpots } = useMemo(() => {
     const q = search.trim().toLowerCase();
     const isPubkeyQuery = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(search.trim());
+    const useStockDir = !q && category === 'STOCKS' && stockDirTokens.length > 0;
     const enforceVerified = Boolean(q) && spotVerifiedOnly && !isPubkeyQuery;
-    const base = spotSearchResults !== null ? spotSearchResults : spotCatalog;
+    const base = spotSearchResults !== null ? spotSearchResults : useStockDir ? stockDirTokens : spotCatalog;
     let hiddenCount = 0;
     const list = base.filter((t) => {
-      if (!isPubkeyQuery) {
+      if (!isPubkeyQuery && !useStockDir) {
         if (category === 'TRENDING') {
           if (!t.isTrending) return false;
         } else if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) {
@@ -154,7 +195,7 @@ export const MarketsView = () => {
       );
     });
     return { filteredSpots: list, hiddenUnverifiedSpots: hiddenCount };
-  }, [spotSearchResults, spotCatalog, category, search, spotVerifiedOnly]);
+  }, [spotSearchResults, spotCatalog, stockDirTokens, category, search, spotVerifiedOnly]);
 
   const getSpotBalanceUi = (mint) => {
     if (mint === SOL_MINT) return Number(spotBalances?.sol || 0);
@@ -266,7 +307,7 @@ export const MarketsView = () => {
               placeholder={
                 marketTab === 'perps'
                   ? 'Search pair or asset (SOL, NVDA, GOLD)...'
-                  : 'Search NVDAx, TSLAx, SOL or mint...'
+                  : 'Search NVDAx, OPENAI, SHEINx, TCENTx, SOL or mint...'
               }
               className="bg-transparent text-xs text-white placeholder-zinc-500 w-full focus:outline-none"
             />
@@ -302,6 +343,46 @@ export const MarketsView = () => {
             </button>
           ))}
         </div>
+
+        {/* Stock Region & Liquidity Filter Bar */}
+        {marketTab === 'spot' && category === 'STOCKS' && !search.trim() && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {STOCK_REGIONS.map((r) => {
+                const cnt = stockDirCounts?.[r.id];
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => {
+                      setStockRegion(r.id);
+                      if (r.id === 'HK' || r.id === 'GLOBAL') setStockTradableOnly(false);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+                      stockRegion === r.id
+                        ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                        : 'bitmae-surface text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {r.label}
+                    {typeof cnt === 'number' && cnt > 0 ? ` (${cnt})` : ''}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => setStockTradableOnly((v) => !v)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                stockTradableOnly
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : 'bg-white/[0.06] text-zinc-300 hover:text-white'
+              }`}
+            >
+              {stockTradableOnly ? 'Tradable Now ($5K+)' : 'All / Pre-Launch'}
+            </button>
+          </div>
+        )}
 
         {marketTab === 'perps' ? (
           <>
@@ -445,7 +526,7 @@ export const MarketsView = () => {
                             )}
                           </td>
                           <td className={`py-3 px-4 font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
-                            {hasChg ? formatPercent(chg) : '—'}
+                            {preLaunch ? 'Awaiting LP' : lowLp && !hasChg ? 'Thin LP' : hasChg ? formatPercent(chg) : '—'}
                           </td>
                           <td className="py-3 px-4 text-zinc-300">{formatCompactUsd(p.volume24h)}</td>
                           <td className="py-3 px-4 text-zinc-300">{formatCompactUsd(p.openInterestUsd)}</td>
@@ -482,6 +563,8 @@ export const MarketsView = () => {
                 const hasChg = tok.priceChange24h !== null && tok.priceChange24h !== undefined;
                 const chg = hasChg ? Number(tok.priceChange24h) : null;
                 const balUi = getSpotBalanceUi(tok.mint);
+                const preLaunch = isPreLaunchStockToken(tok);
+                const lowLp = !preLaunch && isLowLiquidityStockToken(tok);
                 return (
                   <div
                     key={`${tok.mint}-mobile`}
@@ -508,11 +591,16 @@ export const MarketsView = () => {
                             </span>
                           )}
                           <span className="px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-300">
-                            {tok.assetClass === 'stock' ? 'STOCK' : 'SPOT'}
+                            {tok.assetClass === 'stock' ? (getStockRegionBadge(tok) || 'STOCK') : 'SPOT'}
                           </span>
-                          {tok.isPreLaunch && (
+                          {preLaunch && (
                             <span className="px-1 py-0.5 rounded bg-zinc-500/20 text-[9px] font-bold text-zinc-300">
-                              Pre-Launch
+                              Pre-Launch LP
+                            </span>
+                          )}
+                          {lowLp && (
+                            <span className="px-1 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300">
+                              Low LP
                             </span>
                           )}
                         </div>
@@ -528,7 +616,15 @@ export const MarketsView = () => {
                         {tok.usdPrice ? `$${formatPrice(tok.usdPrice)}` : '—'}
                       </div>
                       <div className={`text-[10px] font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
-                        {hasChg ? formatPercent(chg) : tok.liquidity ? `Liq ${formatCompactUsd(tok.liquidity)}` : '—'}
+                        {preLaunch
+                          ? 'Awaiting LP'
+                          : lowLp && !hasChg
+                            ? 'Thin LP'
+                            : hasChg
+                              ? formatPercent(chg)
+                              : tok.liquidity
+                                ? `Liq ${formatCompactUsd(tok.liquidity)}`
+                                : '—'}
                       </div>
                     </div>
                   </div>
@@ -537,9 +633,11 @@ export const MarketsView = () => {
               {filteredSpots.length === 0 && (
                 <div className="py-8 text-center text-xs text-zinc-500 space-y-2">
                   <div>
-                    {hiddenUnverifiedSpots > 0
-                      ? `No verified tokens matched. ${hiddenUnverifiedSpots} unverified token${hiddenUnverifiedSpots > 1 ? 's' : ''} hidden.`
-                      : 'No matching Spot or Stock tokens found.'}
+                    {stockDirLoading
+                      ? 'Loading tokenized stocks...'
+                      : hiddenUnverifiedSpots > 0
+                        ? `No verified tokens matched. ${hiddenUnverifiedSpots} unverified token${hiddenUnverifiedSpots > 1 ? 's' : ''} hidden.`
+                        : 'No matching Spot or Stock tokens found.'}
                   </div>
                   {hiddenUnverifiedSpots > 0 && (
                     <button
@@ -574,6 +672,8 @@ export const MarketsView = () => {
                       const hasChg = tok.priceChange24h !== null && tok.priceChange24h !== undefined;
                       const chg = hasChg ? Number(tok.priceChange24h) : null;
                       const balUi = getSpotBalanceUi(tok.mint);
+                      const preLaunch = isPreLaunchStockToken(tok);
+                      const lowLp = !preLaunch && isLowLiquidityStockToken(tok);
                       return (
                         <tr
                           key={tok.mint}
@@ -600,9 +700,14 @@ export const MarketsView = () => {
                                       <span>{tok.trendingRank ? `Trending #${tok.trendingRank}` : 'Trending'}</span>
                                     </span>
                                   )}
-                                  {tok.isPreLaunch && (
+                                  {preLaunch && (
                                     <span className="px-1.5 py-0.5 rounded bg-zinc-500/20 text-[9px] font-bold text-zinc-300">
-                                      Pre-Launch
+                                      Pre-Launch LP
+                                    </span>
+                                  )}
+                                  {lowLp && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-[9px] font-bold text-amber-300">
+                                      Low LP
                                     </span>
                                   )}
                                   <span className="px-1.5 py-0.5 rounded bg-white/[0.07] text-[9px] font-bold text-zinc-300">
@@ -610,7 +715,7 @@ export const MarketsView = () => {
                                   </span>
                                   {tok.assetClass === 'stock' && (
                                     <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/25 text-[9px] font-bold text-sky-300">
-                                      Token-2022 · Stock
+                                      {getStockRegionBadge(tok) || 'Stock'} · Token-2022
                                     </span>
                                   )}
                                 </div>
@@ -623,7 +728,7 @@ export const MarketsView = () => {
                             {tok.usdPrice ? `$${formatPrice(tok.usdPrice)}` : '—'}
                           </td>
                           <td className={`py-3 px-4 font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
-                            {hasChg ? formatPercent(chg) : '—'}
+                            {preLaunch ? 'Awaiting LP' : lowLp && !hasChg ? 'Thin LP' : hasChg ? formatPercent(chg) : '—'}
                           </td>
                           <td className="py-3 px-4 text-zinc-300">
                             <div>

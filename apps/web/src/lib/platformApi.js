@@ -355,9 +355,54 @@ export function setCachedSpotCandles(mint, interval = '1h', limit = 120, data = 
   spotCandlesClientCache.set(key, { ts: Date.now(), data });
 }
 
-export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120, { force = false, before = 0, symbol = '', name = '' } = {}) {
+const spotStocksDirCache = new Map();
+const spotStocksDirInFlight = new Map();
+const SPOT_STOCKS_DIR_TTL_MS = 60_000;
+
+export function getCachedSpotStocksDirectory(region = 'ALL', tradableOnly = false) {
+  const key = `${String(region || 'ALL').toUpperCase()}:${tradableOnly ? 1 : 0}`;
+  const hit = spotStocksDirCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > SPOT_STOCKS_DIR_TTL_MS) {
+    spotStocksDirCache.delete(key);
+    return null;
+  }
+  return hit.data;
+}
+
+export async function fetchSpotStocksDirectory({ region = 'ALL', tradableOnly = false, force = false } = {}) {
+  const normRegion = String(region || 'ALL').toUpperCase();
+  const key = `${normRegion}:${tradableOnly ? 1 : 0}`;
+  if (!force) {
+    const cached = getCachedSpotStocksDirectory(normRegion, tradableOnly);
+    if (cached) return cached;
+    const inflight = spotStocksDirInFlight.get(key);
+    if (inflight) return inflight;
+  }
+  const qs = new URLSearchParams({
+    scope: 'stocks',
+    region: normRegion,
+    tradableOnly: tradableOnly ? '1' : '0'
+  });
+  const req = fetch(`/api/spot/tokens?${qs.toString()}`)
+    .then((res) => parseJsonResponse(res, 'Failed to load tokenized stocks catalog'))
+    .then((json) => {
+      if (Array.isArray(json?.tokens)) {
+        spotStocksDirCache.set(key, { ts: Date.now(), data: json });
+      }
+      return json;
+    })
+    .finally(() => {
+      if (spotStocksDirInFlight.get(key) === req) spotStocksDirInFlight.delete(key);
+    });
+  spotStocksDirInFlight.set(key, req);
+  return req;
+}
+
+export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120, { force = false, before = 0, symbol = '', name = '', ticker = '' } = {}) {
   const cleanMint = String(mint || '').trim();
   const beforeSec = Number(before || 0) > 0 ? Math.floor(Number(before)) : 0;
+  const cleanTicker = String(ticker || '').trim().slice(0, 16);
   const key = makeSpotCandleCacheKey(cleanMint, interval, limit, beforeSec);
   if (!force) {
     const cached = getCachedSpotCandles(cleanMint, interval, limit, beforeSec);
@@ -369,6 +414,7 @@ export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120, {
   if (beforeSec > 0) qs.set('before', String(beforeSec));
   if (symbol) qs.set('symbol', String(symbol).trim().slice(0, 24));
   if (name) qs.set('name', String(name).trim().slice(0, 80));
+  if (cleanTicker) qs.set('ticker', cleanTicker);
   const req = fetch(`/api/spot/candles?${qs.toString()}`)
     .then((res) => parseJsonResponse(res, 'Failed to load spot candles'))
     .then((json) => {

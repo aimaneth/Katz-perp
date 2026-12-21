@@ -13,6 +13,7 @@ import {
   buildSpotLimitOrderTx,
   enrichSpotTokensByMints,
   fetchDynamicSpotCatalog,
+  fetchGlobalStockCatalog,
   fetchGlobalTickerStats,
   fetchJupiterPoolInfo,
   fetchJupiterPositions,
@@ -45,6 +46,7 @@ import {
   resetSpotEngineCachesForTests,
   resolveActiveEngine,
   resolveDynamicMarket,
+  searchOfficialStockMatches,
   searchSpotTokens,
   submitSwiftOrderPayload
 } from '@bitmae/sdk';
@@ -158,6 +160,47 @@ let mergedPerpMarketsCache = { ts: 0, markets: null };
 let lastLazyCatalogSyncTs = 0;
 let spotCatalogCache = { ts: 0, data: null };
 let spotDynamicCache = { ts: 0, data: [] };
+let globalStockCatalogCache = { ts: 0, data: [] };
+const spotStocksScopeCache = new Map();
+
+const FEATURED_HK_SYMBOLS = new Set([
+  'TCENTX',
+  'XIAOX',
+  'MIXUX',
+  'POPMTX',
+  'MEITX',
+  'SHEINX',
+  'BYDCOX',
+  'MINIMAXX',
+  'LAOPGX',
+  'HAIDLX',
+  'JDHLTX',
+  'JDLOGX',
+  'BANKCX',
+  'SNDSCX'
+]);
+
+async function getCachedGlobalStocks({ refresh = false } = {}) {
+  const now = Date.now();
+  if (!refresh && globalStockCatalogCache.data.length > 0 && now - globalStockCatalogCache.ts <= 900_000) {
+    return globalStockCatalogCache.data;
+  }
+  try {
+    return await singleFlight(
+      refresh ? `global-stocks-refresh-${now}` : 'global-stocks-catalog',
+      async () => {
+        const list = await fetchGlobalStockCatalog({ maxPages: 16, timeoutMs: 4500 });
+        if (Array.isArray(list) && list.length > 0) {
+          globalStockCatalogCache = { ts: Date.now(), data: list };
+          return list;
+        }
+        return globalStockCatalogCache.data || [];
+      }
+    );
+  } catch {
+    return globalStockCatalogCache.data || [];
+  }
+}
 
 async function getMergedPerpMarkets(env = {}) {
   const now = Date.now();
@@ -1876,6 +1919,8 @@ export async function handleAdminAccountKycPost(bodyJson = {}, env = {}, reqHead
 export function resetSpotCachesForTests() {
   spotCatalogCache = { ts: 0, data: null };
   spotDynamicCache = { ts: 0, data: [] };
+  globalStockCatalogCache = { ts: 0, data: [] };
+  spotStocksScopeCache.clear();
   pacificaInfoCache = { ts: 0, data: null };
   mergedPerpMarketsCache = { ts: 0, markets: null };
   candlesCache.clear();
@@ -1893,9 +1938,231 @@ export async function handleSpotTokensGet(reqUrl, origin, env = {}) {
   try {
     const url = new URL(reqUrl, origin);
     const q = String(url.searchParams.get('q') || url.searchParams.get('query') || '').trim();
+    const scope = String(url.searchParams.get('scope') || '').trim().toLowerCase();
     const mintsParam = String(url.searchParams.get('mints') || '').trim();
     const refresh = url.searchParams.get('refresh') === '1';
     const apiKey = String(env?.JUPITER_API_KEY || '').trim();
+
+    if (scope === 'stocks') {
+      const rawRegion = String(url.searchParams.get('region') || 'ALL').trim().toUpperCase();
+      const region = ['ALL', 'US', 'PRE_IPO', 'HK', 'GLOBAL'].includes(rawRegion) ? rawRegion : 'ALL';
+      const tradableOnly = url.searchParams.get('tradableOnly') === '1';
+      const defaultLimit = region === 'ALL' || region === 'US' ? 250 : 150;
+      const limitParam = Math.min(400, Math.max(20, Math.round(Number(url.searchParams.get('limit') || defaultLimit))));
+      const scopeKey = `${region}:${tradableOnly ? 1 : 0}:${limitParam}`;
+
+      if (!refresh) {
+        const sHit = spotStocksScopeCache.get(scopeKey);
+        if (sHit && Date.now() - sHit.ts <= 60_000) {
+          return {
+            status: 200,
+            headers: {
+              'content-type': 'application/json',
+              'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
+              ...CORS_HEADERS
+            },
+            body: sHit.data
+          };
+        }
+      }
+
+      const payload = await singleFlight(
+        refresh ? `spot-stocks-scope-refresh:${scopeKey}:${Date.now()}` : `spot-stocks-scope:${scopeKey}`,
+        async () => {
+          const reuseDyn = !refresh && spotDynamicCache.data?.length > 0 && Date.now() - spotDynamicCache.ts <= 60_000;
+          const [officialRes, dynRes] = await Promise.allSettled([
+            getCachedGlobalStocks({ refresh }),
+            reuseDyn ? Promise.resolve(spotDynamicCache.data) : fetchDynamicSpotCatalog({ apiKey, limit: 50 })
+          ]);
+          const officialStocks = officialRes.status === 'fulfilled' && Array.isArray(officialRes.value) ? officialRes.value : [];
+          const discovered = dynRes.status === 'fulfilled' && Array.isArray(dynRes.value) ? dynRes.value : [];
+          if (!reuseDyn && discovered.length > 0) {
+            spotDynamicCache = { ts: Date.now(), data: discovered };
+          }
+
+          const cachedCatalogByMint = new Map();
+          for (const row of Array.isArray(spotCatalogCache.data?.tokens) ? spotCatalogCache.data.tokens : []) {
+            if (row?.mint) cachedCatalogByMint.set(row.mint, row);
+          }
+
+          const discByMint = new Map();
+          for (const d of discovered) {
+            if (d?.mint && !discByMint.has(d.mint)) discByMint.set(d.mint, d);
+          }
+          const staticStocks = SPOT_TOKEN_CATALOG.filter((t) => t.assetClass === 'stock');
+          const staticByMint = new Map(staticStocks.map((t) => [t.mint, t]));
+
+          const universeByMint = new Map();
+          // 1) Official global xStocks catalog (US + HKEX + UK/EU)
+          for (const off of officialStocks) {
+            if (!off?.mint) continue;
+            const disc = discByMint.get(off.mint);
+            const cachedTok = cachedCatalogByMint.get(off.mint);
+            const st = staticByMint.get(off.mint);
+            const liq = Number(disc?.liquidity || cachedTok?.liquidity || 0);
+            const usdPrice = disc?.usdPrice ?? cachedTok?.usdPrice ?? st?.initialPrice ?? null;
+            const hasLiq = liq > 0;
+            const isPreLaunch = Boolean(!hasLiq && !st);
+            const isLowLiquidity = Boolean(hasLiq && liq < 5000);
+            universeByMint.set(off.mint, {
+              ...off,
+              ...(st || {}),
+              underlyingTicker: off.underlyingTicker || st?.underlyingTicker || '',
+              yahooTicker: off.yahooTicker || st?.yahooTicker || '',
+              stockRegion: off.stockRegion || st?.stockRegion || 'US',
+              exchangeCode: off.exchangeCode || st?.exchangeCode || 'US',
+              exchangeCountry: off.exchangeCountry || '',
+              marketOpenNow: off.marketOpenNow ?? null,
+              tradingHoursMode: off.tradingHoursMode || '',
+              isTradingHalted: Boolean(off.isTradingHalted),
+              usdPrice,
+              priceChange24h: disc?.priceChange24h ?? cachedTok?.priceChange24h ?? null,
+              volume24h: disc?.volume24h ?? cachedTok?.volume24h ?? null,
+              mcap: disc?.mcap ?? cachedTok?.mcap ?? null,
+              liquidity: liq,
+              holderCount: disc?.holderCount ?? null,
+              isTrending: Boolean(disc?.isTrending || cachedTok?.isTrending),
+              trendingRank: disc?.trendingRank ?? cachedTok?.trendingRank ?? null,
+              audit: disc?.audit ?? cachedTok?.audit ?? null,
+              logoUrl: disc?.logoUrl || off.logoUrl || cachedTok?.logoUrl || '',
+              isVerified: true,
+              isPreLaunch,
+              isTradable: !isPreLaunch,
+              isLowLiquidity,
+              dynamicDiscovered: !st
+            });
+          }
+
+          // 2) Ensure static curated US stocks are always present even if upstream xStocks API is down
+          for (const st of staticStocks) {
+            if (universeByMint.has(st.mint)) continue;
+            const disc = discByMint.get(st.mint);
+            const cachedTok = cachedCatalogByMint.get(st.mint);
+            const liq = Number(disc?.liquidity || cachedTok?.liquidity || 0);
+            universeByMint.set(st.mint, {
+              ...st,
+              usdPrice: disc?.usdPrice ?? cachedTok?.usdPrice ?? st.initialPrice ?? null,
+              priceChange24h: disc?.priceChange24h ?? cachedTok?.priceChange24h ?? null,
+              volume24h: disc?.volume24h ?? cachedTok?.volume24h ?? null,
+              mcap: disc?.mcap ?? cachedTok?.mcap ?? null,
+              liquidity: liq,
+              isTrending: Boolean(disc?.isTrending || cachedTok?.isTrending),
+              trendingRank: disc?.trendingRank ?? cachedTok?.trendingRank ?? null,
+              logoUrl: disc?.logoUrl || cachedTok?.logoUrl || '',
+              isVerified: true,
+              isPreLaunch: false,
+              isTradable: true,
+              isLowLiquidity: Boolean(liq > 0 && liq < 5000),
+              dynamicDiscovered: false
+            });
+          }
+
+          // 3) Merge live PreStocks (OPENAI, ANTHROPIC, ANDURIL, etc.) and Backpack equities not in xStocks API
+          for (const disc of discovered) {
+            if (!disc?.mint || disc.assetClass !== 'stock' || !disc.isVerified || universeByMint.has(disc.mint)) continue;
+            const liq = Number(disc.liquidity || 0);
+            universeByMint.set(disc.mint, {
+              ...disc,
+              stockRegion: disc.stockRegion || 'US',
+              exchangeCode: disc.exchangeCode || (disc.stockRegion === 'PRE_IPO' ? 'PRE-IPO' : 'US'),
+              isPreLaunch: Boolean(liq <= 0 && !(Number(disc.usdPrice || 0) > 0)),
+              isTradable: Boolean(liq > 0 || Number(disc.usdPrice || 0) > 0),
+              isLowLiquidity: Boolean(liq > 0 && liq < 5000),
+              dynamicDiscovered: true
+            });
+          }
+
+          const allStocks = Array.from(universeByMint.values());
+          const counts = {
+            ALL: allStocks.length,
+            US: 0,
+            PRE_IPO: 0,
+            HK: 0,
+            GLOBAL: 0,
+            tradableCount: 0
+          };
+          for (const s of allStocks) {
+            const reg = s.stockRegion || 'US';
+            if (counts[reg] !== undefined) counts[reg]++;
+            if (Number(s.liquidity || 0) >= 5000 || !s.dynamicDiscovered) counts.tradableCount++;
+          }
+
+          let filtered = allStocks.filter((s) => {
+            if (region !== 'ALL' && (s.stockRegion || 'US') !== region) return false;
+            if (tradableOnly && !(Number(s.liquidity || 0) >= 5000 || !s.dynamicDiscovered)) return false;
+            return true;
+          });
+
+          filtered.sort((a, b) => {
+            const aLiq = Number(a.liquidity || 0);
+            const bLiq = Number(b.liquidity || 0);
+            const aTier = aLiq >= 5000 || !a.dynamicDiscovered ? 3 : aLiq > 0 ? 2 : 1;
+            const bTier = bLiq >= 5000 || !b.dynamicDiscovered ? 3 : bLiq > 0 ? 2 : 1;
+            if (aTier !== bTier) return bTier - aTier;
+            if (aTier >= 2) {
+              if (bLiq !== aLiq) return bLiq - aLiq;
+            }
+            const aFeat = FEATURED_HK_SYMBOLS.has(String(a.symbol || '').toUpperCase()) ? 1 : 0;
+            const bFeat = FEATURED_HK_SYMBOLS.has(String(b.symbol || '').toUpperCase()) ? 1 : 0;
+            if (aFeat !== bFeat) return bFeat - aFeat;
+            return String(a.symbol || '').localeCompare(String(b.symbol || ''));
+          });
+
+          const sliced = filtered.slice(0, limitParam);
+
+          // Backfill reference stockData prices for first 15 visible pre-launch tokens (single chunk to stay inside rate limits)
+          if (region === 'HK' || sliced.length <= 120) {
+            const missingPxMints = sliced
+              .filter((t) => t.isPreLaunch && !(Number(t.usdPrice || 0) > 0))
+              .map((t) => t.mint)
+              .slice(0, 15);
+            if (missingPxMints.length > 0) {
+              try {
+                const pxMap = await fetchSpotTokenPrices(missingPxMints, { apiKey });
+                for (const tok of sliced) {
+                  const px = pxMap?.[tok.mint];
+                  if (!px) continue;
+                  if (px.usdPrice > 0) tok.usdPrice = px.usdPrice;
+                  if (tok.mcap === null && px.mcap) tok.mcap = px.mcap;
+                  if (px.hasStockOraclePrice) tok.hasStockOraclePrice = true;
+                }
+              } catch {
+                // keep rows even if oracle price backfill fails
+              }
+            }
+          }
+
+          return {
+            ok: true,
+            scope: 'stocks',
+            region,
+            tradableOnly,
+            fetchedAt: Date.now(),
+            counts,
+            totalCount: filtered.length,
+            tokens: sliced
+          };
+        }
+      );
+
+      if (Array.isArray(payload?.tokens) && payload.tokens.length > 0 && payload.counts?.PRE_IPO > 0) {
+        if (spotStocksScopeCache.size >= 20) {
+          const oldest = spotStocksScopeCache.keys().next().value;
+          if (oldest) spotStocksScopeCache.delete(oldest);
+        }
+        spotStocksScopeCache.set(scopeKey, { ts: Date.now(), data: payload });
+      }
+
+      return {
+        status: 200,
+        headers: {
+          'content-type': 'application/json',
+          'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
+          ...CORS_HEADERS
+        },
+        body: payload
+      };
+    }
 
     if (mintsParam) {
       const mints = Array.from(
@@ -1935,7 +2202,8 @@ export async function handleSpotTokensGet(reqUrl, origin, env = {}) {
         };
       }
       const body = await singleFlight(`spot-search:${sKey}`, async () => {
-        const results = await searchSpotTokens(q, { apiKey });
+        const officialStocks = await getCachedGlobalStocks();
+        const results = await searchSpotTokens(q, { apiKey, officialStocks });
         const payload = { ok: true, query: q, tokens: results };
         if (results.length > 0) {
           if (spotSearchCache.size >= 50) {
@@ -1979,7 +2247,7 @@ export async function handleSpotTokensGet(reqUrl, origin, env = {}) {
         spotDynamicCache = { ts: Date.now(), data: discovered };
       }
 
-      const tokens = mergeDynamicSpotCatalog(SPOT_TOKEN_CATALOG, discovered, priceMap, { maxTotal: 120 });
+      const tokens = mergeDynamicSpotCatalog(SPOT_TOKEN_CATALOG, discovered, priceMap, { maxTotal: 160 });
       const fetchedAt = Date.now();
       return {
         liveCount: Object.keys(priceMap).length,
@@ -2026,7 +2294,8 @@ export async function handleSpotCandlesGet(reqUrl, origin) {
     const beforeSec = Number.isFinite(rawBefore) && rawBefore > 0 ? rawBefore : 0;
     const hintSymbol = String(url.searchParams.get('symbol') || '').trim().slice(0, 24);
     const hintName = String(url.searchParams.get('name') || '').trim().slice(0, 80);
-    const key = `${mint}:${interval}:${limit}:${beforeSec}:${!known && hintSymbol ? hintSymbol.toUpperCase() : ''}`;
+    const hintTicker = String(url.searchParams.get('ticker') || '').trim().slice(0, 16);
+    const key = `${mint}:${interval}:${limit}:${beforeSec}:${!known && hintSymbol ? hintSymbol.toUpperCase() : ''}:${!known && hintTicker ? hintTicker.toUpperCase() : ''}`;
     const now = Date.now();
     const cacheTtlMs = beforeSec > 0 ? 300_000 : 30_000;
 
@@ -2043,7 +2312,8 @@ export async function handleSpotCandlesGet(reqUrl, origin) {
       const res = await fetchSpotTokenCandles(mint, interval, limit, {
         ...(beforeSec > 0 ? { before: beforeSec } : {}),
         ...(hintSymbol ? { symbol: hintSymbol } : {}),
-        ...(hintName ? { name: hintName } : {})
+        ...(hintName ? { name: hintName } : {}),
+        ...(hintTicker ? { ticker: hintTicker } : {})
       });
       return { ok: true, mint, interval, before: beforeSec || undefined, ...res };
     });

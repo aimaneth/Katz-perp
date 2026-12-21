@@ -3,6 +3,7 @@ import { useBitmae } from '../../context/BitmaeContext';
 import { formatCompactUsd, formatPercent, formatPrice } from '../../lib/format';
 import { CoinIcon } from '../ui/BitmaeMark';
 import { SpotMarketDropdown } from './SpotMarketDropdown';
+import { getStockRegionBadge, isLowLiquidityStockToken, isPreLaunchStockToken } from '../../lib/spotStocksUi';
 import { ArrowRight, Bell, ChevronDown, ShieldAlert, ShieldCheck, Star } from 'lucide-react';
 
 export const SpotStatsBar = memo(({
@@ -96,12 +97,22 @@ export const SpotStatsBar = memo(({
             )}
             {selectedToken.assetClass === 'stock' && (
               <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/25 text-[10px] font-bold text-sky-300 leading-none">
-                Stock
+                {getStockRegionBadge(selectedToken) || 'Stock'}
               </span>
             )}
-            {selectedToken.isPreLaunch && (
+            {selectedToken.exchangeCode === 'HKEX' && selectedToken.marketOpenNow === false && (
+              <span className="hidden sm:inline px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-semibold text-zinc-400 leading-none">
+                HKEX Closed
+              </span>
+            )}
+            {isPreLaunchStockToken(selectedToken) && (
               <span className="px-1.5 py-0.5 rounded bg-zinc-500/20 text-[10px] font-bold text-zinc-300 leading-none">
-                Pre-Launch
+                Pre-Launch LP
+              </span>
+            )}
+            {!isPreLaunchStockToken(selectedToken) && isLowLiquidityStockToken(selectedToken) && (
+              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-[10px] font-bold text-amber-300 leading-none">
+                Low LP
               </span>
             )}
             <ChevronDown

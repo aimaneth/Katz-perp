@@ -334,7 +334,8 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
         const res = await fetchSpotCandlesData(selectedToken.mint, interval, 400, {
           before: earliest,
           symbol: selectedToken?.symbol || '',
-          name: selectedToken?.name || ''
+          name: selectedToken?.name || '',
+          ticker: selectedToken?.yahooTicker || selectedToken?.underlyingTicker || ''
         });
         if (cancelled || loadVersionRef.current !== version || !mainSeriesRef.current || !chartRef.current) return;
         const { merged, addedCount } = mergeOlderSpotCandles(res?.candles, candlesRef.current);
@@ -395,7 +396,8 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
     fetchSpotCandlesData(selectedToken.mint, interval, 500, {
       force: forceFetch,
       symbol: selectedToken?.symbol || '',
-      name: selectedToken?.name || ''
+      name: selectedToken?.name || '',
+      ticker: selectedToken?.yahooTicker || selectedToken?.underlyingTicker || ''
     })
       .then((res) => {
         if (cancelled || !chartRef.current) return;
