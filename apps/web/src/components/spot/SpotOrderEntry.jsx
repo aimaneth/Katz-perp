@@ -132,6 +132,13 @@ export const SpotOrderEntry = ({
   const [dcaMaxPrice, setDcaMaxPrice] = useState('');
 
   const isMainnet = cluster === 'mainnet-beta';
+  const isPreLaunch = Boolean(
+    selectedToken?.isPreLaunch ||
+    (selectedToken?.assetClass === 'stock' &&
+      selectedToken?.isVerified &&
+      !(Number(selectedToken?.usdPrice || 0) > 0) &&
+      !(Number(selectedToken?.liquidity || 0) > 0))
+  );
   const inputToken = side === 'BUY' ? quoteToken : selectedToken;
   const outputToken = side === 'BUY' ? selectedToken : quoteToken;
   const inputBalanceUi = getBalanceUi(inputToken.mint);
@@ -200,7 +207,7 @@ export const SpotOrderEntry = ({
     setQuoteLoading(false);
     setQuoteData(null);
     setQuoteError('');
-    if (orderTab !== 'market') return undefined;
+    if (orderTab !== 'market' || isPreLaunch) return undefined;
     const rawAmt = toBaseUnitsStr(amountInput, inputToken.decimals);
     if (rawAmt === '0' || BigInt(rawAmt) <= 0n || inputToken.mint === outputToken.mint) {
       return undefined;
@@ -240,7 +247,7 @@ export const SpotOrderEntry = ({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [orderTab, amountInput, inputToken.mint, inputToken.decimals, outputToken.mint, slippageBps, wallet.address, quoteRefreshTick]);
+  }, [orderTab, isPreLaunch, amountInput, inputToken.mint, inputToken.decimals, outputToken.mint, slippageBps, wallet.address, quoteRefreshTick]);
 
   // 15s quote auto-refresh countdown for active Market quotes
   useEffect(() => {
@@ -492,7 +499,7 @@ export const SpotOrderEntry = ({
           <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-200 space-y-1.5 text-[11px]">
             <div className="flex items-center gap-1.5 font-bold">
               <ShieldAlert className="w-3.5 h-3.5" />
-              <span>Verification Gate Active</span>
+              <span>Verification Required</span>
             </div>
             <p>{complianceBlockReason}</p>
             <button
@@ -935,25 +942,39 @@ export const SpotOrderEntry = ({
           )}
         </div>
 
+        {isPreLaunch && (
+          <div className="p-2.5 rounded-xl bitmae-surface text-zinc-300 space-y-1 text-[11px]">
+            <div className="font-bold text-white">Pre-Launch Tokenized Stock</div>
+            <p className="text-zinc-400 leading-relaxed">
+              This mint is verified on-chain and awaiting its initial Solana DEX liquidity pool before swaps open.
+            </p>
+          </div>
+        )}
+
         {/* Submit Button */}
         <button
           type="submit"
           disabled={
             submitting ||
+            isPreLaunch ||
             isInsufficientBalance ||
             (orderTab === 'market' && (!quoteData || quoteLoading) && isMainnet && wallet.isConnected)
           }
           className={`w-full py-3 rounded-xl font-extrabold text-xs uppercase tracking-wider cursor-pointer transition-colors disabled:opacity-50 flex items-center justify-center gap-2 ${
-            !wallet.isConnected
-              ? 'bg-zinc-100 hover:bg-white text-zinc-950'
-              : isInsufficientBalance
-                ? 'bg-white/[0.08] text-zinc-400 cursor-not-allowed'
-                : side === 'BUY'
-                  ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
-                  : 'bg-rose-500 hover:bg-rose-400 text-white'
+            isPreLaunch
+              ? 'bg-white/[0.08] text-zinc-400 cursor-not-allowed'
+              : !wallet.isConnected
+                ? 'bg-zinc-100 hover:bg-white text-zinc-950'
+                : isInsufficientBalance
+                  ? 'bg-white/[0.08] text-zinc-400 cursor-not-allowed'
+                  : side === 'BUY'
+                    ? 'bg-emerald-500 hover:bg-emerald-400 text-zinc-950'
+                    : 'bg-rose-500 hover:bg-rose-400 text-white'
           }`}
         >
-          {!wallet.isConnected ? (
+          {isPreLaunch ? (
+            <span>Awaiting DEX Liquidity</span>
+          ) : !wallet.isConnected ? (
             <>
               <Wallet className="w-3.5 h-3.5" />
               <span>Connect Wallet to Trade Spot</span>

@@ -99,6 +99,11 @@ export const SpotStatsBar = memo(({
                 Stock
               </span>
             )}
+            {selectedToken.isPreLaunch && (
+              <span className="px-1.5 py-0.5 rounded bg-zinc-500/20 text-[10px] font-bold text-zinc-300 leading-none">
+                Pre-Launch
+              </span>
+            )}
             <ChevronDown
               className={`w-4 h-4 text-zinc-500 group-hover:text-white transition-transform ${
                 dropdownOpen ? 'rotate-180' : ''

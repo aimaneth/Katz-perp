@@ -1920,7 +1920,7 @@ test('Canonical bitmae.xyz redirect, edge HTML SEO injection & GEO/discovery sta
   assert.match(marketsHtml, /<link rel="canonical" href="https:\/\/bitmae\.xyz\/markets" \/>/);
 
   const waitlistHtml = await (await workerMod.default.fetch(new Request('https://bitmae.xyz/waitlist'), htmlEnv)).text();
-  assert.match(waitlistHtml, /Private Access &amp; Invite Code Gate \| Bitmae/);
+  assert.match(waitlistHtml, /Private Access &amp; Invite Code \| Bitmae/);
   assert.match(waitlistHtml, /<link rel="canonical" href="https:\/\/bitmae\.xyz\/waitlist" \/>/);
 
   const adminHtml = await (await workerMod.default.fetch(new Request('https://bitmae.xyz/admin'), htmlEnv)).text();
@@ -3760,4 +3760,162 @@ test('27. Auto Listing/Delisting tracker, 2-strike delist guard, notifications c
 
   // 5) Worker scheduled() runs cleanly without throwing
   await worker.scheduled({ cron: '*/15 * * * *' }, env, {});
+});
+
+test('28. Verified-first Spot search, pre-launch xStocks discovery, and dynamic equity candle fallback', async () => {
+  const {
+    fetchDynamicSpotCatalog,
+    fetchSpotTokenCandles,
+    normalizeSpotTokenV2,
+    searchSpotTokens
+  } = await import('@bitmae/sdk');
+
+  const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+  const SPL = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+
+  // 1) Pre-launch detection on verified xStock with no price/liquidity
+  const mixuNorm = normalizeSpotTokenV2({
+    id: 'Xs85byjTdWv5Z3YpUqyJjeRaZsxQDz81skYjQKdPDZc',
+    symbol: 'MIXUx',
+    name: 'Mixue xStock',
+    isVerified: true,
+    tags: ['stocks', 'rwa', 'xstocks', 'verified', 'token-2022'],
+    tokenProgram: TOKEN_2022
+  });
+  assert.equal(mixuNorm.assetClass, 'stock');
+  assert.equal(mixuNorm.isVerified, true);
+  assert.equal(mixuNorm.isPreLaunch, true);
+  assert.equal(mixuNorm.isTradable, false);
+
+  // 2) searchSpotTokens ranks verified liquid > verified pre-launch > unverified pump spam
+  const fakeSearchFetch = async () =>
+    new Response(
+      JSON.stringify([
+        {
+          id: 'B8VK8ucSSFx8rKXKQyUmZGG3E4nYPEQofxPbQfQKpump',
+          symbol: 'MIXUE',
+          name: 'MIXUE Meme',
+          tags: ['unknown', 'token-2022'],
+          liquidity: 2595,
+          usdPrice: 0.0001,
+          tokenProgram: TOKEN_2022
+        },
+        {
+          id: 'Xs85byjTdWv5Z3YpUqyJjeRaZsxQDz81skYjQKdPDZc',
+          symbol: 'MIXUx',
+          name: 'Mixue xStock',
+          isVerified: true,
+          tags: ['stocks', 'rwa', 'xstocks', 'verified', 'token-2022'],
+          tokenProgram: TOKEN_2022
+        },
+        {
+          id: 'XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1',
+          symbol: 'CRCLx',
+          name: 'Circle xStock',
+          isVerified: true,
+          tags: ['stocks', 'rwa', 'xstocks', 'verified', 'token-2022'],
+          usdPrice: 46.2,
+          liquidity: 2256188,
+          tokenProgram: TOKEN_2022
+        }
+      ]),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  const ranked = await searchSpotTokens('mixue', { fetchImpl: fakeSearchFetch });
+  assert.equal(ranked[0].symbol, 'CRCLx');
+  assert.equal(ranked[1].symbol, 'MIXUx');
+  assert.equal(ranked[2].symbol, 'MIXUE');
+
+  // 3) fetchDynamicSpotCatalog auto-discovers live liquid xStocks while skipping zero-liq pre-launch
+  const fakeCatalogFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('/search?query=xStock')) {
+      return new Response(
+        JSON.stringify([
+          {
+            id: 'XsueG8BtpquVJX9LVLLEGuViXUungE6WmK5YZ3p3bd1',
+            symbol: 'CRCLx',
+            name: 'Circle xStock',
+            isVerified: true,
+            tags: ['stocks', 'rwa', 'xstocks', 'verified', 'token-2022'],
+            usdPrice: 46.2,
+            liquidity: 2256188,
+            tokenProgram: TOKEN_2022
+          },
+          {
+            id: 'Xs85byjTdWv5Z3YpUqyJjeRaZsxQDz81skYjQKdPDZc',
+            symbol: 'MIXUx',
+            name: 'Mixue xStock',
+            isVerified: true,
+            tags: ['stocks', 'rwa', 'xstocks', 'verified', 'token-2022'],
+            tokenProgram: TOKEN_2022
+          }
+        ]),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify([
+        {
+          id: 'So11111111111111111111111111111111111111112',
+          symbol: 'SOL',
+          name: 'Solana',
+          isVerified: true,
+          usdPrice: 120,
+          liquidity: 50000000,
+          tokenProgram: SPL
+        }
+      ]),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  };
+  const dynCatalog = await fetchDynamicSpotCatalog({ fetchImpl: fakeCatalogFetch });
+  assert.ok(dynCatalog.some((t) => t.symbol === 'CRCLx' && t.assetClass === 'stock'));
+  assert.equal(dynCatalog.some((t) => t.symbol === 'MIXUx'), false);
+
+  // 4) Dynamic stock candle fallback resolves MIXUx -> 2097.HK when DEX pools are empty
+  let seenYahooTicker = '';
+  const fakeCandleFetch = async (url) => {
+    const u = String(url);
+    if (u.includes('geckoterminal.com')) {
+      return new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (u.includes('finance.yahoo.com/v8/finance/chart/2097.HK')) {
+      seenYahooTicker = '2097.HK';
+      const baseTs = 1_760_000_000;
+      return new Response(
+        JSON.stringify({
+          chart: {
+            result: [
+              {
+                timestamp: [baseTs, baseTs + 3600],
+                indicators: {
+                  quote: [
+                    {
+                      open: [410, 412],
+                      high: [415, 418],
+                      low: [408, 411],
+                      close: [412, 416],
+                      volume: [12000, 15000]
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    return new Response(JSON.stringify({}), { status: 404, headers: { 'content-type': 'application/json' } });
+  };
+  const mixuCandles = await fetchSpotTokenCandles('Xs85byjTdWv5Z3YpUqyJjeRaZsxQDz81skYjQKdPDZc', '1h', 50, {
+    symbol: 'MIXUx',
+    name: 'Mixue xStock',
+    fetchImpl: fakeCandleFetch
+  });
+  assert.equal(seenYahooTicker, '2097.HK');
+  assert.equal(mixuCandles.source, 'Equity Reference Feed');
+  assert.equal(mixuCandles.referenceTicker, '2097.HK');
+  assert.equal(mixuCandles.candles.length, 2);
 });

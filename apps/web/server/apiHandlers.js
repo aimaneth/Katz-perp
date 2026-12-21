@@ -2024,7 +2024,9 @@ export async function handleSpotCandlesGet(reqUrl, origin) {
     const limit = Math.min(500, Math.max(20, Math.round(Number(url.searchParams.get('limit') || 120))));
     const rawBefore = Math.floor(Number(url.searchParams.get('before') || 0));
     const beforeSec = Number.isFinite(rawBefore) && rawBefore > 0 ? rawBefore : 0;
-    const key = `${mint}:${interval}:${limit}:${beforeSec}`;
+    const hintSymbol = String(url.searchParams.get('symbol') || '').trim().slice(0, 24);
+    const hintName = String(url.searchParams.get('name') || '').trim().slice(0, 80);
+    const key = `${mint}:${interval}:${limit}:${beforeSec}:${!known && hintSymbol ? hintSymbol.toUpperCase() : ''}`;
     const now = Date.now();
     const cacheTtlMs = beforeSec > 0 ? 300_000 : 30_000;
 
@@ -2039,7 +2041,9 @@ export async function handleSpotCandlesGet(reqUrl, origin) {
 
     const payload = await singleFlight(`spot-candles:${key}`, async () => {
       const res = await fetchSpotTokenCandles(mint, interval, limit, {
-        ...(beforeSec > 0 ? { before: beforeSec } : {})
+        ...(beforeSec > 0 ? { before: beforeSec } : {}),
+        ...(hintSymbol ? { symbol: hintSymbol } : {}),
+        ...(hintName ? { name: hintName } : {})
       });
       return { ok: true, mint, interval, before: beforeSec || undefined, ...res };
     });

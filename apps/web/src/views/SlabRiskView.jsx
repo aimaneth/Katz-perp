@@ -269,7 +269,7 @@ export const SlabRiskView = () => {
             <div className="text-sm font-bold text-white">Verified Security Hardening &amp; Formal Invariants</div>
             <div className="space-y-1.5 text-[11px] text-zinc-300">
               <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between">
-                <span>Pyth PriceUpdateV2 owner, feed ID, Full verification, Clock &amp; 5% conf gate</span>
+                <span>Pyth PriceUpdateV2 owner, feed ID, Full verification, Clock &amp; 5% conf guard</span>
                 <span className="text-emerald-400 font-semibold">Hardened</span>
               </div>
               <div className="bitmae-surface rounded-xl px-3 py-2 flex items-center justify-between">

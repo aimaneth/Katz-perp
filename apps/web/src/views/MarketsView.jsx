@@ -56,6 +56,7 @@ export const MarketsView = () => {
   const [marketTab, setMarketTab] = useState('perps'); // 'perps' | 'spot'
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('ALL');
+  const [spotVerifiedOnly, setSpotVerifiedOnly] = useState(true);
   const [spotCatalog, setSpotCatalog] = useState(() => getCachedSpotCatalog());
   const [spotSearchResults, setSpotSearchResults] = useState(null);
   const [showDeployModal, setShowDeployModal] = useState(false);
@@ -127,13 +128,20 @@ export const MarketsView = () => {
     });
   }, [visiblePerps, search, category]);
 
-  const filteredSpots = useMemo(() => {
+  const { filteredSpots, hiddenUnverifiedSpots } = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const isPubkeyQuery = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(search.trim());
+    const enforceVerified = Boolean(q) && spotVerifiedOnly && !isPubkeyQuery;
     const base = spotSearchResults !== null ? spotSearchResults : spotCatalog;
-    return base.filter((t) => {
+    let hiddenCount = 0;
+    const list = base.filter((t) => {
       if (category === 'TRENDING') {
         if (!t.isTrending) return false;
       } else if (category !== 'ALL' && String(t.category || '').toUpperCase() !== category) {
+        return false;
+      }
+      if (enforceVerified && t.isVerified === false) {
+        hiddenCount++;
         return false;
       }
       if (!q || spotSearchResults !== null) return true;
@@ -143,7 +151,8 @@ export const MarketsView = () => {
         t.mint.toLowerCase().includes(q)
       );
     });
-  }, [spotSearchResults, spotCatalog, category, search]);
+    return { filteredSpots: list, hiddenUnverifiedSpots: hiddenCount };
+  }, [spotSearchResults, spotCatalog, category, search, spotVerifiedOnly]);
 
   const getSpotBalanceUi = (mint) => {
     if (mint === SOL_MINT) return Number(spotBalances?.sol || 0);
@@ -246,7 +255,7 @@ export const MarketsView = () => {
             ))}
           </div>
 
-          <div className="bitmae-input px-3 py-2 rounded-xl flex items-center gap-2 sm:w-72">
+          <div className="bitmae-input px-3 py-2 rounded-xl flex items-center gap-2 sm:w-80">
             <Search className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
             <input
               type="text"
@@ -259,6 +268,20 @@ export const MarketsView = () => {
               }
               className="bg-transparent text-xs text-white placeholder-zinc-500 w-full focus:outline-none"
             />
+            {marketTab === 'spot' && (
+              <button
+                type="button"
+                onClick={() => setSpotVerifiedOnly((v) => !v)}
+                className={`px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap cursor-pointer shrink-0 transition-colors ${
+                  spotVerifiedOnly
+                    ? 'bg-emerald-500/15 text-emerald-400'
+                    : 'bg-white/[0.06] text-zinc-400 hover:text-white'
+                }`}
+                title="Toggle verified-only spot search"
+              >
+                {spotVerifiedOnly ? 'Verified' : 'All'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -485,6 +508,11 @@ export const MarketsView = () => {
                           <span className="px-1 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-300">
                             {tok.assetClass === 'stock' ? 'STOCK' : 'SPOT'}
                           </span>
+                          {tok.isPreLaunch && (
+                            <span className="px-1 py-0.5 rounded bg-zinc-500/20 text-[9px] font-bold text-zinc-300">
+                              Pre-Launch
+                            </span>
+                          )}
                         </div>
                         <div className="text-[10px] text-zinc-500 truncate">
                           {tok.name}
@@ -505,7 +533,22 @@ export const MarketsView = () => {
                 );
               })}
               {filteredSpots.length === 0 && (
-                <div className="py-8 text-center text-xs text-zinc-500">No matching Spot or Stock tokens found.</div>
+                <div className="py-8 text-center text-xs text-zinc-500 space-y-2">
+                  <div>
+                    {hiddenUnverifiedSpots > 0
+                      ? `No verified tokens matched. ${hiddenUnverifiedSpots} unverified token${hiddenUnverifiedSpots > 1 ? 's' : ''} hidden.`
+                      : 'No matching Spot or Stock tokens found.'}
+                  </div>
+                  {hiddenUnverifiedSpots > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSpotVerifiedOnly(false)}
+                      className="px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-zinc-200 font-bold text-[11px] cursor-pointer"
+                    >
+                      Show All Tokens
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
@@ -553,6 +596,11 @@ export const MarketsView = () => {
                                     <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-white/[0.08] text-[9px] font-bold text-zinc-200">
                                       <Flame className="w-2.5 h-2.5 text-amber-300" />
                                       <span>{tok.trendingRank ? `Trending #${tok.trendingRank}` : 'Trending'}</span>
+                                    </span>
+                                  )}
+                                  {tok.isPreLaunch && (
+                                    <span className="px-1.5 py-0.5 rounded bg-zinc-500/20 text-[9px] font-bold text-zinc-300">
+                                      Pre-Launch
                                     </span>
                                   )}
                                   <span className="px-1.5 py-0.5 rounded bg-white/[0.07] text-[9px] font-bold text-zinc-300">
@@ -629,7 +677,22 @@ export const MarketsView = () => {
                     {filteredSpots.length === 0 && (
                       <tr>
                         <td colSpan={7} className="py-10 text-center text-zinc-500">
-                          No matching Spot or Tokenized Stock assets found.
+                          <div className="space-y-2">
+                            <div>
+                              {hiddenUnverifiedSpots > 0
+                                ? `No verified tokens matched. ${hiddenUnverifiedSpots} unverified token${hiddenUnverifiedSpots > 1 ? 's' : ''} hidden.`
+                                : 'No matching Spot or Tokenized Stock assets found.'}
+                            </div>
+                            {hiddenUnverifiedSpots > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setSpotVerifiedOnly(false)}
+                                className="px-3 py-1.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-zinc-200 font-bold text-[11px] cursor-pointer"
+                              >
+                                Show All Tokens
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     )}

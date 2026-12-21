@@ -383,7 +383,7 @@ export const LandingView = () => {
               <span>
                 {waitlistStats.gateEnabled === false
                   ? 'Solana Mainnet Open Access'
-                  : 'Private Access Gate · Genesis Cohort'}
+                  : 'Private Access · Genesis Cohort'}
               </span>
             </div>
 
@@ -426,7 +426,7 @@ export const LandingView = () => {
                 className="bitmae-chamfer-btn-subtle px-6 py-3.5 text-xs sm:text-sm font-bold uppercase tracking-[0.1em] flex items-center gap-2 cursor-pointer"
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                <span>{accessState.granted ? 'View Gate Status' : 'Have an Invite Code'}</span>
+                <span>{accessState.granted ? 'View Access Status' : 'Have an Invite Code'}</span>
               </button>
             </div>
           </div>
@@ -1126,7 +1126,7 @@ export const LandingView = () => {
                 onClick={() => navigateRoute('waitlist')}
                 className="block text-zinc-500 hover:text-white cursor-pointer"
               >
-                Invite Gate
+                Invite Access
               </button>
               <button
                 type="button"
@@ -1146,7 +1146,7 @@ export const LandingView = () => {
                 <span>Solana Mainnet</span>
               </div>
               <div className="text-zinc-500">
-                {waitlistStats.gateEnabled === false ? 'Public Gate Open' : 'Invite Only Gate'}
+                {waitlistStats.gateEnabled === false ? 'Public Access Open' : 'Invite Only Access'}
               </div>
             </div>
           </div>

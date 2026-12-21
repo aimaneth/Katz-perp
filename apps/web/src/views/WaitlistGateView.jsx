@@ -9,7 +9,7 @@ import { HoloDitherCanvas, HoloEmblemCanvas } from '../components/landing/HoloVi
 
 const FAQ_ITEMS = [
   {
-    q: 'Why is Bitmae gated behind an invite code?',
+    q: 'Why does Bitmae use invite codes?',
     a: 'Genesis cohorts open terminal access in staged waves while fee tiers, referral tracking, and delegated Mainnet execution scale cleanly.'
   },
   {
@@ -22,7 +22,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How do Admins unlock without a code?',
-    a: 'Authorized platform administrator wallets automatically bypass the invite gate immediately after wallet connection.'
+    a: 'Authorized platform administrator wallets automatically unlock direct terminal access immediately after wallet connection.'
   }
 ];
 
@@ -92,7 +92,7 @@ export const WaitlistGateView = () => {
 
   return (
     <div className="h-full w-full overflow-y-auto bitmae-landing-shell p-2.5 sm:p-4 lg:p-5 flex">
-      {/* Main Borderless Chamfered Gate Canvas */}
+      {/* Main Borderless Chamfered Access Canvas */}
       <div className="bitmae-chamfer-frame w-full min-h-full flex-1 flex flex-col justify-between px-5 py-5 sm:px-8 sm:py-7 lg:px-14 lg:py-9 xl:px-16 xl:py-10 relative overflow-hidden">
         <HoloDitherCanvas theme={theme} variant="gate" />
         {/* Top Micro-Utility Header */}
@@ -105,7 +105,7 @@ export const WaitlistGateView = () => {
             <BitmaeMark className="w-6 h-6 text-white group-hover:scale-105 transition-transform shrink-0" />
             <span className="text-xs font-extrabold tracking-[0.16em] uppercase text-white">Bitmae</span>
             <span className="hidden sm:inline text-[10px] font-mono uppercase tracking-[0.16em] text-zinc-500">
-              // Private Gate
+              // Private Access
             </span>
           </button>
 

@@ -9,14 +9,14 @@ const ROUTE_META = {
     robots: 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'
   },
   '/waitlist': {
-    title: 'Private Access & Invite Code Gate | Bitmae',
+    title: 'Private Access & Invite Code | Bitmae',
     description:
       'Redeem your Bitmae Genesis invite code or join the Solana Mainnet priority waitlist at bitmae.xyz/waitlist.',
     canonicalPath: '/waitlist',
     robots: 'index, follow, max-image-preview:large'
   },
   '/gate': {
-    title: 'Private Access & Invite Code Gate | Bitmae',
+    title: 'Private Access & Invite Code | Bitmae',
     description:
       'Redeem your Bitmae Genesis invite code or join the Solana Mainnet priority waitlist at bitmae.xyz/waitlist.',
     canonicalPath: '/waitlist',

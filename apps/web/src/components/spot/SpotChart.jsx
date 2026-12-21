@@ -80,6 +80,8 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
   const [loadingMoreHistory, setLoadingMoreHistory] = useState(false);
   const [hasEmptyCandles, setHasEmptyCandles] = useState(false);
   const [candlesError, setCandlesError] = useState('');
+  const [candleSource, setCandleSource] = useState('');
+  const [referenceTicker, setReferenceTicker] = useState('');
   const [reloadNonce, setReloadNonce] = useState(0);
   const [seriesVersion, setSeriesVersion] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -329,7 +331,11 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
       historyLoadingRef.current = true;
       setLoadingMoreHistory(true);
       try {
-        const res = await fetchSpotCandlesData(selectedToken.mint, interval, 400, { before: earliest });
+        const res = await fetchSpotCandlesData(selectedToken.mint, interval, 400, {
+          before: earliest,
+          symbol: selectedToken?.symbol || '',
+          name: selectedToken?.name || ''
+        });
         if (cancelled || loadVersionRef.current !== version || !mainSeriesRef.current || !chartRef.current) return;
         const { merged, addedCount } = mergeOlderSpotCandles(res?.candles, candlesRef.current);
         if (addedCount === 0) {
@@ -386,10 +392,16 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
     setCandlesLoading(true);
     setHasEmptyCandles(false);
     setCandlesError('');
-    fetchSpotCandlesData(selectedToken.mint, interval, 500, { force: forceFetch })
+    fetchSpotCandlesData(selectedToken.mint, interval, 500, {
+      force: forceFetch,
+      symbol: selectedToken?.symbol || '',
+      name: selectedToken?.name || ''
+    })
       .then((res) => {
         if (cancelled || !chartRef.current) return;
         const rows = Array.isArray(res?.candles) ? res.candles : [];
+        setCandleSource(String(res?.source || ''));
+        setReferenceTicker(String(res?.referenceTicker || ''));
         renderSpotSeries(rows);
       })
       .catch((err) => {
@@ -543,6 +555,14 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
               {loadingMoreHistory ? 'History...' : 'Loading...'}
             </span>
           )}
+          {!candlesLoading && candleSource === 'Equity Reference Feed' && (
+            <span
+              className="px-1.5 py-0.5 rounded bg-sky-500/15 text-[10px] font-bold text-sky-300 ml-1 whitespace-nowrap"
+              title="Showing underlying equity market reference chart while on-chain DEX liquidity initializes"
+            >
+              Ref{referenceTicker ? ` · ${referenceTicker}` : ''}
+            </span>
+          )}
         </div>
 
         <button
@@ -596,9 +616,11 @@ export const SpotChart = ({ selectedToken, quoteToken, edgeToEdge = false, compa
                 <p className="text-[11px] text-zinc-400 leading-relaxed">
                   {candlesError
                     ? candlesError
-                    : livePx > 0
-                      ? `Live quote price is $${formatPrice(livePx)}. No historical DEX pools indexed for ${selectedToken?.symbol} on this interval yet.`
-                      : `No historical OHLCV pools indexed for ${selectedToken?.symbol} yet.`}
+                    : selectedToken?.isPreLaunch
+                      ? `${selectedToken?.symbol} is a verified pre-launch tokenized stock awaiting initial Solana DEX liquidity.`
+                      : livePx > 0
+                        ? `Live quote price is $${formatPrice(livePx)}. No historical DEX pools indexed for ${selectedToken?.symbol} on this interval yet.`
+                        : `No historical OHLCV pools indexed for ${selectedToken?.symbol} yet.`}
                 </p>
                 <button
                   type="button"

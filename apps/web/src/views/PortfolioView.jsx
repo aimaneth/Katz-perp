@@ -1394,7 +1394,7 @@ export const PortfolioView = () => {
                 {showKycForm && (
                   <form onSubmit={handleSubmitKyc} className="bitmae-surface rounded-xl p-3 space-y-2.5 text-[11px]">
                     <p className="text-zinc-400">
-                      Zero PII is ever stored on-chain or in D1. Link a privacy-preserving Solana Attestation Service (SAS), Civic Pass, or off-chain Sumsub/Persona verification when CeDeFi gates are enabled.
+                      Zero PII is ever stored on-chain or in D1. Link a privacy-preserving Solana Attestation Service (SAS), Civic Pass, or off-chain Sumsub/Persona verification when CeDeFi compliance checks are enabled.
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <select

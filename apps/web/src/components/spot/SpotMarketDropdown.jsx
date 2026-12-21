@@ -30,6 +30,7 @@ export const SpotMarketDropdown = ({
   const { favorites, isFavoriteSpot, toggleFavoriteSpot } = useBitmae();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState('ALL');
+  const [verifiedOnly, setVerifiedOnly] = useState(true);
   const [searchResults, setSearchResults] = useState(null);
   const [searching, setSearching] = useState(false);
   const wrapRef = useRef(null);
@@ -100,15 +101,24 @@ export const SpotMarketDropdown = ({
     return () => clearTimeout(timer);
   }, [isOpen, search, catalog]);
 
-  const filtered = useMemo(() => {
+  const isPubkeySearch = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(search.trim());
+
+  const { filtered, hiddenUnverifiedCount } = useMemo(() => {
     const base = searchResults !== null ? searchResults : catalog;
-    return base.filter((t) => {
+    const enforceVerified = Boolean(search.trim()) && verifiedOnly && !isPubkeySearch;
+    let hiddenCount = 0;
+    const list = base.filter((t) => {
       if (tab === 'FAVORITES') return Boolean(favorites?.spot?.includes(t.mint));
       if (tab === 'TRENDING') return Boolean(t.isTrending);
       if (tab !== 'ALL' && String(t.category || '').toUpperCase() !== tab) return false;
+      if (enforceVerified && t.isVerified === false) {
+        hiddenCount++;
+        return false;
+      }
       return true;
     });
-  }, [searchResults, catalog, tab, favorites?.spot]);
+    return { filtered: list, hiddenUnverifiedCount: hiddenCount };
+  }, [searchResults, catalog, tab, favorites?.spot, search, verifiedOnly, isPubkeySearch]);
 
   const getBal = (mint) => {
     if (mint === SOL_MINT) return Number(spotBalances?.sol || 0);
@@ -134,6 +144,18 @@ export const SpotMarketDropdown = ({
           className="bg-transparent text-xs text-white placeholder-zinc-500 w-full focus:outline-none"
         />
         {searching && <span className="text-[10px] text-zinc-500">...</span>}
+        <button
+          type="button"
+          onClick={() => setVerifiedOnly((v) => !v)}
+          title="Filter search results to verified tokens"
+          className={`px-1.5 py-0.5 rounded text-[10px] font-bold whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
+            verifiedOnly
+              ? 'bg-emerald-500/15 text-emerald-400'
+              : 'bg-white/[0.06] text-zinc-400 hover:text-white'
+          }`}
+        >
+          {verifiedOnly ? 'Verified' : 'All'}
+        </button>
       </div>
 
       <div className="flex items-center gap-1 text-[11px] overflow-x-auto no-scrollbar pb-0.5">
@@ -208,6 +230,11 @@ export const SpotMarketDropdown = ({
                           Stock
                         </span>
                       )}
+                      {tok.isPreLaunch && (
+                        <span className="px-1 py-0.5 rounded bg-zinc-500/20 text-[9px] font-bold text-zinc-300 leading-none">
+                          Pre-Launch
+                        </span>
+                      )}
                       {bal > 0 && (
                         <span className="text-[10px] font-semibold text-emerald-400">
                           · {bal.toFixed(tok.decimals >= 8 ? 3 : 2)}
@@ -229,7 +256,13 @@ export const SpotMarketDropdown = ({
                       hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'
                     }`}
                   >
-                    {hasChg ? formatPercent(chg) : tok.liquidity ? formatCompactUsd(tok.liquidity) : 'Spot'}
+                    {tok.isPreLaunch
+                      ? 'Awaiting LP'
+                      : hasChg
+                        ? formatPercent(chg)
+                        : tok.liquidity
+                          ? formatCompactUsd(tok.liquidity)
+                          : 'Spot'}
                   </div>
                 </div>
               </button>
@@ -237,7 +270,22 @@ export const SpotMarketDropdown = ({
           );
         })}
         {filtered.length === 0 && (
-          <div className="py-6 text-center text-[11px] text-zinc-500">No matching tokens found.</div>
+          <div className="py-6 px-3 text-center text-[11px] text-zinc-500 space-y-2">
+            <div>
+              {hiddenUnverifiedCount > 0
+                ? `No verified tokens matched. ${hiddenUnverifiedCount} unverified token${hiddenUnverifiedCount > 1 ? 's' : ''} hidden.`
+                : 'No matching tokens found.'}
+            </div>
+            {hiddenUnverifiedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setVerifiedOnly(false)}
+                className="px-2.5 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-zinc-200 font-bold text-[10px] cursor-pointer"
+              >
+                Show All Tokens
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>

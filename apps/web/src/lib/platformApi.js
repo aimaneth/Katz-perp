@@ -355,7 +355,7 @@ export function setCachedSpotCandles(mint, interval = '1h', limit = 120, data = 
   spotCandlesClientCache.set(key, { ts: Date.now(), data });
 }
 
-export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120, { force = false, before = 0 } = {}) {
+export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120, { force = false, before = 0, symbol = '', name = '' } = {}) {
   const cleanMint = String(mint || '').trim();
   const beforeSec = Number(before || 0) > 0 ? Math.floor(Number(before)) : 0;
   const key = makeSpotCandleCacheKey(cleanMint, interval, limit, beforeSec);
@@ -367,6 +367,8 @@ export async function fetchSpotCandlesData(mint, interval = '1h', limit = 120, {
   }
   const qs = new URLSearchParams({ mint: cleanMint, interval, limit: String(limit) });
   if (beforeSec > 0) qs.set('before', String(beforeSec));
+  if (symbol) qs.set('symbol', String(symbol).trim().slice(0, 24));
+  if (name) qs.set('name', String(name).trim().slice(0, 80));
   const req = fetch(`/api/spot/candles?${qs.toString()}`)
     .then((res) => parseJsonResponse(res, 'Failed to load spot candles'))
     .then((json) => {
