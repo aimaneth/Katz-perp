@@ -526,7 +526,7 @@ export const MarketsView = () => {
                             )}
                           </td>
                           <td className={`py-3 px-4 font-semibold ${hasChg ? (chg >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-zinc-500'}`}>
-                            {preLaunch ? 'Awaiting LP' : lowLp && !hasChg ? 'Thin LP' : hasChg ? formatPercent(chg) : '—'}
+                            {hasChg ? formatPercent(chg) : '—'}
                           </td>
                           <td className="py-3 px-4 text-zinc-300">{formatCompactUsd(p.volume24h)}</td>
                           <td className="py-3 px-4 text-zinc-300">{formatCompactUsd(p.openInterestUsd)}</td>
